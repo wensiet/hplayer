@@ -1,43 +1,43 @@
 # AGENTS.md
 
-Инструкции для ИИ-агентов (Claude Code, Codex, opencode и т.п.), работающих в этом репозитории.
+Instructions for AI agents (Claude Code, Codex, opencode and the like) working in this repository.
 
-## Сначала прочитай
+## Read first
 
-- [README.md](README.md): что это, как запустить, раздел «Установка» по шагам.
-- [docs/](docs/): почему всё устроено именно так. Перед изменением поведения проверь, нет ли там решения, которое ты собираешься сломать.
+- [README.md](README.md): what this is, how to run it, the "Installation" section step by step.
+- [docs/](docs/): why everything is built the way it is. Before changing behavior, check whether there is a decision there that you are about to break.
 
-## Записывай решения в `docs/`
+## Record decisions in `docs/`
 
-Любое продуктовое или UX-решение, принятое вместе с пользователем или по ходу работы, **сохраняй в `docs/` в том же изменении, что и код**. Если решение не записано, следующий агент его откатит.
+Any product or UX decision, made together with the user or in the course of the work: **save it to `docs/` in the same change as the code**. If a decision is not written down, the next agent will undo it.
 
-- Продукт (для кого, что обещаем, чего не делаем) → `docs/product.md`
-- UX (пульт, экраны, тексты, тайминги, что видит пользователь) → `docs/ux.md`
-- Техника (почему так устроено, ограничения ТВ, форматы) → `docs/architecture.md`
-- Новая большая тема → новый файл в `docs/` и ссылка на него в `docs/README.md`
+- Product (who it is for, what we promise, what we do not do) → `docs/product.md`
+- UX (remote, screens, texts, timings, what the user sees) → `docs/ux.md`
+- Technical (why it is built this way, TV limitations, formats) → `docs/architecture.md`
+- A new big topic → a new file in `docs/` and a link to it in `docs/README.md`
 
-Формат: **решение** одной строкой, затем *почему*. Причина важнее описания: что именно сделано, и так видно в коде. Если решение заменяет старое, перепиши старую запись, а не добавляй противоречащую. Если пользователь отверг какой-то вариант, это тоже решение («не делаем X, потому что…»).
+Format: the **decision** in one line, then *why*. The reason matters more than the description: what exactly was done is visible in the code anyway. If a decision replaces an old one, rewrite the old entry instead of adding a contradicting one. If the user rejected an option, that is a decision too ("we do not do X, because…").
 
-Не записывай: детали реализации, которые и так видны в коде, историю отладки, временные планы.
+Do not record: implementation details that are visible in the code anyway, debugging history, temporary plans.
 
-## Правила кода
+## Code rules
 
-- Только стандартная библиотека Python. Не добавляй зависимости, `requirements.txt`, сборщики.
-- `web/index.html` работает в старом браузере webOS: только ES5, без библиотек.
-- Одно правило «просмотрено» (титры = последние `min(90 с, 10%)`) действует в `series.py`, `web/index.html` и админке. Меняешь в одном месте — меняй во всех.
-- Не называй конкретные сайты-источники видео в коде, комментариях, docs и коммитах.
-- Тексты интерфейса и README на русском. Код, комментарии и docstrings на английском.
+- Python standard library only. Do not add dependencies, `requirements.txt` or bundlers.
+- `web/index.html` runs in the old webOS browser: ES5 only, no libraries.
+- A single "watched" rule (credits = the last `min(90 s, 10%)`) applies in `series.py`, `web/index.html` and the admin page. If you change it in one place, change it everywhere.
+- Do not name specific video source sites in code, comments, docs or commits.
+- Everything is in English: interface texts, README, docs, code, comments, docstrings, commit messages and pull requests.
 
-## Безопасность данных
+## Data safety
 
-- `state/` (ключ ТВ, IP, прогресс, логи, загрузки) и `inputs/` (видео) никогда не коммить. Перед коммитом смотри `git status`.
-- Останавливай только свой сервер (`./hplayer stop`), чужие процессы не трогай.
+- Never commit `state/` (TV key, IP, progress, logs, downloads) or `inputs/` (videos). Look at `git status` before committing.
+- Stop only your own server (`./hplayer stop`), do not touch other people's processes.
 
-## Управление ТВ
+## Controlling the TV
 
-- Не нажимай кнопки пульта (`tv.py button`) вслепую. Сначала проверь, что на экране браузер (`getForegroundAppInfo` = `com.webos.app.browser`). На экранах webOS OK принимает любой диалог: однажды так случайно подтвердилось обновление прошивки.
-- Действия, которые меняют состояние ТВ (включение, открытие страниц, нажатия), делай, только когда пользователь попросил или знает о них. Если он смотрит, предупреди, что просмотр прервётся.
+- Do not press remote buttons (`tv.py button`) blindly. First check that the browser is on the screen (`getForegroundAppInfo` = `com.webos.app.browser`). On webOS screens OK accepts any dialog: once a firmware update was confirmed this way by accident.
+- Do things that change the TV's state (turning it on, opening pages, button presses) only when the user asked for them or knows about them. If they are watching, warn them that playback will be interrupted.
 
-## Проверка
+## Verification
 
-Тестов нет. После изменений: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, затем `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX на ТВ проверяет человек.
+There are no tests. After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.

@@ -1,53 +1,53 @@
-# UX-решения
+# UX decisions
 
-Формат записи: **решение**, затем почему. Новые записи добавляй в нужный раздел, а не в конец файла.
+Entry format: the **decision**, then why. Add new entries to the right section, not to the end of the file.
 
-## Плеер на ТВ (`web/index.html`)
+## Player on the TV (`web/index.html`)
 
-- **Управление только пультом, пространственная навигация стрелками.** Мыши и клавиатуры у ТВ нет, фокус двигается по сетке, OK активирует.
-- **Раскладка пульта:**
-  - OK: пауза;
-  - ◀▶: ±10 с, ▲▼ и FF/RW: ±1 мин;
-  - зелёная кнопка: следующая звуковая дорожка, жёлтая или красная: субтитры;
-  - CH+/CH− и ⏭⏮: соседняя серия;
-  - Назад: выход, а если на экране карточка следующей серии, то она закрывается.
+- **Remote only, spatial navigation with the arrows.** The TV has no mouse or keyboard, focus moves across a grid, OK activates.
+- **Remote layout:**
+  - OK: pause;
+  - ◀▶: ±10 s, ▲▼ and FF/RW: ±1 min;
+  - green button: next audio track, yellow or red button: subtitles;
+  - CH+/CH− and ⏭⏮: previous or next episode;
+  - Back: exit, or, if the next-episode card is on the screen, the card closes.
 
-  Почему: на пульте LG мало кнопок. Перемотка стрелками самая частая операция, поэтому на них короткий и длинный шаг.
-- **Полноэкранный режим включается первым нажатием кнопки пульта.** Браузер разрешает fullscreen только в ответ на действие пользователя, а без него видна панель браузера LG.
-- **Если браузер открыл сервер (из админки, «▶ На ТВ»), полноэкранный режим включается сам.** Когда свежая страница сообщила о себе и ещё не в fullscreen, сервер нажимает за пользователя OK через сокет ввода webOS (`tv.py button`). Браузер LG считает действием пользователя только OK: синяя кнопка и стрелки не подходят, это проверено. Нажатие, которое включает fullscreen, больше ничего не делает: страница 0,8 с игнорирует OK и клик (webOS превращает OK ещё и в клик), поэтому ничего не открывается и не ставится на паузу. То же действует и для живого пульта: первое OK только разворачивает на весь экран. Кнопка задаётся через `HPLAYER_FS_KEY`. Почему: человек сидит с пультом на диване и не должен нажимать лишнюю кнопку, только чтобы скрыть панель браузера.
-- **Кнопка Rakuten TV на пульте открывает hplayer.** ТВ сам сообщает серверу, какое приложение на экране (подписка, без опроса). Как только это Rakuten TV (`ui30`), сервер закрывает его и открывает плеер там, где остановились: на недосмотренной серии, на следующей за досмотренной или на главной. Полноэкранный режим включается сам. Приложение задаётся через `HPLAYER_TV_BUTTON_APP`, пустое значение выключает перехват. Почему: webOS не даёт переназначать кнопки и не сообщает об их нажатии, но сообщает, какое приложение открыто. Rakuten выбран потому, что им не пользуются, а кнопка под него на пульте есть. Prime Video оставили, кнопку с 4 точками не перехватить: она открывает не приложение, а экранную панель.
-- **Маршрутизация через hash, «Назад» = `history.back()`.** Кнопка «Назад» на пульте ведёт себя как в любом приложении на ТВ.
-- **«Просмотрено» = дошли до титров.** Титрами считаются последние `min(90 с, 10%)` длительности: у 22-минутной серии это последние 90 с, у 10-минутного видео последняя минута. Это одно правило на ТВ, в админке и в автоудалении (`series.is_watched`), чтобы они не расходились. Раньше было `max(5%, min(3 мин, 15%))`: у «Рика и Морти» карточка появлялась за 3 минуты до конца, задолго до настоящих титров.
-- **Когда начались титры, карточка «Следующая серия» только предлагает**: OK включает следующую серию, «Назад» скрывает карточку. Сама серия переключается лишь когда видео кончилось, с отсчётом 5 с, и пауза отсчёт останавливает. Почему: автопереход через 10 с после начала «титров» обрезал конец серии и сцены после титров.
-- **Кнопка «⏭ Следующая» и карточка следующей серии стоят справа вверху**, а не справа внизу. Внизу они наезжали на название и описание серии в панели плеера.
-- **«Продолжить» на главной:** начатое, свежее сверху, плюс следующая серия сериала, если последняя просмотренная досмотрена.
-- **Фокус на странице сериала:** серия, на которой остановились, затем последняя выбранная, затем первая непросмотренная.
-- **Значки загрузки на карточках:** ☁ значит ещё не скачано (скачается при включении), ⬇ N% значит качается. При переходе на нескачанную серию всплывает «качаю…», чтобы пауза перед стартом не выглядела как поломка.
-- **Ошибки показываются тостом с кодом** (например «ТВ не смог открыть видео (4)»), чтобы по фото экрана было понятно, что случилось.
-- **Прогресс хранится на Маке, а не в ТВ.** Он переживает очистку браузера ТВ и виден в админке.
+  Why: the LG remote has few buttons. Seeking with the arrows is the most frequent operation, so they carry a short and a long step.
+- **Fullscreen turns on with the first press of a remote button.** The browser allows fullscreen only in response to a user action, and without it the LG browser bar is visible.
+- **If the server opened the browser (from the admin page, "▶ On TV"), fullscreen turns on by itself.** When a fresh page has reported in and is not in fullscreen yet, the server presses OK for the user through the webOS input socket (`tv.py button`). The LG browser counts only OK as a user action: the blue button and the arrows do not work, this has been tested. The press that turns on fullscreen does nothing else: for 0.8 s the page ignores OK and click (webOS also turns OK into a click), so nothing opens and nothing gets paused. The same applies to the physical remote: the first OK only goes fullscreen. The button is set with `HPLAYER_FS_KEY`. Why: a person sits on the couch with the remote and should not have to press an extra button just to hide the browser bar.
+- **The Rakuten TV button on the remote opens hplayer.** The TV itself tells the server which app is on the screen (a subscription, no polling). As soon as it is Rakuten TV (`ui30`), the server closes it and opens the player where you left off: at the unfinished episode, at the one after a finished episode, or at the home page. Fullscreen turns on by itself. The app is set with `HPLAYER_TV_BUTTON_APP`, an empty value turns the interception off. Why: webOS does not let you remap buttons and does not report presses, but it does report which app is open. Rakuten was chosen because it is not used, and the remote has a button for it. Prime Video was left alone, and the button with 4 dots cannot be intercepted: it opens an on-screen panel, not an app.
+- **Routing through the hash, "Back" = `history.back()`.** The "Back" button on the remote behaves as in any TV app.
+- **"Watched" = reached the credits.** The credits are the last `min(90 s, 10%)` of the duration: for a 22-minute episode that is the last 90 s, for a 10-minute video the last minute. It is one rule on the TV, in the admin page and in auto-deletion (`series.is_watched`), so that they do not diverge. It used to be `max(5%, min(3 min, 15%))`: for "Rick and Morty" the card appeared 3 minutes before the end, long before the real credits.
+- **When the credits start, the "Next episode" card only offers**: OK starts the next episode, "Back" hides the card. The episode itself switches only when the video has ended, with a 5 s countdown, and pausing stops the countdown. Why: auto-advance 10 s after the start of the "credits" cut off the end of the episode and the post-credits scenes.
+- **The "⏭ Next" button and the next-episode card sit at the top right**, not the bottom right. At the bottom they overlapped the episode title and description in the player panel.
+- **"Continue" on the home page:** what you have started, most recent first, plus the next episode of a series if the last one you watched is finished.
+- **Focus on the series page:** the episode where you stopped, then the last selected one, then the first unwatched one.
+- **Download badges on cards:** ☁ means not downloaded yet (it downloads when you start it), ⬇ N% means it is downloading. When you move to an episode that is not downloaded, "downloading…" pops up, so that the pause before the start does not look like a failure.
+- **Errors are shown as a toast with a code** (for example "The TV could not open the video (4)"), so that a photo of the screen makes it clear what happened.
+- **Progress is stored on the Mac, not in the TV.** It survives clearing the TV browser and is visible in the admin page.
 
-## Админка (`/admin`, на Маке)
+## Admin page (`/admin`, on the Mac)
 
-- **Всё в одном месте:** загрузка drag&drop, метаданные, постеры, субтитры, массовая нумерация серий, удаление, «▶ На ТВ» и пульт.
-- **«Из Загрузок»:** видео из `~/Downloads` можно добавить, даже если оно ещё качается браузером. Ставится ссылка, и когда загрузка закончится, файл переедет в `inputs/` сам.
-- **«▶ На ТВ» работает, даже если ТВ на домашнем экране.** Сервер спрашивает у ТВ, какое приложение на экране (`getForegroundAppInfo`). Если это не браузер, или страница плеера во фоновой вкладке (`document.hidden`), браузер открывается сразу на видео. Иначе команда уходит в открытую страницу. Почему: webOS не останавливает страницу после Home, она продолжает слать статус, и админка считала ТВ «онлайн», хотя на экране ничего не появлялось.
-- **«Удалить сериал…» спрятано внизу раскрытого сериала**, это неприметная ссылка, а не кнопка в шапке. Работает и для сериала, где ничего не скачано. Удаляет подписку, очередь и загрузки, а после подтверждения и скачанные серии. Почему: на главном экране кнопка удаления сериала слишком заметна и её легко нажать случайно, а нужна она редко.
-- **«▶ На ТВ» и «Открыть плеер на ТВ» работают и с выключенным ТВ.** Сервер будит ТВ по Wake-on-LAN (пакеты на MAC Wi-Fi и проводного порта), а если ТВ включён с погашенным экраном, просто зажигает экран. Затем открывает плеер. Отдельной кнопки «Включить ТВ» в админке нет: включать ТВ имеет смысл только чтобы что-то смотреть. Почему: искать пульт ради того, чтобы включить ТВ и открыть браузер, — лишний шаг, раз Мак всё равно управляет ТВ. После пробуждения webOS через несколько секунд показывает поверх всего свой домашний экран, и браузер уходит в фон (проверено). Поэтому ещё 25 с сервер следит, что на экране браузер, и при необходимости открывает плеер заново.
-- **Пульт в админке.** ТВ опрашивает сервер, админка отправляет команды. Можно управлять с Мака, если пульт потерялся.
-- **Предупреждение «⚠ moov в конце»**, а не молчаливое перекодирование: пользователь видит, почему тормозит, и в README есть команда, которая это чинит.
-- **Индикатор диска** (свободно / занято сериалами) краснеет, когда места меньше порога. В подсказке при наведении — правила автоочистки и сколько она удалит при следующей проверке. Пользователь узнаёт о плане удаления заранее, а не после.
+- **Everything in one place:** drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV" and a remote.
+- **"From Downloads":** a video from `~/Downloads` can be added even if the browser is still downloading it. A link is put in place, and when the download finishes, the file moves to `inputs/` by itself.
+- **"▶ On TV" works even if the TV is on its home screen.** The server asks the TV which app is on the screen (`getForegroundAppInfo`). If it is not the browser, or the player page is in a background tab (`document.hidden`), the browser is opened straight at the video. Otherwise the command goes to the open page. Why: webOS does not stop a page after Home, it keeps sending status, and the admin page considered the TV "online" although nothing appeared on the screen.
+- **"Remove series…" is tucked away at the bottom of an expanded series**, it is an inconspicuous link, not a button in the header. It also works for a series where nothing is downloaded. It removes the subscription, the queue and the downloads, and after a confirmation the downloaded episodes too. Why: on the main screen a series removal button is too prominent and easy to press by accident, and it is rarely needed.
+- **"▶ On TV" and "Open the player on the TV" also work with the TV switched off.** The server wakes the TV with Wake-on-LAN (packets to the MACs of the Wi-Fi and the wired port), and if the TV is on with the screen off, it just turns the screen on. Then it opens the player. There is no separate "Turn on the TV" button in the admin page: turning the TV on only makes sense in order to watch something. Why: looking for the remote just to turn on the TV and open the browser is an extra step, since the Mac controls the TV anyway. After waking up, webOS shows its home screen on top of everything a few seconds later, and the browser goes to the background (tested). So for another 25 s the server checks that the browser is on the screen and reopens the player if needed.
+- **A remote in the admin page.** The TV polls the server, the admin page sends commands. You can control it from the Mac if the remote is lost.
+- **A "⚠ moov at the end" warning**, not silent re-encoding: the user sees why it is slow, and the README has a command that fixes it.
+- **The disk indicator** (free / used by series) turns red when there is less space than the threshold. The hover tooltip shows the auto-cleanup rules and how much it will delete at the next check. The user learns about the deletion plan in advance, not afterwards.
 
-## Расширение Chrome (`ext/`)
+## Chrome extension (`ext/`)
 
-- **Сценарий в три шага:** открыть фильм, нажать Play, кликнуть иконку и «Качать в hplayer». Пользователь ничего не ищет в DevTools: расширение само ловит, что играет плеер, и предлагает качество.
-- **Озвучка та, что выбрана в плеере сайта.** Не нужно второй раз выбирать её в попапе.
-- **Сериал добавляется целиком, но ничего не качается заранее.** В библиотеке появляются все серии (☁), качается та, которую включили. Почему: сезон занимает десятки ГБ, а смотрят по серии в день.
-- **Протухшая ссылка лечится без участия пользователя.** Сервер в фоне открывает страницу в Chrome, расширение отдаёт свежую ссылку и закрывает вкладку. Если не вышло, загрузка встаёт на паузу и продолжится, когда пользователь сам откроет страницу.
+- **A three-step flow:** open a film, press Play, click the icon and "Download to hplayer". The user does not look for anything in DevTools: the extension itself catches what the player is playing and offers the quality.
+- **The voice-over is the one selected in the site's player.** There is no need to pick it a second time in the popup.
+- **A series is added whole, but nothing is downloaded in advance.** All episodes appear in the library (☁), and the one you start is the one that downloads. Why: a season takes tens of GB, and people watch an episode a day.
+- **An expired link is fixed without the user's involvement.** The server opens the page in Chrome in the background, the extension hands over a fresh link and closes the tab. If that did not work, the download pauses and continues when the user opens the page themselves.
 
-- **Если CDN тормозит, пользователь сразу узнаёт, что делать.** «Тормозит» значит 3 ошибки подряд при загрузке. Тогда у загрузки в админке появляется ссылка «CDN тормозит: открой страницу и нажми Play ↗», а ТВ раз в минуту показывает подсказку. Свежая ссылка от расширения подставляется в идущую загрузку на лету, без паузы. Для серий сериала сервер сначала сам берёт свежую ссылку у плеера (не чаще раза в 2 мин), часто она ведёт на другой узел CDN. Почему: раньше загрузка молча повторяла попытки десятки раз, а на ТВ было «Format error» без объяснений.
+- **If the CDN is slow, the user learns right away what to do.** "Slow" means 3 errors in a row while downloading. Then the download in the admin page gets a "The CDN is slow: open the page and press Play ↗" link, and the TV shows a hint once a minute. A fresh link from the extension is swapped into the running download on the fly, without a pause. For series episodes the server first gets a fresh link from the player itself (at most once every 2 min), and it often leads to a different CDN node. Why: the download used to silently retry dozens of times, while the TV showed "Format error" with no explanation.
 
-## Автоудаление
+## Auto-deletion
 
-- **Удаляются только серии, скачанные расширением.** Их можно скачать снова, поэтому удалять их безопасно.
-- Просмотренное удаляется через 2 дня, нетронутое через 30. Если свободного места меньше 20 ГБ, первыми уходят самые старые просмотренные. Всё настраивается переменными `HPLAYER_KEEP_*` и `HPLAYER_MIN_FREE_GB`.
-- **Никогда не удаляется** то, что сейчас играет на ТВ, и серия после неё.
+- **Only episodes downloaded by the extension are deleted.** They can be downloaded again, so deleting them is safe.
+- Watched ones are deleted after 2 days, untouched ones after 30. If there is less than 20 GB of free space, the oldest watched ones go first. Everything is configured with the `HPLAYER_KEEP_*` and `HPLAYER_MIN_FREE_GB` variables.
+- **Never deleted**: whatever is playing on the TV right now, and the episode after it.

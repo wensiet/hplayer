@@ -1,89 +1,89 @@
 # hplayer
 
-Домашний плеер для ТВ: Mac раздаёт MP4 по HTTP, ТВ качает с запасом и буферизует (в отличие от AirPlay, никакого real-time).
-Только стандартная библиотека Python, ничего ставить не надо.
+A home player for the TV: the Mac serves MP4 over HTTP, the TV downloads ahead and buffers (unlike AirPlay, nothing is real-time).
+Python standard library only, nothing to install.
 
-Требования: macOS, Python 3.9+, LG webOS TV в той же сети (для `./hplayer tv`). Chrome нужен только для расширения.
+Requirements: macOS, Python 3.9+, an LG webOS TV on the same network (for `./hplayer tv`). Chrome is only needed for the extension.
 
-## Установка (инструкция для Claude Code / другого агента)
+## Installation (instructions for Claude Code / another agent)
 
-Если тебя попросили «настроить hplayer», делай по шагам и отчитывайся после каждого:
+If you were asked to "set up hplayer", go step by step and report after each step:
 
-1. **Проверь окружение.** `python3 --version` (нужен ≥ 3.9), `uname` = `Darwin`. Зависимостей нет, `pip install` не нужен.
-2. **Сделай CLI исполняемым:** `chmod +x hplayer`.
-3. **Запусти в фоне:** `./hplayer start`, затем `./hplayer status`. Он печатает адрес для ТВ (`http://<IP>:8080`) и админки. Занят порт? `HPLAYER_PORT=8090 ./hplayer start`. Видео лежат в другом месте? `HPLAYER_INPUTS=/path/to/videos`.
-4. **Проверь, что сервер отвечает:** `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/` должен вернуть `200`. Если нет, смотри `state/server.log`.
-5. **Спарь ТВ** (нужен человек с пультом): ТВ включён и в той же сети → `./hplayer tv pair` → человек подтверждает запрос на экране. Ключ сохраняется в `state/tv.json`. Если ТВ не находится: попроси человека дать терминалу доступ «Локальная сеть» (Системные настройки → Конфиденциальность и безопасность → Локальная сеть) и повтори.
-6. **Открой плеер на ТВ:** `./hplayer tv`.
-7. **Расширение Chrome** (по желанию, делает человек): `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → папка `ext/`. Если сервер не на `localhost:8080`, адрес меняется в попапе расширения.
-8. **Видео:** положи файлы в `inputs/` (формат ниже) или загрузи через админку.
+1. **Check the environment.** `python3 --version` (needs ≥ 3.9), `uname` = `Darwin`. There are no dependencies, `pip install` is not needed.
+2. **Make the CLI executable:** `chmod +x hplayer`.
+3. **Start it in the background:** `./hplayer start`, then `./hplayer status`. It prints the address for the TV (`http://<IP>:8080`) and for the admin page. Port taken? `HPLAYER_PORT=8090 ./hplayer start`. Videos are somewhere else? `HPLAYER_INPUTS=/path/to/videos`.
+4. **Check that the server responds:** `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/` should return `200`. If not, look at `state/server.log`.
+5. **Pair the TV** (needs a person with the remote): the TV is on and on the same network → `./hplayer tv pair` → the person confirms the request on the screen. The key is saved to `state/tv.json`. If the TV is not found: ask the person to give the terminal "Local Network" access (System Settings → Privacy & Security → Local Network) and try again.
+6. **Open the player on the TV:** `./hplayer tv`.
+7. **Chrome extension** (optional, done by a person): `chrome://extensions` → "Developer mode" → "Load unpacked" → the `ext/` folder. If the server is not at `localhost:8080`, change the address in the extension popup.
+8. **Videos:** put files into `inputs/` (format below) or upload them through the admin page.
 
-Что важно знать агенту (подробно в [AGENTS.md](AGENTS.md), решения в [docs/](docs/)):
-- `state/` и `inputs/` в git не попадают: там ключ ТВ, прогресс, загрузки и сами видео. Ничего оттуда не коммить.
-- Останавливать только своё: `./hplayer stop`. Процессы чужих серверов не трогать.
-- Код без зависимостей, это сознательное решение. Не добавляй `requirements.txt` и сторонние пакеты.
-- Модули: `server.py` (HTTP, библиотека, стриминг с Range), `grab.py` (докачка MP4 кусками), `playlist.py` (плейлисты Playerjs-плееров), `series.py` (сериалы с ленивой докачкой), `tv.py` (управление LG по SSAP), `web/` (плеер для ТВ и админка), `ext/` (расширение Chrome).
+What an agent needs to know (details in [AGENTS.md](AGENTS.md), decisions in [docs/](docs/)):
+- `state/` and `inputs/` stay out of git: they hold the TV key, progress, downloads and the videos themselves. Do not commit anything from there.
+- Stop only your own: `./hplayer stop`. Do not touch other servers' processes.
+- The code has no dependencies, and that is a deliberate decision. Do not add `requirements.txt` or third-party packages.
+- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (playlists of Playerjs players), `series.py` (series with lazy download), `tv.py` (LG control over SSAP), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
 
-## Запуск
+## Running
 
-Ничего не устанавливается, всё живёт в этой папке:
+Nothing gets installed, everything lives in this folder:
 
-    ./hplayer             # в терминале, Ctrl+C чтобы остановить
+    ./hplayer             # in the terminal, Ctrl+C to stop
     ./hplayer start|stop|restart|status|logs
-    ./hplayer admin       # открыть админку на Маке
-    ./hplayer tv          # открыть плеер в браузере ТВ (LG webOS API)
-    ./hplayer tv pair     # один раз: спарить ТВ (подтвердить пультом), ключ в state/tv.json
-    ./hplayer tv on       # включить ТВ по сети (Wake-on-LAN) или зажечь погашенный экран
-    python3 tv.py button HOME   # нажать кнопку пульта (HOME, BACK, ENTER, UP, BLUE, ...)
+    ./hplayer admin       # open the admin page on the Mac
+    ./hplayer tv          # open the player in the TV browser (LG webOS API)
+    ./hplayer tv pair     # once: pair the TV (confirm with the remote), key in state/tv.json
+    ./hplayer tv on       # turn on the TV over the network (Wake-on-LAN) or turn a switched-off screen back on
+    python3 tv.py button HOME   # press a remote button (HOME, BACK, ENTER, UP, BLUE, ...)
 
-Пока сервер работает, Mac не уходит в сон (`caffeinate -i`). Порт задаётся через `HPLAYER_PORT`, папка через `HPLAYER_INPUTS`. Если открываешь сервер по имени вроде `nas.home.arpa`, добавь его в `HPLAYER_HOSTS` (через запятую), иначе будет 403.
+While the server is running, the Mac does not go to sleep (`caffeinate -i`). The port is set with `HPLAYER_PORT`, the folder with `HPLAYER_INPUTS`. If you open the server by a name like `nas.home.arpa`, add it to `HPLAYER_HOSTS` (comma-separated), otherwise you get a 403.
 
-- **ТВ:** открой в браузере LG адрес `http://<IP мака>:8080` (его печатает `./hplayer status`) и добавь в закладки.
-- **Админка:** `http://localhost:8080/admin`: загрузка drag&drop, метадата, постеры, сабы, массовая нумерация серий, удаление, «▶ На ТВ» и пульт.
+- **TV:** open `http://<Mac IP>:8080` in the LG browser (`./hplayer status` prints it) and bookmark it.
+- **Admin page:** `http://localhost:8080/admin`: drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV" and a remote.
 
-ТВ ищется в сети сам (SSDP). Терминалу нужно разрешение «Локальная сеть» в настройках приватности macOS.
-Если ТВ сменил IP, удали `state/tv.json`.
+The TV is found on the network automatically (SSDP). The terminal needs the "Local Network" permission in the macOS privacy settings.
+If the TV has changed its IP, delete `state/tv.json`.
 
-**Кнопка Rakuten TV на пульте открывает hplayer** на серии, где остановился (пока работает сервер). Другое приложение: `HPLAYER_TV_BUTTON_APP=<id>`, выключить: `HPLAYER_TV_BUTTON_APP=`.
+**The Rakuten TV button on the remote opens hplayer** at the episode where you stopped (while the server is running). Another app: `HPLAYER_TV_BUTTON_APP=<id>`, to turn it off: `HPLAYER_TV_BUTTON_APP=`.
 
-**Включение ТВ с Мака.** «▶ На ТВ» и «Открыть плеер на ТВ» сами включают выключенный ТВ. Для этого на ТВ один раз включи «Включение через Wi-Fi» («Мобильное включение ТВ»): Настройки → Общие → Устройства → Управление ТВ (на старых webOS: Настройки → Общие → Внешние устройства). MAC-адрес ТВ запоминается при первом подключении, пока ТВ включён.
+**Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). The TV's MAC address is remembered on the first connection, while the TV is on.
 
-## Файлы
+## Files
 
-    inputs/Show.S01E02.mp4    видео (mp4/m4v/mov/webm), подпапки можно
-    inputs/Show.S01E02.json   {"title","series","season","episode","year","description"}, всё необязательно
-    inputs/Show.S01E02.jpg    постер (.jpg/.png/.webp)
-    inputs/Show.S01E02.srt    субтитры (.srt/.vtt)
+    inputs/Show.S01E02.mp4    video (mp4/m4v/mov/webm), subfolders are fine
+    inputs/Show.S01E02.json   {"title","series","season","episode","year","description"}, all optional
+    inputs/Show.S01E02.jpg    poster (.jpg/.png/.webp)
+    inputs/Show.S01E02.srt    subtitles (.srt/.vtt)
 
-Без JSON сезон и эпизод угадываются из `S01E02` / `1x02` в имени файла, а сериал из имени папки.
+Without the JSON, the season and episode are guessed from `S01E02` / `1x02` in the file name, and the series from the folder name.
 
-## Расширение для Chrome: качать с сайтов
+## Chrome extension: downloading from sites
 
-`ext/` ловит MP4, который играет плеер на странице (в том числе HLS, нарезанный из MP4, вида `…/720.mp4:hls:seg-1-v1-a2.ts`), и отдаёт его качать hplayer.
+`ext/` catches the MP4 that the player on the page is playing (including HLS cut from an MP4, like `…/720.mp4:hls:seg-1-v1-a2.ts`) and hands it to hplayer to download.
 
-Установка, один раз: `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → папка `ext/`.
+Installation, once: `chrome://extensions` → "Developer mode" → "Load unpacked" → the `ext/` folder.
 
-Как пользоваться: открой фильм, нажми Play, кликни иконку расширения, выбери качество и нажми «Качать в hplayer». Через пару секунд фильм появится в библиотеке, и его можно смотреть, пока он качается. Озвучка берётся та, что была выбрана в плеере.
+How to use it: open a film, press Play, click the extension icon, pick the quality and press "Download to hplayer". In a couple of seconds the film appears in the library, and you can watch it while it downloads. The voice-over is the one that was selected in the player.
 
-- Сервер качает кусками по 4 МБ в 4 потока, всегда начиная с места, где сейчас смотрит ТВ, так что перемотка вперёд тоже работает.
-- Ссылки живут несколько часов. Если ссылка протухла, загрузка встаёт на паузу. Открой страницу фильма и нажми Play: расширение само передаст новую ссылку.
-- Если CDN тормозит, в админке у загрузки появляется ссылка на страницу фильма: открой её и нажми Play, свежая ссылка подставится на лету. Серии сериалов сервер сначала пробует обновить сам.
-- Недокачанное лежит в `state/grabs/` и после перезапуска сервера докачивается. Удаление фильма в админке отменяет загрузку.
+- The server downloads in 4 MB chunks in 4 threads, always starting from the place the TV is watching right now, so seeking forward works too.
+- Links live for a few hours. If a link has expired, the download pauses. Open the film's page and press Play: the extension passes the new link by itself.
+- If the CDN is slow, the download in the admin page gets a link to the film's page: open it and press Play, and the fresh link is swapped in on the fly. For series episodes the server first tries to refresh the link itself.
+- Unfinished downloads sit in `state/grabs/` and resume after a server restart. Deleting a film in the admin page cancels the download.
 
-**Сериалы.** На странице сериала в попапе есть блок «Сериал»: выбираешь озвучку и качество и нажимаешь «Добавить сериал в hplayer». В библиотеке появляются все серии, нескачанные помечены ☁. Заранее ничего не качается: серия качается, когда её включаешь или плеер сам на неё перелистывает. Сервер берёт для неё свежую ссылку у плеера, и через несколько секунд она начинает играть, докачиваясь на ходу. Если протухла и ссылка на сам плеер, сервер открывает страницу сериала в Chrome в фоне, расширение передаёт новую ссылку и закрывает вкладку. Сериалы хранятся в `state/series.json`.
+**Series.** On a series page the popup has a "Series" block: you pick the voice-over and quality and press "Add series to hplayer". All episodes appear in the library, and the ones not downloaded are marked ☁. Nothing is downloaded in advance: an episode downloads when you start it or when the player moves on to it by itself. The server gets a fresh link for it from the player, and in a few seconds it starts playing while the rest downloads. If the link to the player itself has expired too, the server opens the series page in Chrome in the background, the extension passes the new link and closes the tab. Series are stored in `state/series.json`.
 
-**Какие плееры поддерживаются.** Любой прямой MP4 и HLS, который CDN нарезает из MP4 на лету (`…/720.mp4:hls:…`). Сериалы и смена озвучки работают с встраиваемыми плеерами на Playerjs вида `https://<host>/embed/<id>/<token>` с API `/api/playlist/load` (см. `playlist.py`). Под другой плеер правится `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `fetch`, `resolve`) и `EMBED_RE` в `ext/background.js`.
+**Which players are supported.** Any direct MP4, and HLS that a CDN cuts from an MP4 on the fly (`…/720.mp4:hls:…`). Series and switching the voice-over work with embeddable Playerjs players of the form `https://<host>/embed/<id>/<token>` with the `/api/playlist/load` API (see `playlist.py`). For another player, edit `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `fetch`, `resolve`) and `EMBED_RE` in `ext/background.js`.
 
-Качай только то, на что у тебя есть права.
+Download only what you have the rights to.
 
-## Пульт ТВ
+## TV remote
 
-OK: пауза · ◀▶: ±10 с · ▲▼: ±1 мин · зелёная: звуковая дорожка · жёлтая: субтитры · CH+/CH−: соседняя серия · Назад: выход. Прогресс сохраняется на Маке, есть «Продолжить» и автопереход на следующую серию.
+OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.
 
-## Если тормозит
+## If it is slow
 
-- ⚠ «moov в конце» в админке: метаданные лежат в конце файла, поэтому старт и перемотка медленные. Лечится без перекодирования:
+- ⚠ "moov at the end" in the admin page: the metadata sits at the end of the file, so starting and seeking are slow. Fixed without re-encoding:
   `brew install ffmpeg && ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`
-- ТВ пишет «формат не поддерживается»: нужен H.264 или HEVC плюс AAC в MP4. Звук AC3/DTS браузер ТВ обычно не играет:
+- The TV says "format not supported": you need H.264 or HEVC plus AAC in MP4. The TV browser usually does not play AC3/DTS audio:
   `ffmpeg -i in.mp4 -c:v copy -c:a aac -b:a 192k -movflags +faststart out.mp4`
-- Mac лучше подключить по кабелю или к 5 ГГц Wi-Fi.
+- It is better to connect the Mac by cable or to 5 GHz Wi-Fi.
