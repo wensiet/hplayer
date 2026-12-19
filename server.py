@@ -666,7 +666,7 @@ FS_KEY = os.environ.get("HPLAYER_FS_KEY", "ENTER")   # the LG browser counts onl
                                                       # swallows OK while not fullscreen (see web/index.html)
 
 
-def tv_fullscreen(since, wait=20):
+def tv_fullscreen(since, wait=30):
     """Browsers allow fullscreen only after a user action, and the TV page turns it on at the first key
     press. Once the freshly opened page reports in, press a key for the viewer (via the webOS input
     socket that counts as a real key press) unless the page is fullscreen already."""
@@ -712,10 +712,35 @@ def tv_play(item_id):
     return dict(tv_open_fullscreen("/#play/" + quote(item_id, safe="")), via="open")
 
 
+def tv_keep_front(url, wait=25):
+    """Right after waking up webOS puts its home screen over everything, the browser we just opened
+    included. Until the browser stays in front, open the page again (it is the same tab)."""
+    import tv
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        time.sleep(4)
+        t = tv.TV()
+        try:
+            t.connect(pair_wait=5)
+            if t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId") == BROWSER_APP:
+                return
+            print("hplayer: TV put its home screen over the player, opening it again")
+            t.open_url(url)
+        except Exception as e:
+            print("hplayer: could not bring the browser to front:", e)
+        finally:
+            t.close()
+
+
 def tv_open_fullscreen(path):
     since = time.time()
     r = tv_open(path)
-    threading.Thread(target=tv_fullscreen, args=(since,), daemon=True).start()
+
+    def after():
+        if r.get("power") == "woke":
+            tv_keep_front(r["url"])
+        tv_fullscreen(since)
+    threading.Thread(target=after, daemon=True).start()
     return r
 
 
