@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import base64
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -37,6 +38,7 @@ STATE_DIR = os.path.join(ROOT, "state")
 PROGRESS_FILE = os.path.abspath(os.environ.get("HPLAYER_PROGRESS", os.path.join(STATE_DIR, "progress.json")))
 WEB_DIR = os.path.join(ROOT, "web")
 PORT = int(os.environ.get("HPLAYER_PORT", "8080"))
+EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("HPLAYER_HOSTS", "").split(",") if h.strip()}
 DOWNLOADS = os.path.abspath(os.path.expanduser(os.environ.get("HPLAYER_DOWNLOADS", "~/Downloads")))
 GRAB_DIR = os.path.abspath(os.environ.get("HPLAYER_GRABS", os.path.join(STATE_DIR, "grabs")))   # downloads started by the Chrome extension (grab.py)
 
@@ -710,6 +712,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if not self._host_ok(self.headers.get("Host")):
+            return self._err(403, "unknown host name (add it to HPLAYER_HOSTS)")
         try:
             if path in ("/", "/index.html", "/tv"):
                 return self._static("index.html")
@@ -789,6 +793,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("expected object")
         return data
 
+    @staticmethod
+    def _host_ok(netloc):
+        """A name this server can really be reached by, not a DNS-rebinding domain pointed at us:
+        an IP, localhost, a Bonjour name (mac.local), a one-label LAN name, or HPLAYER_HOSTS."""
+        host = (urlparse("//" + (netloc or "")).hostname or "").lower()
+        if not host:
+            return False
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            pass
+        return host == "localhost" or host.endswith(".local") or "." not in host or host in EXTRA_HOSTS
+
     def _origin_ok(self):
         """Block cross-site POSTs (any web page could otherwise drive the API): no Origin (curl,
         old TV browser), this server itself, or a browser extension."""
@@ -796,12 +814,14 @@ class Handler(BaseHTTPRequestHandler):
         if not origin:
             return True
         o = urlparse(origin)
-        return o.scheme in ("chrome-extension", "moz-extension") or o.netloc == self.headers.get("Host")
+        if o.scheme in ("chrome-extension", "moz-extension"):
+            return True
+        return o.netloc == self.headers.get("Host") and self._host_ok(o.netloc)
 
     def do_POST(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
-        if not self._origin_ok():
+        if not self._host_ok(self.headers.get("Host")) or not self._origin_ok():
             return self._err(403)
         try:
             if path == "/api/upload":
