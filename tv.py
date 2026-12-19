@@ -181,7 +181,8 @@ class TV:
     A connector sets `kind`, `name`, `ssdp_st` and `port` and implements claims(), _register(),
     open_url() and browser_in_front(). The address, the pairing key, the pinned certificate and the
     MACs for Wake-on-LAN (state/tv.json) are handled here, the same way for every brand.
-    What only some TVs can do is named in `features`: "button" (button() presses remote keys),
+    What only some TVs can do is named in `features`: "button" (button() presses remote keys,
+    click_page() clicks the pointer on the page),
     "apps" (watch_apps() yields the app in front whenever it changes, close_app() closes one).
     To add a brand: subclass and list it in KINDS."""
 
@@ -414,6 +415,26 @@ class LG(TV):
             for n in names:
                 ws.send_text("type:button\nname:%s\n\n" % n)
                 time.sleep(0.15)
+        finally:
+            ws.close()
+
+    def click_page(self):
+        """Click the Magic Remote pointer on an empty spot of the page (top right, away from the cards).
+        Unlike OK this always reaches the page: when the browser reloads a tab that is already open,
+        keyboard focus stays on the browser's own bar and OK goes there (seen live), but a click lands
+        on the page, gives it focus and counts as a user action. Same caution as button()."""
+        u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
+        ws = WS(u.hostname, u.port or (3001 if u.scheme == "wss" else 3000), u.path,
+                timeout=self.timeout, secure=u.scheme == "wss")
+        try:
+            if ws.fingerprint and self.conf.get("cert_sha256") and ws.fingerprint != self.conf["cert_sha256"]:
+                raise RuntimeError("TV certificate changed on the input socket")
+            for _ in range(6):
+                ws.send_text("type:move\ndx:200\ndy:-120\ndown:0\n\n")
+                time.sleep(0.05)
+            time.sleep(0.3)
+            ws.send_text("type:click\n\n")
+            time.sleep(0.2)
         finally:
             ws.close()
 

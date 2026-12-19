@@ -716,7 +716,10 @@ def tv_fullscreen(since, wait=30):
             if not t.browser_in_front():
                 print("hplayer: not pressing %s for fullscreen: the browser is not on screen" % FS_KEY)
                 continue
-            t.button(FS_KEY)
+            if hasattr(t, "click_page"):   # reaches the page even when the browser's bar has focus
+                t.click_page()
+            else:
+                t.button(FS_KEY)
         except Exception as e:
             print("hplayer: fullscreen key press failed:", e)
         finally:
