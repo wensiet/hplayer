@@ -41,7 +41,7 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 - **A "⚠ moov at the end" warning**, not silent re-encoding: the user sees why it is slow, and the README has a command that fixes it.
 - **The disk indicator** (free / used by series) turns red when there is less space than the threshold. The hover tooltip shows the auto-cleanup rules and how much it will delete at the next check. The user learns about the deletion plan in advance, not afterwards.
 
-## Chrome extension (`ext/`)
+## Chrome / Firefox extension (`ext/`)
 
 - **A three-step flow:** open a film, press Play, click the icon and "Download to hplayer". The user does not look for anything in DevTools: the extension itself catches what the player is playing and offers the quality.
 - **The voice-over is the one selected in the site's player.** There is no need to pick it a second time in the popup.

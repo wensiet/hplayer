@@ -9,11 +9,13 @@
 #   ./hplayer admin      open the admin page in the Mac browser
 #   ./hplayer tv         open the player in the TV browser (LG or Samsung; pair once: ./hplayer tv pair)
 #   ./hplayer tv on      turn the TV on (Wake-on-LAN) or light its screen
-# Env: HPLAYER_PORT (default 8080), HPLAYER_INPUTS (default ./inputs)
+# Env: HPLAYER_PORT (default 8080), HPLAYER_INPUTS (default ./inputs); KEY=value lines in state/env set them for good
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
 DIR="$(cd "$(dirname "$SELF")" && pwd)"
+# this machine's settings, so they needn't be typed with every command (the file wins over the environment)
+if [[ -f "$DIR/state/env" ]]; then set -a; . "$DIR/state/env"; set +a; fi
 PORT="${HPLAYER_PORT:-8080}"
 STATE="$DIR/state"
 PIDF="$STATE/server.pid"

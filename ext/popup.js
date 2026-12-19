@@ -258,6 +258,15 @@ $("jobs").addEventListener("click", async (e) => {
   $("admin").onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: SERVER + "/admin" }); };
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   loadJobs();
+  // Firefox treats host permissions as optional (the user can switch them off, a temporary add-on
+  // may start without them). Without them neither the video links nor hplayer itself are reachable.
+  const sites = { origins: ["<all_urls>"] };
+  if (!(await chrome.permissions.contains(sites))) {
+    $("found").innerHTML = `The extension needs access to sites: without it, it sees no video on the page and cannot reach hplayer.
+      <button class="acc big" id="grant">Allow access</button>`;
+    $("grant").onclick = async () => { if (await chrome.permissions.request(sites)) location.reload(); };
+    return;
+  }
   if (tab) loadCapture();
   chrome.storage.session.onChanged.addListener((ch) => { if (tab && ch["tab:" + tab.id] && !videos.length) loadCapture(); });
 })();

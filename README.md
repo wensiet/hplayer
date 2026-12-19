@@ -48,6 +48,12 @@ If the TV has changed its IP, delete `state/tv.json`.
 
 **Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). The TV's MAC address is remembered on the first connection, while the TV is on.
 
+## Samsung TVs, Firefox, settings
+
+- **Settings file.** Put `KEY=value` lines into `state/env` (for example `HPLAYER_PORT=8090`) and every `./hplayer` command uses them.
+- **Samsung.** `./hplayer tv pair` works the same way: allow "hplayer" on the TV screen. Newer Samsung TVs cannot be told which page to open, `./hplayer tv` only brings their browser up. Open `http://<Mac IP>:<port>` in the TV browser once and make it the browser's home page.
+- **Firefox and its forks (Zen and others).** The same `ext/` folder: `about:debugging` → "This Firefox" → "Load Temporary Add-on" → `ext/manifest.json`. A temporary add-on is gone after the browser restarts. Set `HPLAYER_BROWSER=<app name>` (for example `Zen`) in `state/env`, so that an expired series link is refreshed in the browser that has the extension. The admin page and the extension work only on the Mac that runs the server.
+
 ## Files
 
     inputs/Show.S01E02.mp4    video (mp4/m4v/mov/webm), subfolders are fine

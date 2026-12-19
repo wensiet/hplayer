@@ -20,19 +20,25 @@ async function server() {
   return (server || DEFAULT_SERVER).replace(/\/+$/, "");
 }
 
+// Who made a request: Chrome gives the origin in `initiator`, Firefox the whole URL in `originUrl`.
+function initiatorOf(d) {
+  try { return d.initiator || new URL(d.originUrl).origin; } catch { return null; }
+}
+
 const lastSent = new Map(); // key -> time a fresh link was offered to hplayer
 
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
     if (d.tabId < 0 || SKIP_TYPES.has(d.type) || !MP4_RE.test(d.url)) return;
-    if (d.initiator && d.initiator.startsWith("chrome-extension://")) return;
+    const from = initiatorOf(d);
+    if (from && /^(chrome|moz)-extension:/.test(from)) return;
     const hls = d.url.indexOf(":hls:");
     const base = hls >= 0 ? d.url.slice(0, hls) : d.url;
     const a = hls >= 0 ? /-a(\d+)\b/.exec(d.url.slice(hls)) : null;
     remember(d.tabId, {
       key: videoKey(base), url: d.url, base, hls: hls >= 0,
       audio: a ? +a[1] - 1 : null,
-      referer: d.initiator ? d.initiator + "/" : null,
+      referer: from ? from + "/" : null,
       seen: Date.now(),
     });
   },

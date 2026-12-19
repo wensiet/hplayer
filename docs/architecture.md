@@ -41,8 +41,19 @@ Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a p
 - **We watch the TV with a subscription, not polling.** To intercept the Rakuten button, the server subscribes to `getForegroundAppInfo` once, and the TV itself sends an event when the app changes. There is no traffic when idle. A switched-off TV is detected through TCP keepalive (the OS sends a tiny packet every 30 s, and the server does not wake up for it), then the server waits for the TV to reappear on the network and checks for that every 10 s. Measured: the server together with a running episode download uses ~0.5% of one core, and the energy impact as estimated by macOS is 0.3 (a browser with an open tab is usually 5–30). Why: the server runs all the time on a laptop, so it has to be invisible to the battery.
 - Mac→TV commands are delivered through polling (poll) from the TV page, not through push: it is simpler and works in any browser.
 
+## Extension: one code base for Chrome and Firefox
+
+- **`ext/` loads in both browsers as it is, there is no second copy and no build step.** The WebExtensions API is already the common interface. The differences fit in the manifest and one function:
+  - `background` lists both `service_worker` (Chrome) and `scripts` (Firefox has no extension service workers); each browser ignores the other key.
+  - `content_security_policy` is set explicitly: Firefox's default for Manifest V3 adds `upgrade-insecure-requests`, which turns every request to `http://localhost` into https and breaks the link to hplayer.
+  - `browser_specific_settings.gecko.id`: without a fixed id `storage.sync` does not work in a temporarily loaded Firefox add-on.
+  - `initiatorOf()` in `background.js`: Chrome names the requesting site in `initiator`, Firefox in `originUrl`. The CDN needs it as the Referer.
+  - The popup asks for access to sites when it is missing: Firefox treats host permissions as optional.
+- **The browser that refreshes an expired player link is a setting (`HPLAYER_BROWSER`, default `Google Chrome`).** The server opens the page with `open -a <app>`; it has to be the browser that has the extension, and its app name cannot be learned from a request.
+
 ## Process
 
+- **`state/env` holds this machine's settings** (`KEY=value` lines: port, browser), `./hplayer` loads it on every command. Why: a port given only to `start` made `status`, `stop` and `tv` look at the wrong one.
 - `./hplayer` — a single bash script: start/stop/status/logs. The PID and the log live in `state/`.
 - `caffeinate -i` keeps the Mac awake while the server is running.
 - Auto-deletion runs once an hour in a background thread. An error in it never brings the server down.

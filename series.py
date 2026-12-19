@@ -24,6 +24,7 @@ import playlist
 KEEP_WATCHED_DAYS = float(os.environ.get("HPLAYER_KEEP_WATCHED_DAYS", "2"))   # watched -> deleted after this
 KEEP_IDLE_DAYS = float(os.environ.get("HPLAYER_KEEP_IDLE_DAYS", "30"))        # untouched -> deleted after this
 MIN_FREE_GB = float(os.environ.get("HPLAYER_MIN_FREE_GB", "20"))              # below this: watched go first, now
+BROWSER = os.environ.get("HPLAYER_BROWSER", "Google Chrome")   # the macOS app that has the extension (`open -a`)
 
 
 def is_watched(p):
@@ -107,7 +108,7 @@ class Series:
         return len(hits)
 
     def reopen(self, src, wait=40):
-        """The player page behind 'src' expired: open the site page in Chrome in the background; the
+        """The player page behind 'src' expired: open the site page in the browser in the background; the
         extension picks up the new player link (/api/queue/refresh) and closes that tab again.
         Returns True if a fresh link arrived."""
         page = src.get("page")
@@ -115,9 +116,9 @@ class Series:
             return False
         self._opened[page] = time.time()
         old = src.get("embed")
-        print("hplayer: player link expired, opening %s in Chrome to refresh it" % page)
+        print("hplayer: player link expired, opening %s in %s to refresh it" % (page, BROWSER))
         try:
-            subprocess.Popen(["open", "-g", "-a", "Google Chrome", page.split("#")[0] + "#hplayer-refresh"])
+            subprocess.Popen(["open", "-g", "-a", BROWSER, page.split("#")[0] + "#hplayer-refresh"])
         except OSError:
             return False
         vid = playlist.video_prefix(old)
@@ -224,8 +225,8 @@ class Series:
             try:
                 url, _q = self.grabs._fresh_url(src)
             except (OSError, ValueError) as err:
-                self.note[sub["id"]] = "the player link expired: open the series page in Chrome"
-                raise ValueError("could not get a link (%s). Open the series page in Chrome." % str(err)[:80])
+                self.note[sub["id"]] = "the player link expired: open the series page in the browser"
+                raise ValueError("could not get a link (%s). Open the series page in the browser." % str(err)[:80])
             meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description")}
             with self.grabs.lock:   # it was queued: it starts right now instead
                 self.grabs.queue = [q for q in self.grabs.queue
