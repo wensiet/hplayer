@@ -28,6 +28,7 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 
 ## Admin page (`/admin`, on the Mac)
 
+- **The admin page opens only on the Mac itself (`http://localhost:<port>/admin`).** From a phone or another computer it answers 403. Why: the server has no login, see "Security" in architecture.md.
 - **Everything in one place:** drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV" and a remote.
 - **"From Downloads":** a video from `~/Downloads` can be added even if the browser is still downloading it. A link is put in place, and when the download finishes, the file moves to `inputs/` by itself.
 - **"▶ On TV" works even if the TV is on its home screen.** The server asks the TV which app is on the screen (`getForegroundAppInfo`). If it is not the browser, or the player page is in a background tab (`document.hidden`), the browser is opened straight at the video. Otherwise the command goes to the open page. Why: webOS does not stop a page after Home, it keeps sending status, and the admin page considered the TV "online" although nothing appeared on the screen.

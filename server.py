@@ -644,6 +644,21 @@ class Remote:
 
 REMOTE = Remote()
 
+# What another device on the network (the TV) may call. Everything else is for this Mac only.
+TV_GET = ("/", "/index.html", "/tv", "/api/library", "/api/remote/poll")
+TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
+TV_POST = ("/api/progress", "/api/remote/status")
+
+
+def client_ok(addr, method, path):
+    """No login, so the client address is the boundary: loopback manages the server, the LAN only
+    watches. Without this any device at home could delete files or make us fetch arbitrary URLs."""
+    if ipaddress.ip_address(addr).is_loopback:
+        return True
+    if method == "POST":
+        return path in TV_POST
+    return path in TV_GET or path.startswith(TV_GET_PREFIX)
+
 def tv_open(path):
     """Open this server's TV page in the TV's browser via the webOS API (tv.py)."""
     import tv
@@ -872,6 +887,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._host_ok(self.headers.get("Host")):
             return self._err(403, "unknown host name (add it to HPLAYER_HOSTS)")
+        if not client_ok(self.client_address[0], "GET", path):
+            return self._err(403, "only from the Mac itself: http://localhost:%d%s" % (PORT, path))
         try:
             if path in ("/", "/index.html", "/tv"):
                 return self._static("index.html")
@@ -979,7 +996,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
-        if not self._host_ok(self.headers.get("Host")) or not self._origin_ok():
+        if (not self._host_ok(self.headers.get("Host")) or not self._origin_ok()
+                or not client_ok(self.client_address[0], "POST", path)):
+            self.close_connection = True   # the body was not read
             return self._err(403)
         try:
             if path == "/api/upload":
@@ -1359,7 +1378,7 @@ def main():
     print()
     for ip in local_ips():
         print("TV:     http://%s:%d" % (ip, PORT))
-        print("Admin:  http://%s:%d/admin" % (ip, PORT))
+    print("Admin:  http://localhost:%d/admin" % PORT)
     print("Ctrl+C to stop.")
     try:
         httpd.serve_forever()
