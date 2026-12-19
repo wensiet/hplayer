@@ -789,9 +789,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("expected object")
         return data
 
+    def _origin_ok(self):
+        """Block cross-site POSTs (any web page could otherwise drive the API): no Origin (curl,
+        old TV browser), this server itself, or a browser extension."""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        o = urlparse(origin)
+        return o.scheme in ("chrome-extension", "moz-extension") or o.netloc == self.headers.get("Host")
+
     def do_POST(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
+        if not self._origin_ok():
+            return self._err(403)
         try:
             if path == "/api/upload":
                 return self._upload(qs)
@@ -867,6 +878,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/playlist":
                 return self._json(playlist.fetch(str(data["embed"]), data.get("page")))
             if path == "/api/queue":
+                if not playlist.is_embed(str(data["embed"])):
+                    return self._err(400, "not a player page")
                 eps = [e for e in data["episodes"] if isinstance(e, dict) and e.get("data")]
                 n = GRABS.enqueue(str(data["embed"]), data.get("page"), safe_name(str(data["series"])) or "Сериал",
                                   int(data.get("quality") or 1080), eps, self._poster(data), data.get("description"))

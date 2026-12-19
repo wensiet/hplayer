@@ -494,7 +494,7 @@ class Grabber:
         threading.Thread(target=self._pump_loop, daemon=True, name="grab-queue").start()
 
     def _unique_name(self, meta):
-        title = meta.get("title") or "video"
+        title = re.sub(r'[/\\]', "_", str(meta.get("title") or "video"))
         base = title + (" (%s)" % meta["year"] if meta.get("year") and str(meta["year"]) not in title else "")
         if meta.get("series") and meta.get("season") is not None and meta.get("episode") is not None:
             name = series_rel(meta["series"], meta["season"], meta["episode"])
@@ -506,6 +506,9 @@ class Grabber:
         name, n = base + ".mp4", 2
         while os.path.lexists(os.path.join(self.inputs, name)) or name in taken:
             name, n = "%s [%d].mp4" % (base, n), n + 1
+        root = os.path.realpath(self.inputs)
+        if not os.path.realpath(os.path.join(root, name)).startswith(root + os.sep):
+            raise ValueError("bad name: %r" % name)
         return name
 
     def add(self, url, referer, meta, poster=None, source=None):
