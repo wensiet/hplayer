@@ -738,6 +738,64 @@ def tv_keep_front(url, wait=25):
             t.close()
 
 
+TV_BUTTON_APP = os.environ.get("HPLAYER_TV_BUTTON_APP", "ui30")   # Rakuten TV: its remote button opens hplayer; "" = off
+
+
+def resume_path():
+    """Where the viewer left off: the last thing played, or the next episode if it was finished."""
+    prog = load_progress()
+    if not prog:
+        return "/"
+    last = max(prog, key=lambda k: prog[k].get("updated") or 0)
+    ids = [i["id"] for i in library_items()]
+    target = last
+    if series.is_watched(prog[last]):
+        items = {i["id"]: i for i in library_items()}
+        it = items.get(last)
+        i = ids.index(last) if last in ids else -1
+        nxt = items.get(ids[i + 1]) if 0 <= i < len(ids) - 1 else None
+        target = nxt["id"] if it and nxt and it.get("series") and nxt.get("series") == it.get("series") else None
+    if not target or target not in ids:
+        return "/"
+    return "/?r=%d#play/%s" % (time.time(), quote(target, safe=""))
+
+
+def tv_button_loop():
+    """Turn a remote button we don't need into an hplayer button: when the app it launches comes to the
+    front, close it and open the player where the viewer left off. webOS gives no key events for app
+    buttons, but it does say which app is in front."""
+    if not TV_BUTTON_APP:
+        return
+    import tv
+    if not tv.load_conf().get("client_key"):
+        return
+    last_fired = 0.0
+    while True:
+        t = None
+        try:
+            if not tv.reachable(tv.load_conf().get("ip") or "", timeout=2):
+                time.sleep(10)
+                continue
+            t = tv.TV(timeout=5)
+            t.connect(pair_wait=5)
+            while True:
+                app = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
+                if app == TV_BUTTON_APP and time.time() - last_fired > 10:
+                    last_fired = time.time()
+                    print("hplayer: %s opened on the TV: switching to hplayer" % app)
+                    try:
+                        t.request("ssap://system.launcher/close", {"id": app})
+                    except RuntimeError:
+                        pass
+                    tv_open_fullscreen(resume_path())
+                time.sleep(1)
+        except Exception:          # TV went off, network hiccup: reconnect later
+            time.sleep(5)
+        finally:
+            if t:
+                t.close()
+
+
 def tv_open_fullscreen(path):
     since = time.time()
     r = tv_open(path)
@@ -1277,6 +1335,7 @@ def main():
     GRABS.load()
     SERIES.load()
     threading.Thread(target=retention_loop, daemon=True, name="retention").start()
+    threading.Thread(target=tv_button_loop, daemon=True, name="tv-button").start()
     items = scan_library()
     print("hplayer: %d video(s) in %s" % (len(items), INPUTS))
     for i in items:
