@@ -66,9 +66,14 @@
   .times { display: flex; font-size: 20px; color: #d6d3cc; }
   .times .sp { flex: 1; }
   .hint { font-size: 16px; color: #7c7d80; margin-top: 14px; }
-  .osd .nextbtn { position: absolute; right: 72px; bottom: 150px; font-size: 22px; font-weight: 600; padding: 12px 22px;
+  /* top-right, away from the title and description at the bottom */
+  .osdtop { position: absolute; top: 0; left: 0; right: 0; padding: 44px 72px 90px; text-align: right;
+    background: linear-gradient(to bottom, rgba(0,0,0,.65), rgba(0,0,0,0)); transition: opacity .3s; }
+  .osdtop.hide { opacity: 0; }
+  .osdtop.empty { display: none; }
+  .nextbtn { display: inline-block; font-size: 22px; font-weight: 600; padding: 12px 22px;
     border-radius: 10px; background: rgba(242,184,75,.16); color: #f2b84b; border: 2px solid rgba(242,184,75,.5); cursor: pointer; }
-  .osd .nextbtn.off { display: none; }
+  .nextbtn.off { display: none; }
   .center { position: absolute; top: 50%; left: 50%; margin: -60px 0 0 -160px; width: 320px; height: 120px;
     display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700;
     background: rgba(0,0,0,.6); border-radius: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
@@ -78,7 +83,7 @@
     animation: sp 0.9s linear infinite; display: none; }
   .spin.on { display: block; }
   @keyframes sp { to { transform: rotate(360deg); } }
-  .next { position: absolute; right: 72px; bottom: 200px; background: rgba(20,22,26,.95); padding: 22px 28px;
+  .next { position: absolute; right: 72px; top: 48px; z-index: 5; background: rgba(20,22,26,.95); padding: 22px 28px;
     border-radius: 12px; border: 3px solid #f2b84b; display: none; max-width: 520px; }
   .next.on { display: block; }
   .next .s { color: #8d8b86; font-size: 18px; }
@@ -97,14 +102,14 @@
   <video id="v" preload="auto" crossorigin="anonymous"></video>
   <div class="spin" id="spin"></div>
   <div class="center" id="center"></div>
-  <div class="next" id="next"><div class="s">Следующая серия через <span id="nextSec">5</span>… <span class="k">OK — сейчас · Назад — досмотреть</span></div><div class="t" id="nextTitle"></div></div>
+  <div class="next" id="next"><div class="s" id="nextHead"></div><div class="t" id="nextTitle"></div></div>
+  <div class="osdtop" id="osdTop"><div class="nextbtn off" id="nextBtn"></div></div>
   <div class="osd" id="osd">
     <div class="t" id="osdTitle"></div>
     <div class="s" id="osdSub"></div>
     <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div></div>
     <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span id="dur">0:00</span></div>
     <div class="hint">OK — пауза · ◀ ▶ — 10 сек · ▲ ▼ — 1 мин · CH ▲▼ — серии · Зелёная — озвучка · Жёлтая — субтитры · Назад — выход</div>
-    <div class="nextbtn off" id="nextBtn"></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -162,9 +167,9 @@
     var p = it.progress;
     return p && p.duration ? Math.min(1, p.position / p.duration) : 0;
   }
-  // credits: the last max(5%, min(3 min, 15%)) of a video. Past that point it counts as watched and
-  // the "next episode" card comes up (23-min episode: last 3 min; 2-h film: last 6 min)
-  function creditsAt(d) { return d - Math.max(0.05 * d, Math.min(180, 0.15 * d)); }
+  // credits: the last min(90 s, 10%) of a video. Past that point it counts as watched and the
+  // "next episode" card is offered (22-min episode: last 90 s; 10-min video: last 60 s)
+  function creditsAt(d) { return d - Math.min(90, 0.1 * d); }
   function watchedAt(pos, d) { return !!d && pos >= creditsAt(d); }
   function watched(it) { var p = it.progress; return !!p && watchedAt(p.position, p.duration); }
   function dlBadge(it) {
@@ -499,11 +504,20 @@
   });
   // "next episode" card with a countdown: when the credits start (once per play) and at the very end
   var creditsShown = false;
+  // sec == null: credits started, only offer it (OK switches); a number: the video ended, count down
   function startNextCountdown(sec) {
     var n = nextEpisode(playing);
-    if (!n || nextTimer) return !!n;
+    if (!n) return false;
+    if (nextTimer && nextTimer !== true) return true;
     $("nextTitle").innerHTML = esc(epLabel(n) + " · " + n.title);
-    $("nextSec").innerHTML = sec; $("next").className = "next on";
+    $("next").className = "next on";
+    if (sec == null) {
+      $("nextHead").innerHTML = 'Следующая серия <span class="k">OK — включить · Назад — скрыть</span>';
+      nextTimer = true;
+      return true;
+    }
+    clearInterval(nextTimer);
+    $("nextHead").innerHTML = 'Следующая серия через <span id="nextSec">' + sec + '</span>… <span class="k">OK — сейчас · Назад — остаться</span>';
     nextTimer = setInterval(function () {
       if (v.paused && !v.ended) return;   // paused on the credits: wait
       sec--; $("nextSec").innerHTML = sec;
@@ -513,7 +527,7 @@
   }
   v.addEventListener("timeupdate", function () {
     if (view !== "player" || creditsShown || v.paused || !playing || !isFinite(v.duration)) return;
-    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); startNextCountdown(10); }
+    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); startNextCountdown(null); }
   });
   v.addEventListener("ended", function () {
     saveProgress(true);
@@ -541,7 +555,7 @@
     $("nextBtn").className = "nextbtn" + (n ? "" : " off");
   }
   $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
-  function hideNext() { clearInterval(nextTimer); nextTimer = null; $("next").className = "next"; }
+  function hideNext() { if (nextTimer !== true) clearInterval(nextTimer); nextTimer = null; $("next").className = "next"; }
 
   function applySubs() {
     for (var i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = subsOn ? "showing" : "hidden";
@@ -565,8 +579,13 @@
 
   function showOsd(sticky) {
     $("osd").className = "osd";
+    $("osdTop").className = "osdtop" + (nextEpisode(playing) ? "" : " empty");
     clearTimeout(osdTimer);
-    if (!sticky && !v.paused) osdTimer = setTimeout(function () { if (!v.paused) $("osd").className = "osd hide"; }, 3500);
+    if (!sticky && !v.paused) osdTimer = setTimeout(function () {
+      if (v.paused) return;
+      $("osd").className = "osd hide";
+      $("osdTop").className = "osdtop hide" + (nextEpisode(playing) ? "" : " empty");
+    }, 3500);
     updateOsd();
   }
 

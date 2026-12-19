@@ -27,9 +27,9 @@ MIN_FREE_GB = float(os.environ.get("HPLAYER_MIN_FREE_GB", "20"))              # 
 
 
 def is_watched(p):
-    """Into the credits: the last max(5%, min(3 min, 15%)). Same rule as the TV page and admin."""
+    """Into the credits: the last min(90 s, 10%). Same rule as the TV page and admin."""
     d = p.get("duration") or 0
-    return bool(d) and (p.get("position") or 0) >= d - max(0.05 * d, min(180, 0.15 * d))
+    return bool(d) and (p.get("position") or 0) >= d - min(90, 0.1 * d)
 
 
 class Series:

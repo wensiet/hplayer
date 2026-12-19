@@ -329,7 +329,7 @@ function resumeOf(g) {
   return nx ? { it: nx, at: 0, after: last } : { it: last, at: 0, done: true };
 }
 // watched = into the credits: the last max(5%, min(3 min, 15%)) (same rule as the TV page and the server)
-const watchedP = (p) => !!(p && p.duration) && p.position >= p.duration - Math.max(0.05 * p.duration, Math.min(180, 0.15 * p.duration));
+const watchedP = (p) => !!(p && p.duration) && p.position >= p.duration - Math.min(90, 0.1 * p.duration);   // same as the TV page
 const isWatched = (it) => watchedP(it.progress);
 const fracOf = (it) => { const p = it.progress; return p && p.duration ? Math.min(1, p.position / p.duration) : 0; };
 const pillOf = (d) => d ? `<span class="pill">${d.remote ? "☁ не скачано" : "⬇ " + (d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have))}</span>` : "";
