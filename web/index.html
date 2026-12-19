@@ -10,6 +10,22 @@
     font-family: "LG Smart UI", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
   body { font-size: 22px; }
   .view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: none; }
+  .recbg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000 center / cover no-repeat; }
+  .recbg:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(to right, rgba(15,17,20,.97) 35%, rgba(15,17,20,.55) 70%, rgba(15,17,20,.2)); }
+  .recbody { position: absolute; left: 96px; top: 0; bottom: 0; width: 820px; display: flex; flex-direction: column; justify-content: center; }
+  .recbody .k { font-size: 18px; color: #f2b84b; letter-spacing: 2px; text-transform: uppercase; }
+  .recbody h1 { font-size: 56px; margin: 10px 0 6px; line-height: 1.1; }
+  .recbody .o { font-size: 20px; color: #8d8b86; }
+  .recbody .m { font-size: 22px; color: #d6d3cc; margin-top: 14px; }
+  .recbody .d { font-size: 22px; line-height: 1.5; color: #c9c6bf; margin-top: 22px; max-height: 270px; overflow: hidden; }
+  .recbody .why { font-size: 19px; color: #8d8b86; margin-top: 18px; }
+  .recbody .why2 { font-size: 23px; color: #f2b84b; margin-top: 20px; line-height: 1.4; }
+  .recbody .btns { margin-top: 34px; }
+  .btn { display: inline-block; font-size: 22px; font-weight: 600; padding: 14px 26px; margin-right: 16px; border-radius: 10px;
+    background: rgba(255,255,255,.08); border: 3px solid transparent; outline: none; }
+  .btn:focus, .btn.focus { border-color: #f2b84b; background: rgba(242,184,75,.16); color: #f2b84b; }
+  .recbody .soon { font-size: 16px; color: #6f6e6a; margin-top: 18px; }
   .view.on { display: block; }
   .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 48px 72px 120px; }
   header { display: flex; align-items: baseline; margin-bottom: 36px; }
@@ -99,6 +115,7 @@
 
 <div id="home" class="view"><div class="scroll" id="homeScroll"></div></div>
 <div id="show" class="view"><div class="scroll" id="showScroll"></div></div>
+<div id="rec" class="view"><div class="recbg" id="recBg"></div><div class="recbody" id="recBody"></div></div>
 <div id="player" class="view">
   <video id="v" preload="auto" crossorigin="anonymous"></video>
   <div class="spin" id="spin"></div>
@@ -234,12 +251,13 @@
       currentShow = decodeURIComponent(h.slice(5));
       return renderShow();
     }
+    if (h.indexOf("rec/") === 0) return renderRec(decodeURIComponent(h.slice(4)));
     renderHome();
   }
 
   function show(name) {
     view = name;
-    var vs = ["home", "show", "player"];
+    var vs = ["home", "show", "player", "rec"];
     for (var i = 0; i < vs.length; i++) $(vs[i]).className = "view" + (vs[i] === name ? " on" : "");
   }
 
@@ -256,7 +274,56 @@
       '</div><div class="meta"><div class="t">' + esc(opts.title || it.title) + '</div><div class="s">' + esc(opts.sub || "") + "</div></div></div>";
   }
 
+  // ---------------------------------------------------------------- recommendations (recs.py)
+  var recItems = [], recsAt = 0;
+  function loadRecs() {
+    if (Date.now() - recsAt < 600000) return;
+    recsAt = Date.now();
+    xhr("GET", "/api/recs", null, function (err, data) {
+      if (err || !data) return;
+      var had = recItems.length;
+      recItems = data.items || [];
+      if (view === "home" && (had || recItems.length)) { renderHome(); }
+    });
+  }
+  function recByKey(k) { for (var i = 0; i < recItems.length; i++) if (recItems[i].key === k) return recItems[i]; return null; }
+  function recSub(r) {
+    return [r.year, r.because && r.because.length ? "because of " + r.because[0] : (r.media === "tv" ? "series" : "film")].filter(Boolean).join(" · ");
+  }
+  function recCard(r) {
+    var bg = r.thumb ? ' style="background-image:url(\'' + esc(r.thumb) + '\')"' : "";
+    return '<div class="card f" tabindex="0" data-rec="' + esc(r.key) + '"><div class="thumb"' + bg + ">" +
+      (r.thumb ? "" : '<div class="ph">' + esc((r.title || "?").charAt(0)) + "</div>") +
+      (r.rating ? '<span class="badge">★ ' + r.rating.toFixed(1) + "</span>" : "") +
+      '</div><div class="meta"><div class="t">' + esc(r.title) + '</div><div class="s">' + esc(recSub(r)) + "</div></div></div>";
+  }
+  function renderRec(k) {
+    var r = recByKey(k);
+    if (!r) return go("#");
+    show("rec");
+    $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
+    var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
+    $("recBody").innerHTML = '<div class="k">You might like</div><h1>' + esc(r.title) + "</h1>" +
+      (r.original_title && r.original_title !== r.title ? '<div class="o">' + esc(r.original_title) + "</div>" : "") +
+      '<div class="m">' + esc(meta) + "</div>" +
+      (r.overview ? '<div class="d">' + esc(r.overview) + "</div>" : "") +
+      (r.why ? '<div class="why2">' + esc(r.why) + "</div>" : "") +
+      (r.because && r.because.length ? '<div class="why">Because you watched: ' + esc(r.because.join(", ")) + "</div>" : "") +
+      '<div class="btns"><div class="btn f" tabindex="0" data-back="1">Back</div><div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div></div>' +
+      '<div class="soon">Find and watch from a site: coming soon</div>';
+    focusEl(focusables()[0]);
+  }
+  function hideRec(k) {
+    xhr("POST", "/api/recs/hide", { key: k }, function () {});
+    var keep = [];
+    for (var i = 0; i < recItems.length; i++) if (recItems[i].key !== k) keep.push(recItems[i]);
+    recItems = keep;
+    toast("Won't show it again");
+    back();
+  }
+
   function renderHome() {
+    loadRecs();
     show("home");
     var g = groups(), html = '<header><div class="brand">hplayer</div><div class="brand-sub">' + items.length + " videos</div></header>";
     if (!items.length) {
@@ -277,6 +344,11 @@
         var c = cont[i];
         html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") + fmt(c.progress.position) + " / " + fmt(c.progress.duration) });
       }
+      html += "</div>";
+    }
+    if (recItems.length) {
+      html += "<h2>You might like</h2><div class=\"row\">";
+      for (i = 0; i < recItems.length; i++) html += recCard(recItems[i]);
       html += "</div>";
     }
     if (g.order.length) {
@@ -347,12 +419,13 @@
       else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
     }
     var key = view === "show" ? "show:" + currentShow : view;
-    lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || "";
+    lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") || "";
   }
   function restoreFocus(key) {
     var all = focusables(), want = lastFocus[key];
     for (var i = 0; i < all.length; i++) {
-      if (want && (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want)) { focusEl(all[i]); return true; }
+      if (want && (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
+          all[i].getAttribute("data-rec") === want)) { focusEl(all[i]); return true; }
     }
     if (!want && all.length && key === "home") { focusEl(all[0]); return true; }
     return false;
@@ -379,6 +452,11 @@
   function activate(el) {
     if (!el) return;
     if (el.getAttribute("data-reload")) return load(route);
+    var rk = el.getAttribute("data-rec");
+    if (rk) return go("#rec/" + encodeURIComponent(rk));
+    var hk = el.getAttribute("data-hide");
+    if (hk) return hideRec(hk);
+    if (el.getAttribute("data-back")) return back();
     var s = el.getAttribute("data-show"), p = el.getAttribute("data-play");
     if (s) go("#show/" + encodeURIComponent(s));
     else if (p) go("#play/" + encodeURIComponent(p));

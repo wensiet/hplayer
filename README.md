@@ -82,6 +82,14 @@ How to use it: open a film, press Play, click the extension icon, pick the quali
 
 Download only what you have the rights to.
 
+## Recommendations
+
+The TV home screen has a "You might like" row, picked from what was watched, using the TMDB catalogue (how it works: [docs/recommendations.md](docs/recommendations.md)). It needs a free TMDB key: themoviedb.org → sign up → Settings → API → Create. Put it in `state/tmdb_key.txt` (or the `TMDB_API_KEY` variable) and restart the server; both the API Key and the API Read Access Token work. Without a key there is simply no row.
+
+With an OpenRouter key in `state/openrouter_key.txt` (or `OPENROUTER_API_KEY`), a language model (DeepSeek V4 Pro by default, about $0.5 a month) picks the row from the engine's candidates and says for each why you will like it. Without the key the engine builds the row on its own.
+
+To take into account what you watched on sites before, copy the watch history page into a file and run `python3 recs.py import history.txt`.
+
 ## TV remote
 
 OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.

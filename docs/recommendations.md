@@ -1,0 +1,59 @@
+# Recommendations
+
+Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and "Not interested".
+
+## Decisions
+
+- **No ML training: a rule-based hybrid.** TMDB provides the neighbours, our signals set the weights. One household has far too little data to train anything; this engine is understandable, predictable and fits the standard library.
+- **Source: TMDB** (free community-built catalogue, needs a key). Wikidata is truly open, but recommendations from it are weak: it has no "watched together" data.
+- **Content language is separate from the interface.** The interface is English (see AGENTS.md), but titles, overviews and the LLM's reasons follow `HPLAYER_RECS_LANG` (default `ru-RU`): the library and the imported history are in Russian, and TMDB matches titles best in the language they are written in.
+- **What leaves the machine:** titles and years of what was watched (to TMDB, and to the LLM provider if a key is set). No identifiers, no timestamps.
+
+## How the score is computed
+
+1. **Weight of what was watched.** Both what was watched in hplayer (progress) and imported history from sites (below). `engagement × recency`, recency = `0.3 + 0.7 × 0.5^(days / 90)`. Fresh counts more, but old taste never drops below 30%: with a plain 60-day half-life, the whole 2024–2025 history counted for nothing.
+   - Series: `log2(1 + episodes)`. The log keeps 140 episodes of Family Guy from drowning everything else. In history, "season 3 episode 2" counts as `(3−1)×10 + 2` episodes.
+   - Film: `0.3 + 0.7 × share watched`; from history it counts as finished.
+   - **Dropped** is negative, and what it leads to sinks: in hplayer, under 20% of one episode and not back for 3 days (`−0.5`); in history, a single episode over a month ago (`−0.3`).
+   - Watched both here and elsewhere: the stronger signal wins.
+2. **Matching to TMDB** by title and year, cached in `state/recs.json`. Renamed or deleted titles drop out of the cache.
+3. **Candidates:** for every watched title, TMDB "recommendations" (watched together). "similar" (keyword overlap) is used only when there are no recommendations: live it is noise (Terminator → Pokémon 2000, Hellraiser 5).
+4. **Score:** `Σ weight / (1 + rank in that list)`, times
+   - a genre-profile bonus (up to ×1.5);
+   - quality: a Bayesian rating `(v/(v+200))·R + (200/(v+200))·6.5`, divided by 6.5, so 10/10 on 3 votes does not beat a hit;
+   - a penalty for looking like "Not interested" (up to −30% by genre overlap).
+
+   Already watched and hidden titles are dropped.
+5. **Films and series:** a series watched for 100 episodes outweighs any film, and without a quota films vanish from the row (live: 1 film out of 12 with 80 films in the history). The films' share of the row is the mean of their share by count and by weight. Each group gets MMR on its own, then they are merged by score.
+6. **Rating floor:** below 6.5 with 200+ votes is never suggested; viewers clearly did not like it (live, Justice League 6.1 kept coming up).
+7. **Variety:** MMR (λ = 0.7): every next card must be good *and* unlike the ones already picked. How many cards one watched title may fill depends on its share of the interest (at least 3): a fixed cap of 3 left a 6-card row when almost everything came from one series.
+8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
+9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes; whatever gets watched becomes a new seed.
+
+## The LLM pick (`llm.py`)
+
+The engine shortlists 40 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 12 and writes a reason for each, shown on the TV.
+
+- **Model:** `deepseek/deepseek-v4-pro` through OpenRouter (key in `state/openrouter_key.txt` or `OPENROUTER_API_KEY`, model via `HPLAYER_LLM_MODEL`). The user's choice: this is a matter of taste, and the price difference to flash models is cents a month.
+- **Reasoning is off** (`reasoning.enabled = false`). Measured on the real prompt: with reasoning on, V4 Pro spent the whole token budget thinking and returned nothing; `effort: low` and `reasoning.max_tokens` were both ignored by the provider. Without reasoning it answers in ~14 s, and the picks are good.
+- **Cost:** ~$0.016 per recompute (~8k input tokens), so about $0.5 a month at one recompute a day.
+- **The model only picks from the candidates:** unknown keys are dropped; if it picks fewer than 12, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
+- **Live example:** the engine alone gave Black Panther and Doctor Strange 2 (from Marvel); the model chose Better Call Saul, From, Pulp Fiction and Dune: Part Three, each with a reason tied to what the viewer watched.
+
+## Importing history
+
+A watch history page from a site, copied as text: `python3 recs.py import history.txt` or `POST /api/recs/history {text}` (from the Mac only). Stored in `state/recs.json`, never in git. Lines like `18-12-2026  Title (2018-2023, …)  1 сезон 4 серия (…)`; everything else is skipped.
+
+## Load
+
+Recomputed at most once a day, in the background, when the TV opens the home screen. TMDB neighbour lists are cached for a week (trimmed to the fields used). Live on 125 titles: the first run made 250 TMDB calls and took ~80 s in the background; a repeat run 0 calls and 0.2 s (plus ~14 s for the LLM, once a day). Otherwise the engine costs nothing.
+
+## Access
+
+The TV may read the row (`GET /api/recs`) and say "Not interested" (`POST /api/recs/hide`); recompute and history import are for the Mac only, like the rest of the management API.
+
+## Rejected
+
+- A custom classifier or embeddings of overviews: too little data, dependencies, unpredictable.
+- Built-in search on specific sites in the public repository: site modules stay local (see AGENTS.md).
+- LLM reasoning mode: see above, it returned nothing within any budget we tried.
