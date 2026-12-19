@@ -186,8 +186,9 @@ class RecsTest(unittest.TestCase):
         own = [i for i in out if i["source"] == "llm"]
         self.assertEqual([i["title"] for i in own], ["Хороший новый"])
         self.assertEqual(own[0]["why"], "Свежая находка")
-        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own title spread in
+        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own titles mixed in
         self.assertEqual(out[1]["title"], "Хороший новый")
+        self.assertEqual(len([i for i in out if i["source"] != "llm"]), len(set(i["key"] for i in out)) - 1)
         self.assertNotIn("Фильм, которого нет", [i["title"] for i in out])
         self.assertEqual(r.status()["llm"]["own"], 1)
 

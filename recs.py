@@ -40,9 +40,9 @@ RECENCY_FLOOR = 0.3      # old taste never fades below this share
 REFRESH = 24 * 3600
 LIST_TTL = 7 * 24 * 3600 # TMDB neighbour lists change slowly: reuse them for a week
 EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 22 episodes watched
-ROW = 12                 # recommendations shown
-SHORTLIST = 40           # candidates handed to the LLM (llm.py) to pick the row from
-EXTRAS = 4               # titles of its own the LLM may add (each checked on TMDB)
+ROW = 18                 # recommendations shown (plus the LLM's own titles mixed in)
+SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
+EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
 COEF = {"recommendations": 1.0, "similar": 0.5}
 # TMDB "similar" (keyword overlap) is mostly noise in practice (Terminator -> Pokemon 2000), so it is
@@ -511,14 +511,14 @@ class Recs:
         except Exception as e:     # TMDB trouble while checking: just no extras this time
             print("hplayer: recommendations: could not check the LLM's own titles:", e)
             extras = []
-        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW - len(extras)]]
-        for i, x in enumerate(extras):             # spread its own titles through the row: 2nd, 5th, 8th...
-            row.insert(min(len(row), 1 + i * 3), x)
+        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW]]
         for c in engine_row:                        # fewer picks than slots: top up from the engine
             if len(row) >= ROW:
                 break
-            if c["key"] not in {r["key"] for r in row}:
+            if c["key"] not in {r["key"] for r in row} | {x["key"] for x in extras}:
                 row.append(c)
+        for i, x in enumerate(extras):             # mixed in, not in a row of their own: 2nd, 6th, 10th...
+            row.insert(min(len(row), 1 + i * 4), x)
         info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
                 "seconds": round(time.time() - t0, 1),
                 "cost": usage.get("cost"), "at": time.time()}
