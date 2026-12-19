@@ -266,6 +266,31 @@ class TV:
         raise RuntimeError("TV did not wake up in %d s. Is 'Turn on via Wi-Fi' enabled on the TV? "
                            "(Settings > General > Devices > TV Management / External Devices)" % wait)
 
+    def subscribe(self, uri, payload=None):
+        """Yield every payload the TV pushes for a subscription (e.g. foreground app changes). Blocks
+        between events with no traffic at all; ends with ConnectionError when the TV goes away."""
+        self.n += 1
+        rid = "s%d" % self.n
+        self.ws.send(json.dumps({"type": "subscribe", "id": rid, "uri": uri, "payload": payload or {}}))
+        sock = self.ws.sock
+        sock.settimeout(None)
+        # a TV switched off just vanishes: let the OS probe the idle connection (one tiny packet per
+        # 30 s, no wakeups for us) so recv() fails within ~1 min instead of hanging forever
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for opt, val in (("TCP_KEEPALIVE", 30), ("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+            if hasattr(socket, opt):
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
+                except OSError:
+                    pass
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") != rid:
+                continue
+            if msg.get("type") == "error":
+                raise RuntimeError("%s: %s" % (uri, msg.get("error")))
+            yield msg.get("payload", {})
+
     def request(self, uri, payload=None):
         self.n += 1
         rid = "r%d" % self.n

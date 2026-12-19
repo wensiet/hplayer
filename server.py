@@ -760,10 +760,23 @@ def resume_path():
     return "/?r=%d#play/%s" % (time.time(), quote(target, safe=""))
 
 
+def tv_button_fire(app):
+    import tv
+    t = tv.TV()
+    try:
+        t.connect(pair_wait=5)
+        t.request("ssap://system.launcher/close", {"id": app})
+    except Exception:
+        pass
+    finally:
+        t.close()
+    tv_open_fullscreen(resume_path())
+
+
 def tv_button_loop():
     """Turn a remote button we don't need into an hplayer button: when the app it launches comes to the
     front, close it and open the player where the viewer left off. webOS gives no key events for app
-    buttons, but it does say which app is in front."""
+    buttons, but it pushes which app is in front (a subscription: no polling, no traffic while idle)."""
     if not TV_BUTTON_APP:
         return
     import tv
@@ -778,17 +791,13 @@ def tv_button_loop():
                 continue
             t = tv.TV(timeout=5)
             t.connect(pair_wait=5)
-            while True:
-                app = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
+            # the TV pushes an event when the app in front changes: nothing is sent while idle
+            for ev in t.subscribe("ssap://com.webos.applicationManager/getForegroundAppInfo"):
+                app = ev.get("appId")
                 if app == TV_BUTTON_APP and time.time() - last_fired > 10:
                     last_fired = time.time()
                     print("hplayer: %s opened on the TV: switching to hplayer" % app)
-                    try:
-                        t.request("ssap://system.launcher/close", {"id": app})
-                    except RuntimeError:
-                        pass
-                    tv_open_fullscreen(resume_path())
-                time.sleep(1)
+                    threading.Thread(target=tv_button_fire, args=(app,), daemon=True).start()
         except Exception:          # TV went off, network hiccup: reconnect later
             time.sleep(5)
         finally:
