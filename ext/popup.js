@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const gb = (n) => (n >= 1e9 ? (n / 1073741824).toFixed(2) + " ГБ" : Math.round(n / 1048576) + " МБ");
+const gb = (n) => (n >= 1e9 ? (n / 1073741824).toFixed(2) + " GB" : Math.round(n / 1048576) + " MB");
 
 let SERVER = "http://localhost:8080";
 let tab = null, videos = [], page = {}, probe = null, seriesLoaded = false;
@@ -26,6 +26,7 @@ function scrapePage() {
   };
 }
 
+// The Russian words below are not interface text: they match what sites put around a title.
 function parseTitle(p) {
   let raw = (p.h1 || p.og || p.docTitle || "").trim();
   raw = raw.split(/\s+(смотреть|онлайн)\b|\s[|—–]\s/i)[0].trim();
@@ -61,7 +62,7 @@ async function loadCapture() {
   }
   if (data && data.embed && !seriesLoaded) { seriesLoaded = true; loadSeries(data); }
   if (!videos.length) {
-    $("found").innerHTML = `<div class="mut">Видео пока не видно. Нажми <b>Play</b> в плеере на странице, ссылка поймается сама.</div>`;
+    $("found").innerHTML = `<div class="mut">No video seen yet. Press <b>Play</b> in the player on the page, the link is caught by itself.</div>`;
     return;
   }
   const p = parseTitle(page);
@@ -70,20 +71,20 @@ async function loadCapture() {
     <div class="found">
       <div class="poster" id="poster" style="${page.image ? `background-image:url('${esc(page.image)}')` : ""}"></div>
       <div style="flex:1;min-width:0">
-        <label class="f" style="margin-top:0">Название</label>
-        <div class="row"><input type="text" id="title" value="${esc(p.title)}"><input type="number" id="year" value="${esc(p.year || "")}" placeholder="год" style="width:70px"></div>
-        <div class="mut" style="margin-top:4px">${v.audio != null ? `Озвучка: дорожка ${v.audio + 1} (как сейчас в плеере)` : ""}</div>
+        <label class="f" style="margin-top:0">Title</label>
+        <div class="row"><input type="text" id="title" value="${esc(p.title)}"><input type="number" id="year" value="${esc(p.year || "")}" placeholder="year" style="width:70px"></div>
+        <div class="mut" style="margin-top:4px">${v.audio != null ? `Voice-over: track ${v.audio + 1} (as in the player now)` : ""}</div>
       </div>
     </div>
-    ${videos.length > 1 ? `<label class="f">Видео на странице</label><div class="q" id="vids">${videos.map((x, i) =>
-      `<label title="${esc(x.base)}"><input type="radio" name="v" value="${i}" ${i ? "" : "checked"}><span>${esc(new URL(x.base).pathname.split("/").pop())}${x.hls ? " · плеер" : ""}</span></label>`).join("")}</div>` : ""}
-    <label class="f">Качество</label><div class="q" id="qs"><span class="mut">проверяю…</span></div>
-    <details><summary>Сериал / описание</summary>
-      <label class="f">Сериал, сезон, серия</label>
-      <div class="grid"><input type="text" id="series" placeholder="название сериала"><input type="number" id="season" placeholder="сезон"><input type="number" id="episode" placeholder="серия"></div>
-      <label class="f">Описание</label><textarea id="desc">${esc(p.description)}</textarea>
+    ${videos.length > 1 ? `<label class="f">Videos on the page</label><div class="q" id="vids">${videos.map((x, i) =>
+      `<label title="${esc(x.base)}"><input type="radio" name="v" value="${i}" ${i ? "" : "checked"}><span>${esc(new URL(x.base).pathname.split("/").pop())}${x.hls ? " · player" : ""}</span></label>`).join("")}</div>` : ""}
+    <label class="f">Quality</label><div class="q" id="qs"><span class="mut">checking…</span></div>
+    <details><summary>Series / description</summary>
+      <label class="f">Series, season, episode</label>
+      <div class="grid"><input type="text" id="series" placeholder="series name"><input type="number" id="season" placeholder="season"><input type="number" id="episode" placeholder="episode"></div>
+      <label class="f">Description</label><textarea id="desc">${esc(p.description)}</textarea>
     </details>
-    <button class="acc big" id="go" disabled>⬇ Качать в hplayer</button>
+    <button class="acc big" id="go" disabled>⬇ Download to hplayer</button>
     <div id="msg" class="mut" style="margin-top:6px"></div>`;
   $("go").onclick = startGrab;
   const vids = $("vids");
@@ -92,7 +93,7 @@ async function loadCapture() {
 }
 
 async function loadQualities(v) {
-  $("qs").innerHTML = `<span class="mut">проверяю…</span>`;
+  $("qs").innerHTML = `<span class="mut">checking…</span>`;
   $("go").disabled = true;
   try {
     probe = await api("/api/grab/probe", { url: v.url, referer: v.referer });
@@ -100,7 +101,7 @@ async function loadQualities(v) {
     $("qs").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
     return;
   }
-  if (!probe.variants.length) { $("qs").innerHTML = `<span class="bad">CDN не отдал файл (ссылка протухла? обнови страницу)</span>`; return; }
+  if (!probe.variants.length) { $("qs").innerHTML = `<span class="bad">The CDN gave no file (link expired? reload the page)</span>`; return; }
   $("qs").innerHTML = probe.variants.map((x, i) =>
     `<label><input type="radio" name="q" value="${i}" ${x.current ? "checked" : ""}><span>${x.q ? x.q + "p" : "MP4"} · ${gb(x.size)}</span></label>`).join("");
   if (!document.querySelector("input[name=q]:checked")) document.querySelector("input[name=q]").checked = true;
@@ -113,7 +114,7 @@ async function startGrab() {
   const title = $("title").value.trim();
   if (!title) { $("title").focus(); return; }
   $("go").disabled = true;
-  $("msg").textContent = "Отправляю…";
+  $("msg").textContent = "Sending…";
   const meta = {
     title, year: $("year").value, description: $("desc").value.trim(),
     series: $("series").value.trim(), season: $("season").value, episode: $("episode").value,
@@ -121,7 +122,7 @@ async function startGrab() {
   };
   try {
     const r = await api("/api/grab", { url: q.url, referer: v.referer, page: tab.url, meta, poster: await posterDataUrl(page.image) });
-    $("msg").textContent = r.created ? "Качается. Смотреть можно, как только появится в библиотеке (через пару секунд)." : "Уже качается, ссылку обновил.";
+    $("msg").textContent = r.created ? "Downloading. It can be watched as soon as it shows up in the library (a couple of seconds)." : "Already downloading, the link is refreshed.";
     loadJobs();
   } catch (e) {
     $("msg").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
@@ -153,22 +154,22 @@ async function loadSeries(data) {
   const voices = [...voiceCount.entries()].sort((a, b) => b[1] - a[1]);
   const name = parseTitle(page).title.replace(/\s*\([^)]*сезон[^)]*\)\s*/i, " ").replace(/\s+\d+\s*сезон.*$/i, "").trim();
   $("seriesBody").innerHTML = `
-    <div class="mut">${pl.seasons.length} сез., ${eps.length} серий. В hplayer появятся все серии (серые); серия качается, когда её включаешь или плеер на неё перелистывает.</div>
-    <label class="f">Название сериала</label><input type="text" id="sName" value="${esc(name)}">
-    <label class="f">Озвучка</label><select id="sVoice">${voices.map(([t, n]) =>
-      `<option ${cur ? (t === cur.voice ? "selected" : "") : ""} value="${esc(t)}">${esc(t)} · ${n} сер.</option>`).join("")}</select>
-    <label class="f">Качество</label><select id="sQ"><option>1080</option><option>720</option><option>480</option></select>
-    <button class="acc big" id="sAdd">➕ Добавить сериал в hplayer</button>
+    <div class="mut">${pl.seasons.length} seasons, ${eps.length} episodes. All episodes show up in hplayer (greyed); an episode is downloaded when you play it or the player moves on to it.</div>
+    <label class="f">Series name</label><input type="text" id="sName" value="${esc(name)}">
+    <label class="f">Voice-over</label><select id="sVoice">${voices.map(([t, n]) =>
+      `<option ${cur ? (t === cur.voice ? "selected" : "") : ""} value="${esc(t)}">${esc(t)} · ${n} ep.</option>`).join("")}</select>
+    <label class="f">Quality</label><select id="sQ"><option>1080</option><option>720</option><option>480</option></select>
+    <button class="acc big" id="sAdd">➕ Add series to hplayer</button>
     <div id="sMsg" class="mut" style="margin-top:6px"></div>`;
   $("sAdd").onclick = async () => {
     $("sAdd").disabled = true;
-    $("sMsg").textContent = "Добавляю…";
+    $("sMsg").textContent = "Adding…";
     try {
       const r = await api("/api/series/add", {
         embed: data.embed, page: tab.url, name: $("sName").value.trim() || name, voice: $("sVoice").value,
         quality: +$("sQ").value, description: parseTitle(page).description, poster: await posterDataUrl(page.image),
       });
-      $("sMsg").textContent = `Готово: ${r.episodes} серий в hplayer. Включай любую на ТВ.`;
+      $("sMsg").textContent = `Done: ${r.episodes} episodes in hplayer. Play any of them on the TV.`;
       loadJobs();
     } catch (e) {
       $("sMsg").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
@@ -179,8 +180,8 @@ async function loadSeries(data) {
 
 // ---------------------------------------------------------------- jobs
 const STATUS = {
-  queued: "в очереди", downloading: "качается", done: "готово", cancelled: "отменено",
-  expired: "ссылка протухла: открой фильм и нажми Play, продолжится само", error: "ошибка",
+  queued: "queued", downloading: "downloading", done: "done", cancelled: "cancelled",
+  expired: "link expired: open the film and press Play, it resumes by itself", error: "error",
 };
 let jobsTimer;
 async function loadJobs() {
@@ -193,30 +194,30 @@ async function loadJobs() {
       const eta = j.status === "downloading" && j.speed > 256 * 1024 && j.total ? Math.round((j.total - j.have) / j.speed / 60) : null;
       return `<div class="job ${j.status}" data-key="${esc(j.key)}" data-id="${esc(j.id)}">
         <div class="t"><span title="${esc(j.id)}">${esc(j.title)}</span>
-          <button data-play ${j.streamable ? "" : "disabled"} title="Включить на ТВ">▶</button>
-          ${j.status !== "done" ? `<button data-cancel title="Отменить и удалить">✕</button>` : ""}</div>
+          <button data-play ${j.streamable ? "" : "disabled"} title="Play on the TV">▶</button>
+          ${j.status !== "done" ? `<button data-cancel title="Cancel and delete">✕</button>` : ""}</div>
         <div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>
         <div class="mut ${j.status === "error" || j.status === "expired" ? "bad" : ""}">${esc(STATUS[j.status] || j.status)}${j.error && j.status === "error" ? ": " + esc(j.error) : ""}
-          · ${j.total ? `${gb(j.have)} / ${gb(j.total)}` : ""}${j.status === "downloading" ? ` · ${(j.speed / 1048576).toFixed(1)} МБ/с` : ""}${eta != null ? ` · ~${eta} мин` : ""}${j.status === "downloading" && !j.total && !j.note ? " · подключаюсь к CDN…" : ""}${j.status === "downloading" && j.total && !j.streamable ? " · скоро можно смотреть" : ""}${j.note ? ` · <span class="bad">${esc(j.note)}</span>` : ""}</div>
+          · ${j.total ? `${gb(j.have)} / ${gb(j.total)}` : ""}${j.status === "downloading" ? ` · ${(j.speed / 1048576).toFixed(1)} MB/s` : ""}${eta != null ? ` · ~${eta} min` : ""}${j.status === "downloading" && !j.total && !j.note ? " · connecting to the CDN…" : ""}${j.status === "downloading" && j.total && !j.streamable ? " · can be watched soon" : ""}${j.note ? ` · <span class="bad">${esc(j.note)}</span>` : ""}</div>
       </div>`;
-    }).join("") : `<span class="mut">Пусто.</span>`;
+    }).join("") : `<span class="mut">Empty.</span>`;
     if (queue && queue.items.length) {
       const pad = (n) => String(n).padStart(2, "0");
-      $("jobs").innerHTML += `<div class="queue"><div class="t row"><span style="flex:1">В очереди: ${queue.items.slice(0, 6).map((q) =>
-        `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.items.length > 6 ? ` и ещё ${queue.items.length - 6}` : ""}</span>
-        <button id="qClear" title="Очистить очередь">✕</button></div>${queue.note ? `<div class="bad">${esc(queue.note)}</div>` : ""}</div>`;
+      $("jobs").innerHTML += `<div class="queue"><div class="t row"><span style="flex:1">Queued: ${queue.items.slice(0, 6).map((q) =>
+        `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.items.length > 6 ? ` and ${queue.items.length - 6} more` : ""}</span>
+        <button id="qClear" title="Clear the queue">✕</button></div>${queue.note ? `<div class="bad">${esc(queue.note)}</div>` : ""}</div>`;
       $("qClear").onclick = async () => { await api("/api/queue/clear", {}); loadJobs(); };
     }
     if (series && series.length) {
-      $("jobs").innerHTML += `<div class="queue"><h3>Сериалы в hplayer</h3>${series.map((s) =>
-        `<div class="row" data-sid="${esc(s.id)}"><span style="flex:1">${esc(s.name)} <span class="mut">· ${esc(s.voice || "")} · ${s.quality}p · скачано ${s.downloaded}/${s.episodes}</span>${s.note ? `<div class="bad">${esc(s.note)}</div>` : ""}</span>
-          ${s.page ? `<a href="${esc(s.page)}" target="_blank" title="Открыть источник">↗</a>` : ""}
-          <button data-srm title="Убрать сериал (скачанные серии останутся)">✕</button></div>`).join("")}</div>`;
+      $("jobs").innerHTML += `<div class="queue"><h3>Series in hplayer</h3>${series.map((s) =>
+        `<div class="row" data-sid="${esc(s.id)}"><span style="flex:1">${esc(s.name)} <span class="mut">· ${esc(s.voice || "")} · ${s.quality}p · downloaded ${s.downloaded}/${s.episodes}</span>${s.note ? `<div class="bad">${esc(s.note)}</div>` : ""}</span>
+          ${s.page ? `<a href="${esc(s.page)}" target="_blank" title="Open the source">↗</a>` : ""}
+          <button data-srm title="Remove the series (downloaded episodes stay)">✕</button></div>`).join("")}</div>`;
     }
     if (items.some((j) => j.status === "downloading" || j.status === "queued") || (queue && queue.items.length)) jobsTimer = setTimeout(loadJobs, 1500);
   } catch (e) {
     $("dot").classList.remove("on");
-    $("jobs").innerHTML = `<span class="bad">hplayer недоступен (${esc(SERVER)}). Запусти: <code>./hplayer start</code></span>`;
+    $("jobs").innerHTML = `<span class="bad">hplayer is unavailable (${esc(SERVER)}). Start it: <code>./hplayer start</code></span>`;
     jobsTimer = setTimeout(loadJobs, 3000);
   }
 }
@@ -224,13 +225,13 @@ async function loadJobs() {
 $("jobs").addEventListener("click", async (e) => {
   const srow = e.target.closest("[data-sid]");
   if (srow && e.target.matches("[data-srm]")) {
-    if (!confirm("Убрать сериал из hplayer? Скачанные серии останутся.")) return;
+    if (!confirm("Remove the series from hplayer? Downloaded episodes stay.")) return;
     await api("/api/series/remove", { id: srow.dataset.sid }).catch((err) => alert(err.message));
     return loadJobs();
   }
   const row = e.target.closest(".job"); if (!row) return;
   if (e.target.matches("[data-cancel]")) {
-    if (!confirm("Отменить загрузку и удалить скачанное?")) return;
+    if (!confirm("Cancel the download and delete what was downloaded?")) return;
     await api("/api/grab/cancel", { key: row.dataset.key }).catch((err) => alert(err.message));
     loadJobs();
   } else if (e.target.matches("[data-play]")) {
@@ -240,7 +241,7 @@ $("jobs").addEventListener("click", async (e) => {
       if (tv && tv.age < 6) await api("/api/remote/cmd", { cmd: "play", id });
       else await api("/api/tv/open", { path: "/#play/" + encodeURIComponent(id) });
       e.target.textContent = "✓";
-    } catch (err) { alert("ТВ: " + err.message); }
+    } catch (err) { alert("TV: " + err.message); }
   }
 });
 

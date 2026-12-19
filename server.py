@@ -697,7 +697,7 @@ def tv_fullscreen(since, wait=30):
 
 
 def tv_play(item_id):
-    """'▶ На ТВ': if our page is on the TV screen, tell it to play; otherwise (TV on its home screen,
+    """'▶ On TV': if our page is on the TV screen, tell it to play; otherwise (TV on its home screen,
     another app, our page in a background tab) open the browser on the video. The page keeps polling
     in the background on webOS, so 'it reported recently' alone does not mean it is visible."""
     st = REMOTE.status().get("tv") or {}
@@ -1044,9 +1044,9 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     return self._json(import_download(str(data.get("name", "")), str(data.get("folder", ""))))
                 except FileExistsError as e:
-                    return self._err(409, "уже есть в библиотеке: %s" % e)
+                    return self._err(409, "already in the library: %s" % e)
                 except FileNotFoundError as e:
-                    return self._err(404, "нет такого файла: %s" % e)
+                    return self._err(404, "no such file: %s" % e)
             if path == "/api/tv/play":
                 item_id = str(data.get("id", ""))
                 if not self._resolve(item_id) and not SERIES.find(item_id):
@@ -1067,7 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not playlist.is_embed(str(data["embed"])):
                     return self._err(400, "not a player page")
                 eps = [e for e in data["episodes"] if isinstance(e, dict) and e.get("data")]
-                n = GRABS.enqueue(str(data["embed"]), data.get("page"), safe_name(str(data["series"])) or "Сериал",
+                n = GRABS.enqueue(str(data["embed"]), data.get("page"), safe_name(str(data["series"])) or "Series",
                                   int(data.get("quality") or 1080), eps, self._poster(data), data.get("description"))
                 return self._json({"ok": True, "added": n})
             if path == "/api/queue/clear":
@@ -1077,7 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
                 embed, page = str(data["embed"]), data.get("page")
                 return self._json({"ok": True, "updated": GRABS.refresh_embed(embed, page) + SERIES.refresh_embed(embed, page)})
             if path == "/api/series/add":
-                sub = SERIES.add(str(data["embed"]), data.get("page"), safe_name(str(data["name"])) or "Сериал",
+                sub = SERIES.add(str(data["embed"]), data.get("page"), safe_name(str(data["name"])) or "Series",
                                  str(data.get("voice") or ""), int(data.get("quality") or 1080), self._poster(data),
                                  data.get("description"))
                 return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
@@ -1204,7 +1204,7 @@ class Handler(BaseHTTPRequestHandler):
         job = GRABS.job_for(real) if growing else None
         if job and not job.linked:
             self.close_connection = True
-            return self._err(503, "ещё качается начало файла")
+            return self._err(503, "the start of the file is still downloading")
         if growing:
             total = job.total if job else mp4_info(real)["total"]
             if not total:

@@ -1,55 +1,55 @@
-# Архитектурные решения
+# Architecture decisions
 
-## Без зависимостей
+## No dependencies
 
-Только стандартная библиотека Python 3. Нет `pip install`, нет venv, нет сборки: проект работает на любом Маке с python3. Поэтому WebSocket для webOS (`tv.py`), разбор MP4-боксов (`server.py`) и SSDP написаны вручную. Не добавлять сторонние пакеты без очень веской причины.
+Python 3 standard library only. No `pip install`, no venv, no build step: the project runs on any Mac with python3. That is why the WebSocket for webOS (`tv.py`), the MP4 box parsing (`server.py`) and SSDP are written by hand. Do not add third-party packages without a very strong reason.
 
-## HTTP с Range вместо стриминга
+## HTTP with Range instead of streaming
 
-`ThreadingHTTPServer` отдаёт файлы с поддержкой Range, плюс большой буфер отправки, чтобы Wi-Fi был загружен полностью. ТВ сам решает, сколько качать вперёд.
+`ThreadingHTTPServer` serves files with Range support, plus a large send buffer so that the Wi-Fi link is fully used. The TV decides by itself how far ahead to download.
 
-## Виртуальный MP4 для ТВ (`build_layout`)
+## Virtual MP4 for the TV (`build_layout`)
 
-Демуксер LG сдаётся, если `mdat` начинается далеко от начала файла: на 65 МБ сдался, на 9 МБ работал. Так бывает, когда `moov` огромный, например из-за 11 звуковых дорожек. Сервер собирает *виртуальный* файл: исходные байты до `moov`, затем компактный `moov` с одной видеодорожкой и одной звуковой (смещения `stco`/`co64` сдвинуты), затем остаток файла. Порог `MAX_MOOV_FOR_TV = 8 МБ`. Файл на диске не меняется. Так же устроено переключение звуковой дорожки.
+The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 65 MB it gave up, at 9 MB it worked. This happens when `moov` is huge, for example because of 11 audio tracks. The server builds a *virtual* file: the original bytes up to `moov`, then a compact `moov` with one video track and one audio track (`stco`/`co64` offsets shifted), then the rest of the file. The threshold is `MAX_MOOV_FOR_TV = 8 MB`. The file on disk is not changed. Switching the audio track works the same way.
 
-## Загрузчик (`grab.py`)
+## Downloader (`grab.py`)
 
-- Файл заранее создаётся разреженным, во всю длину (`.part`). Заполняется кусками по 4 МБ в 4 потока.
-- **Качаем от места, где читает ТВ.** Перемотка вперёд переносит туда загрузку, а чтение недокачанного куска ждёт его.
-- Как только пришли `ftyp + moov + заголовок mdat`, в `inputs/` появляется симлинк на `.part`, и ТВ уже может смотреть. Когда всё докачано, `.part` встаёт на место симлинка.
-- Ответ 403/404/410 означает, что ссылка протухла, и загрузка ставится на паузу (`expired`). Свежая ссылка от расширения подхватывает её с того же места. Ключ видео (`key_for`) не зависит от токенов в URL.
-- Если кусок качается медленнее 90 с (CDN иногда зависает на некэшированном диапазоне), он откладывается с растущей паузой, а остальные продолжают качаться.
-- Состояние хранится в `state/grabs/*.json` и переживает перезапуск сервера.
+- The file is created up front as a sparse file of full length (`.part`). It is filled in 4 MB chunks in 4 threads.
+- **We download from the place the TV is reading.** Seeking forward moves the download there, and a read of a chunk that is not downloaded yet waits for it.
+- As soon as `ftyp + moov + mdat header` have arrived, a symlink to the `.part` appears in `inputs/`, and the TV can already watch. When everything is downloaded, the `.part` takes the symlink's place.
+- A 403/404/410 response means the link has expired, and the download is paused (`expired`). A fresh link from the extension picks it up from the same place. The video key (`key_for`) does not depend on tokens in the URL.
+- If a chunk takes longer than 90 s to download (the CDN sometimes hangs on an uncached range), it is put aside with a growing pause, while the others keep downloading.
+- State is stored in `state/grabs/*.json` and survives a server restart.
 
-## Сериалы (`series.py`)
+## Series (`series.py`)
 
-- У нескачанной серии id в библиотеке точно такой же, какой будет путь к файлу (`Show/Show.S01E03.mp4`). Поэтому прогресс, порядок и «следующая серия» работают одинаково до скачивания и после.
-- Когда ТВ запрашивает `/media/<id>`, сервер берёт свежую ссылку у плеера (`playlist.py`), запускает загрузку и отвечает, как только начало файла на месте.
+- An episode that is not downloaded has exactly the same id in the library as its file path will be (`Show/Show.S01E03.mp4`). So progress, ordering and "next episode" work the same before and after the download.
+- When the TV requests `/media/<id>`, the server gets a fresh link from the player (`playlist.py`), starts the download and responds as soon as the beginning of the file is in place.
 
-## Поддержка плееров (`playlist.py`)
+## Player support (`playlist.py`)
 
-Работает с встраиваемыми плеерами на Playerjs: `https://<host>/embed/<id>/<token>`, плейлист в формате `#2…` (обфусцированный base64), свежие ссылки через `POST /api/playlist/load`. Всё, что зависит от конкретного плеера, собрано в `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `video_prefix`) и в `EMBED_RE` в `ext/background.js`. **Конкретные сайты в коде и документации не называются.**
+Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a playlist in the `#2…` format (obfuscated base64), fresh links via `POST /api/playlist/load`. Everything that depends on a specific player is gathered in `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `video_prefix`) and in `EMBED_RE` in `ext/background.js`. **Specific sites are not named in the code or the documentation.**
 
-## ТВ
+## TV
 
-- Управление LG через SSAP по WebSocket (TLS, порт 3001). Ключ спаривания и отпечаток сертификата хранятся в `state/tv.json`.
-- MAC-адреса для Wake-on-LAN берутся у самого ТВ (`connectionmanager/getinfo`) при первом подключении и хранятся в `state/tv.json`. Когда ТВ выключен, ни SSDP, ни SSAP не отвечают, поэтому узнать MAC в этот момент уже нельзя.
-- ТВ ищется через SSDP, поэтому терминалу нужно разрешение «Локальная сеть» в macOS.
-- ТВ-страница написана на ES5 (`var`, без стрелочных функций) и без библиотек: браузер webOS старый.
-- **За ТВ следим подпиской, а не опросом.** Чтобы перехватить кнопку Rakuten, сервер один раз подписывается на `getForegroundAppInfo`, и ТВ сам присылает событие при смене приложения. В простое трафика нет. Выключенный ТВ обнаруживается через TCP keepalive (ОС раз в 30 с шлёт крошечный пакет, сервер при этом не просыпается), потом сервер ждёт, пока ТВ снова появится в сети, и проверяет это раз в 10 с. Замер: сервер вместе с идущей загрузкой серии тратит ~0,5% одного ядра, энергопотребление по оценке macOS 0,3 (у браузера с открытой вкладкой обычно 5–30). Почему: сервер постоянно работает на ноутбуке, поэтому он должен быть незаметен для батареи.
-- Команды Мак→ТВ передаются через опрос (poll) с ТВ-страницы, а не через push: так проще и работает в любом браузере.
+- LG is controlled via SSAP over WebSocket (TLS, port 3001). The pairing key and the certificate fingerprint are stored in `state/tv.json`.
+- MAC addresses for Wake-on-LAN are taken from the TV itself (`connectionmanager/getinfo`) on the first connection and stored in `state/tv.json`. When the TV is off, neither SSDP nor SSAP responds, so the MAC can no longer be learned at that point.
+- The TV is found via SSDP, so the terminal needs the "Local Network" permission in macOS.
+- The TV page is written in ES5 (`var`, no arrow functions) and without libraries: the webOS browser is old.
+- **We watch the TV with a subscription, not polling.** To intercept the Rakuten button, the server subscribes to `getForegroundAppInfo` once, and the TV itself sends an event when the app changes. There is no traffic when idle. A switched-off TV is detected through TCP keepalive (the OS sends a tiny packet every 30 s, and the server does not wake up for it), then the server waits for the TV to reappear on the network and checks for that every 10 s. Measured: the server together with a running episode download uses ~0.5% of one core, and the energy impact as estimated by macOS is 0.3 (a browser with an open tab is usually 5–30). Why: the server runs all the time on a laptop, so it has to be invisible to the battery.
+- Mac→TV commands are delivered through polling (poll) from the TV page, not through push: it is simpler and works in any browser.
 
-## Процесс
+## Process
 
-- `./hplayer` — один bash-скрипт: start/stop/status/logs. PID и лог лежат в `state/`.
-- `caffeinate -i` держит Мак без сна, пока работает сервер.
-- Автоудаление запускается раз в час фоновым потоком. Ошибка в нём никогда не роняет сервер.
+- `./hplayer` — a single bash script: start/stop/status/logs. The PID and the log live in `state/`.
+- `caffeinate -i` keeps the Mac awake while the server is running.
+- Auto-deletion runs once an hour in a background thread. An error in it never brings the server down.
 
-## Безопасность
+## Security
 
-- **Без логина, но с проверкой Origin.** Сервер рассчитан на домашнюю сеть, учёток нет (см. product.md). Но любая открытая в браузере страница может отправить POST на `localhost:8080`. Поэтому POST принимается только без `Origin` (curl, старый браузер ТВ), с `Origin` самого сервера или от расширения (`chrome-extension://`). GET-запросы ничего не меняют.
-- **Белый список имён в `Host`** защищает от DNS rebinding (чужой домен, который указывает на наш IP). Принимаются IP-адреса, `localhost`, `*.local`, имена из одного слова и имена из `HPLAYER_HOSTS` (через запятую). Остальное получает 403, в том числе GET.
-- **ID расширения не закреплён.** У распакованного расширения ID зависит от пути к папке и у каждого свой, поэтому принимается любой `chrome-extension://`. Это допустимо: установленное расширение и так может делать запросы к localhost.
-- **Токена нет** сознательно. Браузер ТВ открывается по закладке, вводить токен с пульта неудобно. Если понадобится доступ не только из дома, нужен токен.
-- **Имена файлов от расширения чистятся**: `/` и `\` в названии заменяются, итоговый путь обязан лежать внутри `inputs/`. Название приходит со страницы сайта, доверять ему нельзя.
-- **Сервер ходит только по ссылкам на плеер** (`playlist.is_embed`) из `/api/queue` и `/api/series/add`. Ограничения на адреса в локальной сети нет: CDN и плеер могут быть где угодно, а POST от чужих сайтов отсекает проверка Origin.
+- **No login, but with an Origin check.** The server is meant for a home network, there are no accounts (see product.md). But any page open in the browser can send a POST to `localhost:8080`. So a POST is accepted only without `Origin` (curl, the old TV browser), with the server's own `Origin`, or from the extension (`chrome-extension://`). GET requests change nothing.
+- **An allowlist of names in `Host`** protects against DNS rebinding (a foreign domain that points to our IP). IP addresses, `localhost`, `*.local`, single-word names and names from `HPLAYER_HOSTS` (comma-separated) are accepted. Everything else gets a 403, including GET.
+- **The extension ID is not pinned.** An unpacked extension's ID depends on the folder path and is different for everyone, so any `chrome-extension://` is accepted. This is acceptable: an installed extension can make requests to localhost anyway.
+- **There is no token**, deliberately. The TV browser is opened from a bookmark, and typing a token with the remote is inconvenient. If access from outside the home is ever needed, a token is needed.
+- **File names from the extension are sanitized**: `/` and `\` in the title are replaced, and the final path must lie inside `inputs/`. The title comes from the site's page and cannot be trusted.
+- **The server only follows links to the player** (`playlist.is_embed`) from `/api/queue` and `/api/series/add`. There is no restriction on local network addresses: the CDN and the player can be anywhere, and POSTs from foreign sites are cut off by the Origin check.

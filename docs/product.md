@@ -1,25 +1,25 @@
-# Продукт
+# Product
 
-## Что это
+## What it is
 
-Домашний плеер: Mac раздаёт видео, телевизор LG (webOS) смотрит его в своём браузере. Пользователь один, иногда семья. Сеть домашняя.
+A home player: the Mac serves video, an LG TV (webOS) watches it in its browser. There is one user, sometimes the family. The network is a home network.
 
-## Какую проблему решает
+## What problem it solves
 
-AirPlay и зеркалирование работают в реальном времени: на Wi-Fi видео тормозит и рассыпается. hplayer отдаёт обычный MP4 по HTTP с Range, ТВ качает с запасом и буферизует. Пропал на секунду Wi-Fi, а просмотр не прервался.
+AirPlay and mirroring work in real time: on Wi-Fi the video stutters and breaks up. hplayer serves a plain MP4 over HTTP with Range, and the TV downloads ahead and buffers. The Wi-Fi dropped for a second, and playback was not interrupted.
 
-## Принципы
+## Principles
 
-1. **Ничего не устанавливать.** Только стандартная библиотека Python, всё живёт в папке проекта (`./hplayer`, `state/`, `inputs/`). Скачал папку и запустил.
-2. **Смотреть с пульта, не с ноутбука.** Всё, что нужно во время просмотра, делается пультом ТВ. Mac нужен для настройки и пополнения библиотеки.
-3. **Смотреть сразу.** Скачиваемое видео появляется в библиотеке, как только пришли первые мегабайты, и играет, пока докачивается. Серию сериала не надо качать заранее.
-4. **Не трогать файлы пользователя.** Проблемные MP4 (огромный `moov`, 11 звуковых дорожек) чинятся на лету в отдаваемом потоке, а не на диске.
-5. **Убирать за собой, но только своё.** Автоудаление касается только серий, скачанных расширением: их можно скачать снова. Файлы, которые положил пользователь, не удаляются никогда.
+1. **Install nothing.** Python standard library only, everything lives in the project folder (`./hplayer`, `state/`, `inputs/`). Download the folder and run it.
+2. **Watch with the remote, not the laptop.** Everything you need while watching is done with the TV remote. The Mac is for setup and for adding to the library.
+3. **Watch right away.** A video being downloaded appears in the library as soon as the first megabytes arrive, and plays while the rest downloads. A series episode does not have to be downloaded in advance.
+4. **Do not touch the user's files.** Problem MP4s (a huge `moov`, 11 audio tracks) are fixed on the fly in the served stream, not on disk.
+5. **Clean up after yourself, but only your own.** Auto-deletion only touches episodes downloaded by the extension: they can be downloaded again. Files the user put there are never deleted.
 
-## Что сознательно не делаем
+## What we deliberately do not do
 
-- Перекодирование (ffmpeg в рантайме). Если формат ТВ не поддерживает, README подсказывает команду ffmpeg, но сервер сам ничего не перекодирует.
-- Учётки, пароли, доступ из интернета. Это сервер для домашней сети.
-- Обход DRM. Расширение ловит только обычные MP4 и HLS, нарезанный из MP4.
-- Кнопка «Пропустить заставку» и автопропуск заставок. Пользователь отказался: не нужно.
-- «Вы ещё смотрите?» (пауза после нескольких серий подряд без нажатий). Пользователь отказался: раздражает.
+- Re-encoding (ffmpeg at runtime). If the TV does not support the format, the README suggests an ffmpeg command, but the server itself re-encodes nothing.
+- Accounts, passwords, access from the internet. This is a server for a home network.
+- DRM circumvention. The extension only catches plain MP4 and HLS cut from MP4.
+- A "Skip intro" button and automatic intro skipping. The user declined: not needed.
+- "Are you still watching?" (a pause after several episodes in a row with no button presses). The user declined: it is annoying.

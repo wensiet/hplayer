@@ -60,14 +60,14 @@ def normalize(url):
     """Player URL -> (mp4 url, audio track index or None). Raises ValueError if it isn't an MP4."""
     u = urlparse(url)
     if u.scheme not in ("http", "https") or not u.netloc:
-        raise ValueError("нужна http(s) ссылка")
+        raise ValueError("an http(s) link is needed")
     m = HLS_MP4_RE.match(url)
     if m:
         a = AUDIO_RE.search(m.group(2))
         return m.group(1), (int(a.group(1)) - 1 if a else None)
     if u.path.lower().endswith((".mp4", ".m4v")):
         return url, None
-    raise ValueError("это не MP4 (чистый HLS без MP4 пока не поддерживается)")
+    raise ValueError("this is not an MP4 (plain HLS without an MP4 is not supported yet)")
 
 
 def key_for(mp4_url):
@@ -135,12 +135,12 @@ def mp4_ready_offset(head):
         if size == 1:
             size = struct.unpack(">Q", head[pos + 8:pos + 16])[0]
         if typ == b"mdat":
-            raise ValueError("moov в конце файла: смотреть во время загрузки не выйдет")
+            raise ValueError("moov is at the end of the file: it cannot be watched while downloading")
         if typ == b"moov":
             end = pos + size
             return end + 16
         if size < 8:
-            raise ValueError("не похоже на MP4")
+            raise ValueError("does not look like an MP4")
         pos += size
     return None
 
@@ -156,7 +156,7 @@ class Job:
         self.url = st["url"]
         self.referer = st.get("referer")
         self.meta = st.get("meta") or {}
-        self.name = st["name"]                       # path inside inputs/, e.g. "Шарада (1963).mp4"
+        self.name = st["name"]                       # path inside inputs/, e.g. "Charade (1963).mp4"
         self.total = st.get("total")
         self.ready = st.get("ready")                 # bytes needed before the file is playable
         self.linked = bool(st.get("linked"))
@@ -175,7 +175,7 @@ class Job:
         self.cond = threading.Condition()
         self.workers = []
         self.speed = 0.0
-        self.note = None                             # e.g. "CDN не отвечает, попытка 2/6"
+        self.note = None                             # e.g. "CDN not answering, attempt 2/6"
         self.fails = {}                              # chunk -> failed attempts
         self.retry_at = {}                           # chunk -> don't retry before this time
         self.streak = 0                              # failures in a row, any chunk
@@ -291,7 +291,7 @@ class Job:
             try:
                 with _request(self.url, self.referer, start, end) as r:
                     if r.status != 206 and not (r.status == 200 and start == 0):
-                        raise ValueError("сервер не поддерживает Range (HTTP %d)" % r.status)
+                        raise ValueError("the server does not support Range (HTTP %d)" % r.status)
                     total = None
                     m = re.search(r"/(\d+)$", r.headers.get("Content-Range") or "")
                     if m:
@@ -307,28 +307,28 @@ class Job:
                         buf += b
                         self._count(len(b))
                         if time.time() - t0 > CHUNK_DEADLINE:
-                            raise OSError("кусок качается дольше %d с" % CHUNK_DEADLINE)
+                            raise OSError("a chunk takes longer than %d s" % CHUNK_DEADLINE)
                     if len(buf) < want and (total is None or start + len(buf) < total):
-                        raise OSError("оборвалось на %d из %d байт" % (len(buf), want))
+                        raise OSError("cut off at %d of %d bytes" % (len(buf), want))
                     if not self.fails:
                         self.note = None
                     return bytes(buf), total
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403, 404, 410):
-                    raise Expired("ссылка протухла (HTTP %d)" % e.code)
+                    raise Expired("the link expired (HTTP %d)" % e.code)
                 err = e
             except (urllib.error.URLError, OSError) as e:
                 err = e
             if self.status != "downloading":
-                raise Expired("остановлено")
+                raise Expired("stopped")
             if attempt + 1 >= attempts:
                 break
-            self.note = "CDN не отвечает (%s), попытка %d/%d" % (str(err)[:60], attempt + 2, attempts)
+            self.note = "CDN not answering (%s), attempt %d/%d" % (str(err)[:60], attempt + 2, attempts)
             print("hplayer: grab %s: %s" % (self.key, self.note))
             self.lagging()
             time.sleep(delay)
             delay = min(delay * 2, 30)
-        raise OSError("не качается: %s" % err)
+        raise OSError("cannot download: %s" % err)
 
     def _count(self, n):
         self._bytes += n
@@ -341,7 +341,7 @@ class Job:
         """First chunk: learn the size, create the sparse file."""
         data, total = self._fetch(0, CHUNK - 1)
         if not total:
-            raise ValueError("сервер не сказал размер файла")
+            raise ValueError("the server did not say the file size")
         with open(self.part, "wb") as f:
             f.truncate(total)
             f.write(data)
@@ -400,13 +400,13 @@ class Job:
                             self.retry_at[i] = time.time() + min(5 * 2 ** (self.fails[i] - 1), 120)
                             self.streak += 1
                             stuck = self.fails[i] >= 15 or self.streak >= 40
-                        self.note = ("CDN ещё не отдаёт часть файла (так бывает в начале, пока он прогревает кэш), "
-                                     "пробую дальше: кусок %d МБ, попытка %d" % (start >> 20, self.fails[i]))
+                        self.note = ("the CDN does not give a part of the file yet (it happens at the start, while it warms its cache), "
+                                     "trying on: chunk at %d MB, attempt %d" % (start >> 20, self.fails[i]))
                         print("hplayer: grab %s: %s" % (self.key, self.note))
                         if self.streak >= LAG_STREAK:
                             self.lagging()
                         if stuck:
-                            raise OSError("CDN не отдаёт файл: %s" % e)
+                            raise OSError("the CDN does not give the file: %s" % e)
                         continue
                     except BaseException:
                         with self.cond:
@@ -780,7 +780,7 @@ class Grabber:
         try:
             url, _ = self._fresh_url(job.source)
         except (OSError, ValueError) as e:
-            job.note = "не удалось обновить ссылку (%s): открой сериал в браузере" % str(e)[:60]
+            job.note = "could not refresh the link (%s): open the series in the browser" % str(e)[:60]
             return
         job.url = url
         print("hplayer: grab %s: fresh link from the player" % job.key)
@@ -807,13 +807,13 @@ class Grabber:
         try:
             url, got_q = self._fresh_url(q)
         except (OSError, ValueError) as e:
-            self.queue_note = "жду: не получилось взять ссылку на S%02dE%02d (%s). Открой сериал в браузере." % (
+            self.queue_note = "waiting: could not get a link for S%02dE%02d (%s). Open the series in the browser." % (
                 q["season"], q["episode"], str(e)[:60])
             time.sleep(30)
             return
         self.queue_note = None
         meta = {"series": q["series"], "season": q["season"], "episode": q["episode"],
-                "title": q.get("title") or "Серия %d" % q["episode"], "description": q.get("description")}
+                "title": q.get("title") or "Episode %d" % q["episode"], "description": q.get("description")}
         src = {k: q[k] for k in ("embed", "page", "data", "quality", "voice", "season", "episode")}
         self.add(url, None, meta, poster=q.get("poster"), source=src)
         with self.lock:

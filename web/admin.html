@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -158,57 +158,57 @@
     <div class="brand">hplayer</div>
     <div class="urls" id="urls"></div>
     <div class="sp"></div>
-    <a href="/" target="_blank"><button class="ghost">Открыть TV-интерфейс ↗</button></a>
+    <a href="/" target="_blank"><button class="ghost">Open the TV interface ↗</button></a>
   </div>
 
   <div class="grid">
     <div class="panel">
       <div class="tools">
-        <input type="search" id="q" placeholder="Поиск…">
+        <input type="search" id="q" placeholder="Search…">
         <div class="sp"></div>
         <span class="disk" id="disk"></span>
-        <button class="ghost" id="selAll">Выбрать все</button>
-        <button id="refresh">Обновить</button>
+        <button class="ghost" id="selAll">Select all</button>
+        <button id="refresh">Refresh</button>
       </div>
       <div class="bulk" id="bulk">
         <b id="bulkN"></b>
-        <input id="bSeries" placeholder="Сериал" list="seriesList">
-        <input id="bSeason" placeholder="Сезон" type="number" style="width:90px">
-        <input id="bStart" placeholder="С эпизода" type="number" style="width:110px" title="Пронумеровать выбранные по порядку, начиная с этого номера">
-        <button class="acc" id="bApply">Применить</button>
-        <button class="danger" id="bDelete">Удалить</button>
-        <button class="ghost" id="bClear">Снять выбор</button>
+        <input id="bSeries" placeholder="Series" list="seriesList">
+        <input id="bSeason" placeholder="Season" type="number" style="width:90px">
+        <input id="bStart" placeholder="From episode" type="number" style="width:110px" title="Number the selected ones in order, starting from this number">
+        <button class="acc" id="bApply">Apply</button>
+        <button class="danger" id="bDelete">Delete</button>
+        <button class="ghost" id="bClear">Clear selection</button>
       </div>
       <div id="lib"></div>
     </div>
 
     <div style="display:flex;flex-direction:column;gap:18px">
       <div class="panel">
-        <div class="hd"><h3>Телевизор</h3><div class="sp"></div><div class="tvst"><span class="dot" id="tvDot"></span><span id="tvState" class="hintbox">нет связи</span></div></div>
+        <div class="hd"><h3>TV</h3><div class="sp"></div><div class="tvst"><span class="dot" id="tvDot"></span><span id="tvState" class="hintbox">no connection</span></div></div>
         <div class="bd">
           <div id="tvNp"></div>
-          <div id="tvAudioRow"><label>Озвучка</label><select id="tvAudio"></select></div>
-          <div class="ctl"><button id="tvLaunch">Открыть плеер на ТВ</button></div>
+          <div id="tvAudioRow"><label>Audio track</label><select id="tvAudio"></select></div>
+          <div class="ctl"><button id="tvLaunch">Open the player on the TV</button></div>
         </div>
       </div>
 
       <div class="panel">
-        <div class="hd"><h3>Загрузка</h3></div>
+        <div class="hd"><h3>Upload</h3></div>
         <div class="bd">
-          <div class="drop" id="drop"><b>Перетащи сюда MP4</b><br>или кликни, чтобы выбрать.<br><span style="font-size:12px">Можно сразу вместе с .json / .jpg / .srt с тем же именем</span></div>
+          <div class="drop" id="drop"><b>Drop an MP4 here</b><br>or click to choose.<br><span style="font-size:12px">Together with a .json / .jpg / .srt of the same name, if you like</span></div>
           <input type="file" id="fileIn" multiple accept=".mp4,.m4v,.mov,.webm,.json,.jpg,.jpeg,.png,.webp,.srt,.vtt" hidden>
           <div class="up-opts">
-            <div style="flex:1"><label>Папка (сериал), необязательно</label><input id="upFolder" placeholder="например: Breaking Bad" list="seriesList"></div>
+            <div style="flex:1"><label>Folder (series), optional</label><input id="upFolder" placeholder="for example: Breaking Bad" list="seriesList"></div>
           </div>
           <div class="queue" id="queue"></div>
         </div>
       </div>
 
       <div class="panel">
-        <div class="hd"><h3>Из Загрузок</h3><div class="sp"></div><button class="ghost" id="dlRefresh">Обновить</button></div>
+        <div class="hd"><h3>From Downloads</h3><div class="sp"></div><button class="ghost" id="dlRefresh">Refresh</button></div>
         <div class="bd">
           <div class="dl" id="dl"><div class="dl-empty">…</div></div>
-          <div class="hintbox" style="margin-top:10px;font-size:12px">Готовые файлы переезжают в библиотеку (в папку из поля «Папка» выше). Недокачанные можно смотреть сразу, а в библиотеку они переедут сами, когда докачаются.</div>
+          <div class="hintbox" style="margin-top:10px;font-size:12px">Finished files move into the library (into the folder from the "Folder" field above). Unfinished ones can be watched right away, and they move into the library by themselves once the download is done.</div>
         </div>
       </div>
     </div>
@@ -221,23 +221,23 @@
   <div class="modal">
     <div class="hd"><b id="mTitle"></b><button class="ghost" id="mClose">✕</button></div>
     <div class="bd">
-      <div class="full"><label>Название</label><input id="fTitle"></div>
-      <div class="full"><label>Сериал (пусто — это фильм)</label><input id="fSeries" list="seriesList"></div>
-      <div><label>Сезон</label><input id="fSeason" type="number"></div>
-      <div><label>Эпизод</label><input id="fEpisode" type="number"></div>
-      <div><label>Год</label><input id="fYear" type="number"></div>
-      <div class="full"><label>Описание</label><textarea id="fDesc" rows="3"></textarea></div>
-      <div class="full" id="fAudioRow"><label>Озвучка по умолчанию (на ТВ переключается зелёной кнопкой)</label><select id="fAudio"></select></div>
-      <div class="two side"><div class="thumb" id="fPoster"></div><div><button id="fPosterBtn">Постер…</button><div class="file" id="fPosterName"></div></div></div>
-      <div class="side"><div><button id="fSubsBtn">Субтитры…</button><div class="file" id="fSubsName"></div></div></div>
+      <div class="full"><label>Title</label><input id="fTitle"></div>
+      <div class="full"><label>Series (empty: it is a film)</label><input id="fSeries" list="seriesList"></div>
+      <div><label>Season</label><input id="fSeason" type="number"></div>
+      <div><label>Episode</label><input id="fEpisode" type="number"></div>
+      <div><label>Year</label><input id="fYear" type="number"></div>
+      <div class="full"><label>Description</label><textarea id="fDesc" rows="3"></textarea></div>
+      <div class="full" id="fAudioRow"><label>Default audio track (on the TV the green button switches it)</label><select id="fAudio"></select></div>
+      <div class="two side"><div class="thumb" id="fPoster"></div><div><button id="fPosterBtn">Poster…</button><div class="file" id="fPosterName"></div></div></div>
+      <div class="side"><div><button id="fSubsBtn">Subtitles…</button><div class="file" id="fSubsName"></div></div></div>
       <div class="full file" id="fFile"></div>
     </div>
     <div class="ft">
-      <button class="danger" id="mDelete">Удалить</button>
-      <button class="ghost" id="mReset">Сбросить прогресс</button>
+      <button class="danger" id="mDelete">Delete</button>
+      <button class="ghost" id="mReset">Reset progress</button>
       <div class="sp"></div>
-      <button class="ghost" id="mCancel">Отмена</button>
-      <button class="acc" id="mSave">Сохранить</button>
+      <button class="ghost" id="mCancel">Cancel</button>
+      <button class="acc" id="mSave">Save</button>
     </div>
   </div>
 </div>
@@ -250,7 +250,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`; };
-const size = (b) => b > 1e9 ? (b / 1e9).toFixed(2) + " ГБ" : (b / 1e6).toFixed(0) + " МБ";
+const size = (b) => b > 1e9 ? (b / 1e9).toFixed(2) + " GB" : (b / 1e6).toFixed(0) + " MB";
 const ep = (it) => it.season == null && it.episode == null ? "" : `S${pad(it.season ?? 0)}E${pad(it.episode ?? 0)}`;
 
 async function api(path, body) {
@@ -268,14 +268,14 @@ let items = [], selected = new Set(), tvStatus = null, subs = [];   // subs: ser
 
 async function loadDisk() {
   try {
-    const st = await api("/api/storage"), gb = (n) => (n / 1073741824).toFixed(n < 10 * 1073741824 ? 1 : 0) + " ГБ";
+    const st = await api("/api/storage"), gb = (n) => (n / 1073741824).toFixed(n < 10 * 1073741824 ? 1 : 0) + " GB";
     const pol = st.policy;
-    $("disk").textContent = `свободно ${gb(st.free)}` + (st.series_files ? ` · сериалы ${gb(st.series_bytes)}` : "");
+    $("disk").textContent = `free ${gb(st.free)}` + (st.series_files ? ` · series ${gb(st.series_bytes)}` : "");
     $("disk").classList.toggle("low", st.free < pol.min_free_gb * 1073741824);
-    $("disk").title = `Автоочистка (только серии сериалов из расширения, они скачаются снова при включении):\n` +
-      `· просмотренные удаляются через ${pol.keep_watched_days} дн.\n· нетронутые — через ${pol.keep_idle_days} дн.\n` +
-      `· если свободно меньше ${pol.min_free_gb} ГБ — просмотренные сразу, старые первыми\n` +
-      `Просмотренные серии сейчас занимают ${gb(st.watched_bytes)}` + (st.pending_bytes ? `, к удалению при следующей проверке: ${gb(st.pending_bytes)}` : "");
+    $("disk").title = `Auto-cleanup (only episodes of series added from the extension, they are downloaded again when played):\n` +
+      `· watched ones are deleted after ${pol.keep_watched_days} days\n· untouched ones after ${pol.keep_idle_days} days\n` +
+      `· with less than ${pol.min_free_gb} GB free: watched ones right away, oldest first\n` +
+      `Watched episodes take ${gb(st.watched_bytes)} now` + (st.pending_bytes ? `, to be deleted at the next check: ${gb(st.pending_bytes)}` : "");
   } catch { /* old server */ }
 }
 
@@ -303,21 +303,21 @@ function toggleFold(k) {
 
 function warnsOf(it) {
   const warns = [];
-  if (it.faststart === false) warns.push("moov в конце: медленный старт/перемотка");
-  if (it.meta_error) warns.push("битый JSON: " + it.meta_error);
+  if (it.faststart === false) warns.push("moov at the end: slow start and seeking");
+  if (it.meta_error) warns.push("broken JSON: " + it.meta_error);
   const d = it.download;
   if (d && d.remote) { if (d.note) warns.push(d.note); }
-  else if (d && d.status === "expired") warns.push("загрузка на паузе: ссылка протухла, открой фильм в Chrome и нажми Play, продолжится само");
-  else if (d && d.status === "error") warns.push("загрузка встала: " + (d.error || "ошибка"));
+  else if (d && d.status === "expired") warns.push("download paused: the link expired, open the film in Chrome and press Play, it resumes by itself");
+  else if (d && d.status === "error") warns.push("download stopped: " + (d.error || "error"));
   else if (d && d.note) warns.push(d.note);
-  else if (d && !d.streamable) warns.push("качается, moov в конце: можно будет смотреть только после загрузки");
+  else if (d && !d.streamable) warns.push("downloading, moov at the end: it can be watched only once the download is done");
   return warns;
 }
 // CDN lags: a link to the site page; opening it and pressing Play hands the server a fresh link
 function lagLink(it) {
   const d = it.download;
   if (!d || !d.lag || !/^https?:\/\//.test(d.page || "")) return "";
-  return ` <a class="laglink" href="${esc(d.page)}" target="_blank" rel="noopener">CDN тормозит: открой страницу и нажми Play ↗</a>`;
+  return ` <a class="laglink" href="${esc(d.page)}" target="_blank" rel="noopener">The CDN is slow: open the page and press Play ↗</a>`;
 }
 // where a series stands: the episode watched last; if finished, the one after it
 function resumeOf(g) {
@@ -332,7 +332,7 @@ function resumeOf(g) {
 const watchedP = (p) => !!(p && p.duration) && p.position >= p.duration - Math.min(90, 0.1 * p.duration);   // same as the TV page
 const isWatched = (it) => watchedP(it.progress);
 const fracOf = (it) => { const p = it.progress; return p && p.duration ? Math.min(1, p.position / p.duration) : 0; };
-const pillOf = (d) => d ? `<span class="pill">${d.remote ? "☁ не скачано" : "⬇ " + (d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have))}</span>` : "";
+const pillOf = (d) => d ? `<span class="pill">${d.remote ? "☁ not downloaded" : "⬇ " + (d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have))}</span>` : "";
 
 function row(it, current) {
   const p = it.progress, f = fracOf(it), d = it.download, warns = warnsOf(it);
@@ -343,9 +343,9 @@ function row(it, current) {
     <td class="ep">${esc(ep(it))}</td>
     <td><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
         <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</td>
-    <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "просмотрено" : fmt(p.position)}</div>` : ""}</td>
+    <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "watched" : fmt(p.position)}</div>` : ""}</td>
     <td class="sz">${d && d.remote ? "" : size(it.size)}</td>
-    <td class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</td>
+    <td class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button>${d && d.remote ? "" : ' <button data-edit>Edit</button>'}</td>
   </tr>`;
 }
 
@@ -357,22 +357,22 @@ function entryThumb(poster, title) {
 function filmEntry(it) {
   const d = it.download, f = fracOf(it), warns = warnsOf(it);
   const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "просмотрено" : f > 0.01 ? "остановился на " + fmt(it.progress.position) : ""].filter(Boolean);
+  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
   return `<div class="entry ${d && d.remote ? "remote" : ""}" data-id="${esc(it.id)}">
     <span class="ck">${d && d.remote ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</span><span class="arr"></span>
     ${entryThumb(it.poster, it.title)}
     <div class="ebody"><div class="etitle">${esc(it.title)}${it.subtitles ? ' <small>· CC</small>' : ""}${pillOf(d)}</div>
-      <div class="emeta">${esc(bits.join(" · "))}${playingNow ? " · ▶ сейчас на ТВ" : ""}</div>
+      <div class="emeta">${esc(bits.join(" · "))}${playingNow ? " · ▶ on the TV now" : ""}</div>
       ${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
       ${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</div>
-    <div class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</div>
+    <div class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button>${d && d.remote ? "" : ' <button data-edit>Edit</button>'}</div>
   </div>`;
 }
 
 function render() {
   const q = $("q").value.trim().toLowerCase();
   const list = items.filter((i) => !q || [i.title, i.series, i.id, i.description].join(" ").toLowerCase().includes(q));
-  if (!items.length) { $("lib").innerHTML = `<div class="empty">Библиотека пуста. Перетащи MP4 в «Загрузка» справа или положи файлы в папку <code>inputs/</code>.</div>`; renderBulk(); return; }
+  if (!items.length) { $("lib").innerHTML = `<div class="empty">The library is empty. Drop an MP4 into "Upload" on the right or put files into the <code>inputs/</code> folder.</div>`; renderBulk(); return; }
   const entries = [];   // {name, film} or {name, eps}
   const shows = new Map();
   for (const it of list) {
@@ -384,7 +384,7 @@ function render() {
   const stats = (g) => {
     const have = g.filter((i) => !(i.download && i.download.remote)).length;
     const seen = g.filter(isWatched).length;
-    return `${g.length} сер.${have < g.length ? ` · скачано ${have}` : ""}${seen ? ` · просмотрено ${seen}` : ""}`;
+    return `${g.length} ep.${have < g.length ? ` · downloaded ${have}` : ""}${seen ? ` · watched ${seen}` : ""}`;
   };
   const playingIn = (g) => tvStatus && tvStatus.view === "player" && g.some((i) => i.id === tvStatus.id);
   let html = "";
@@ -396,32 +396,32 @@ function render() {
     const playing = tvStatus && tvStatus.view === "player" ? g.find((i) => i.id === tvStatus.id) : null;
     const rs = playing ? { it: playing, at: tvStatus.position || 0, live: true } : resumeOf(g);
     const next = rs.it;
-    const where = rs.done ? "всё просмотрено" : rs.fresh ? "" : rs.after
-      ? `досмотрели ${ep(rs.after)}, дальше ${ep(next)}`
-      : `${rs.live ? "сейчас на ТВ" : "остановились на"} ${ep(next)} · ${fmt(rs.at)}${next.progress && next.progress.duration ? " из " + fmt(next.progress.duration) : ""}`;
+    const where = rs.done ? "all watched" : rs.fresh ? "" : rs.after
+      ? `finished ${ep(rs.after)}, next ${ep(next)}`
+      : `${rs.live ? "on the TV now" : "stopped at"} ${ep(next)} · ${fmt(rs.at)}${next.progress && next.progress.duration ? " of " + fmt(next.progress.duration) : ""}`;
     const local = g.filter((i) => !(i.download && i.download.remote)), nSel = local.filter((i) => selected.has(i.id)).length;
     const ck = local.length
-      ? `<input type="checkbox" data-selshow="${esc(k)}" ${nSel && nSel === local.length ? "checked" : ""} ${nSel && nSel < local.length ? 'data-ind="1"' : ""} title="Выбрать все скачанные серии">`
-      : `<input type="checkbox" disabled title="Нет скачанных серий">`;
+      ? `<input type="checkbox" data-selshow="${esc(k)}" ${nSel && nSel === local.length ? "checked" : ""} ${nSel && nSel < local.length ? 'data-ind="1"' : ""} title="Select all downloaded episodes">`
+      : `<input type="checkbox" disabled title="No downloaded episodes">`;
     html += `<div class="entry fold" data-fold="${esc(sk)}"><span class="ck">${ck}</span><span class="arr">${sOpen ? "▾" : "▸"}</span>
       ${entryThumb(poster, k)}
       <div class="ebody"><div class="etitle">${esc(k)}</div><div class="emeta">${stats(g)}</div>
         ${where ? `<div class="eresume">${esc(where)}</div>` : ""}
         ${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="mini"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}</div>
-      <div class="act"><button class="acc" data-cont="${esc(next.id)}" title="${esc(ep(next) + " " + next.title)}">▶ ${rs.at > 5 ? "Продолжить" : "Смотреть"} ${esc(ep(next))}</button></div></div>`;
+      <div class="act"><button class="acc" data-cont="${esc(next.id)}" title="${esc(ep(next) + " " + next.title)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))}</button></div></div>`;
     if (!sOpen) continue;
     const seasons = new Map();
     for (const it of g) { const n = it.season ?? 0; if (!seasons.has(n)) seasons.set(n, []); seasons.get(n).push(it); }
     for (const [n, eps] of seasons) {
       const ek = "e:" + k + ":" + n;
       const eOpen = !!q || seasons.size === 1 || (toggled.has(ek) ? openFolds.has(ek) : (next.season ?? 0) === n);
-      if (seasons.size > 1) html += `<div class="season-h fold" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Сезон " + n : "Без сезона"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ сейчас на ТВ" : ""}</small></div>`;
+      if (seasons.size > 1) html += `<div class="season-h fold" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Season " + n : "No season"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ on the TV now" : ""}</small></div>`;
       if (eOpen) html += `<table class="nested">${eps.map((i) => row(i, i === next)).join("")}</table>`;
     }
     // tucked away at the bottom of an opened series: removing it should not be one stray click away
-    if (subOf(k)) html += `<div class="subfoot"><a href="#" class="delsub" data-delsub="${esc(subOf(k).id)}">Удалить сериал…</a></div>`;
+    if (subOf(k)) html += `<div class="subfoot"><a href="#" class="delsub" data-delsub="${esc(subOf(k).id)}">Remove series…</a></div>`;
   }
-  $("lib").innerHTML = html || `<div class="empty">Ничего не найдено.</div>`;
+  $("lib").innerHTML = html || `<div class="empty">Nothing found.</div>`;
   $("lib").querySelectorAll("[data-ind]").forEach((x) => (x.indeterminate = true));
   renderBulk();
 }
@@ -450,7 +450,7 @@ $("selAll").onclick = () => { const q = $("q").value.trim().toLowerCase(); items
 
 function renderBulk() {
   $("bulk").classList.toggle("on", selected.size > 0);
-  $("bulkN").textContent = `Выбрано: ${selected.size}`;
+  $("bulkN").textContent = `Selected: ${selected.size}`;
 }
 $("bClear").onclick = () => { selected.clear(); render(); };
 $("bApply").onclick = async () => {
@@ -464,22 +464,22 @@ $("bApply").onclick = async () => {
     if (n != null) meta.episode = n++;
     await api("/api/meta", { id: it.id, meta });
   }
-  toast(`Обновлено: ${sel.length}`); await load();
+  toast(`Updated: ${sel.length}`); await load();
 };
 const subOf = (name) => subs.find((s) => s.name === name);
 async function deleteSeries(sid) {
   const sub = subs.find((s) => s.id === sid);
   if (!sub) return;
   const local = items.filter((i) => i.series === sub.name && !(i.download && i.download.remote)).length;
-  if (!confirm(`Удалить сериал «${sub.name}» из библиотеки?` + (local ? `\nСкачанные серии (${local}) тоже удалятся с диска.` : ""))) return;
-  try { await api("/api/series/remove", { id: sid, files: true }); toast("Сериал удалён"); }
-  catch (e) { toast("Не удалось: " + e.message, true); }
+  if (!confirm(`Remove the series "${sub.name}" from the library?` + (local ? `\nIts downloaded episodes (${local}) are deleted from the disk too.` : ""))) return;
+  try { await api("/api/series/remove", { id: sid, files: true }); toast("Series removed"); }
+  catch (e) { toast("Failed: " + e.message, true); }
   await load();
 }
 $("bDelete").onclick = async () => {
-  if (!confirm(`Удалить ${selected.size} видео с диска (вместе с .json/постером/сабами)?`)) return;
+  if (!confirm(`Delete ${selected.size} videos from the disk (with their .json/poster/subtitles)?`)) return;
   for (const id of selected) await api("/api/delete", { id });
-  selected.clear(); toast("Удалено"); await load();
+  selected.clear(); toast("Deleted"); await load();
 };
 
 const metaOf = (it) => ({ title: it.title, series: it.series, season: it.season, episode: it.episode, year: it.year, description: it.description, audio: it.audio });
@@ -494,13 +494,13 @@ function openEdit(id) {
   $("fEpisode").value = it.episode ?? ""; $("fYear").value = it.year ?? ""; $("fDesc").value = it.description || "";
   $("fAudioRow").style.display = it.audio_tracks ? "" : "none";
   if (it.audio_tracks) {
-    $("fAudio").innerHTML = `<option value="">как в файле</option>` + it.audio_tracks.map((t, i) => `<option value="${i}">${i + 1}. ${esc(t.name || t.lang || "?")}${t.name && t.lang ? ` [${esc(t.lang)}]` : ""}${t.default ? " (по умолчанию в файле)" : ""}</option>`).join("");
+    $("fAudio").innerHTML = `<option value="">as in the file</option>` + it.audio_tracks.map((t, i) => `<option value="${i}">${i + 1}. ${esc(t.name || t.lang || "?")}${t.name && t.lang ? ` [${esc(t.lang)}]` : ""}${t.default ? " (default in the file)" : ""}</option>`).join("");
     $("fAudio").value = it.audio ?? "";
   }
   $("fPoster").style.backgroundImage = it.poster ? `url('${it.poster}?${Date.now()}')` : "";
-  $("fPosterName").textContent = it.poster ? "есть" : "нет";
-  $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "нет";
-  $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · метадата угадана по имени файла"}`;
+  $("fPosterName").textContent = it.poster ? "yes" : "none";
+  $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "none";
+  $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · metadata guessed from the file name"}`;
   $("modalBg").classList.add("on"); $("fTitle").focus();
 }
 const closeEdit = () => { $("modalBg").classList.remove("on"); editing = null; };
@@ -513,22 +513,22 @@ document.addEventListener("keydown", (e) => {
 });
 $("mSave").onclick = async () => {
   const meta = { title: $("fTitle").value.trim(), series: $("fSeries").value.trim(), season: $("fSeason").value, episode: $("fEpisode").value, year: $("fYear").value, description: $("fDesc").value.trim(), audio: editing.audio_tracks ? $("fAudio").value : "" };
-  try { await api("/api/meta", { id: editing.id, meta }); toast("Сохранено"); closeEdit(); await load(); } catch (e) { toast("Ошибка: " + e.message, true); }
+  try { await api("/api/meta", { id: editing.id, meta }); toast("Saved"); closeEdit(); await load(); } catch (e) { toast("Error: " + e.message, true); }
 };
 $("mDelete").onclick = async () => {
-  if (!confirm(`Удалить «${editing.title}» с диска?`)) return;
-  await api("/api/delete", { id: editing.id }); closeEdit(); toast("Удалено"); await load();
+  if (!confirm(`Delete "${editing.title}" from the disk?`)) return;
+  await api("/api/delete", { id: editing.id }); closeEdit(); toast("Deleted"); await load();
 };
-$("mReset").onclick = async () => { await api("/api/progress", { id: editing.id, clear: true }); toast("Прогресс сброшен"); closeEdit(); await load(); };
+$("mReset").onclick = async () => { await api("/api/progress", { id: editing.id, clear: true }); toast("Progress reset"); closeEdit(); await load(); };
 $("fPosterBtn").onclick = () => $("posterIn").click();
 $("fSubsBtn").onclick = () => $("subsIn").click();
-for (const [inp, label] of [["posterIn", "Постер"], ["subsIn", "Субтитры"]]) {
+for (const [inp, label] of [["posterIn", "Poster"], ["subsIn", "Subtitles"]]) {
   $(inp).onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f || !editing) return;
     const ext = "." + f.name.split(".").pop().toLowerCase(), id = editing.id;
     const r = await fetch(`/api/sidecar?id=${encodeURIComponent(id)}&ext=${encodeURIComponent(ext)}`, { method: "POST", body: f });
     if (!r.ok) return toast(label + ": " + await r.text(), true);
-    toast(label + " загружен"); await load(); openEdit(id);
+    toast(label + " uploaded"); await load(); openEdit(id);
   };
 }
 
@@ -551,7 +551,7 @@ function enqueue(files) {
   files.sort((a, b) => (/\.(mp4|m4v|mov|webm)$/i.test(b.name)) - (/\.(mp4|m4v|mov|webm)$/i.test(a.name)));
   for (const f of files) {
     const el = document.createElement("div"); el.className = "qi";
-    el.innerHTML = `<div class="row"><span class="nm">${esc(f.name)}</span><span class="st">в очереди</span><button class="ghost" style="padding:0 6px">✕</button></div><div class="pbar"><i></i></div>`;
+    el.innerHTML = `<div class="row"><span class="nm">${esc(f.name)}</span><span class="st">queued</span><button class="ghost" style="padding:0 6px">✕</button></div><div class="pbar"><i></i></div>`;
     $("queue").prepend(el);
     const job = { f, folder, el, xhr: null, cancelled: false };
     el.querySelector("button").onclick = () => { job.cancelled = true; job.xhr?.abort(); el.remove(); };
@@ -582,18 +582,18 @@ function uploadOne(job, overwrite) {
       if (!e.lengthComputable) return;
       const pct = e.loaded / e.total, mbps = e.loaded / 1e6 / ((performance.now() - t0) / 1000);
       bar.style.width = (pct * 100).toFixed(1) + "%";
-      st.textContent = `${(pct * 100).toFixed(0)}% · ${mbps.toFixed(0)} МБ/с`;
+      st.textContent = `${(pct * 100).toFixed(0)}% · ${mbps.toFixed(0)} MB/s`;
     };
     x.onload = async () => {
       if (x.status === 409 && !overwrite) {
-        if (confirm(`«${f.name}» уже есть. Перезаписать?`)) return resolve(await uploadOne(job, true));
-        el.className = "qi err"; st.textContent = "уже есть"; return resolve();
+        if (confirm(`"${f.name}" already exists. Overwrite?`)) return resolve(await uploadOne(job, true));
+        el.className = "qi err"; st.textContent = "already exists"; return resolve();
       }
-      if (x.status >= 200 && x.status < 300) { el.className = "qi done"; st.textContent = "готово"; bar.style.width = "100%"; setTimeout(() => el.remove(), 6000); }
-      else { el.className = "qi err"; st.textContent = x.responseText || "ошибка " + x.status; }
+      if (x.status >= 200 && x.status < 300) { el.className = "qi done"; st.textContent = "done"; bar.style.width = "100%"; setTimeout(() => el.remove(), 6000); }
+      else { el.className = "qi err"; st.textContent = x.responseText || "error " + x.status; }
       resolve();
     };
-    x.onerror = () => { el.className = "qi err"; st.textContent = "сеть"; resolve(); };
+    x.onerror = () => { el.className = "qi err"; st.textContent = "network"; resolve(); };
     x.onabort = () => resolve();
     x.send(f);
   });
@@ -607,21 +607,21 @@ async function loadDownloads() {
   try {
     const r = await api("/api/downloads");
     const list = r.items.filter((d) => !d.imported);
-    let html = r.error ? `<div class="dl-empty">Нет доступа к ${esc(r.dir)}: ${esc(r.error)}</div>` : "";
-    if (!r.error && !list.length) html = `<div class="dl-empty">В ${esc(r.dir)} нет новых видео.</div>`;
+    let html = r.error ? `<div class="dl-empty">No access to ${esc(r.dir)}: ${esc(r.error)}</div>` : "";
+    if (!r.error && !list.length) html = `<div class="dl-empty">No new videos in ${esc(r.dir)}.</div>`;
     for (const d of list) {
       const pct = d.partial && d.total ? d.size / d.total : null;
       const meta = d.partial
-        ? (d.streamable ? `<div class="meta live">качается: ${size(d.size)} из ${size(d.total)}, можно смотреть уже сейчас</div>`
-                        : `<div class="meta bad">качается: ${size(d.size)}, moov в конце, смотреть только после загрузки</div>`)
-        : `<div class="meta">${size(d.size)} · ${new Date(d.mtime * 1000).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${d.faststart === false ? " · ⚠ moov в конце" : ""}</div>`;
+        ? (d.streamable ? `<div class="meta live">downloading: ${size(d.size)} of ${size(d.total)}, can be watched already</div>`
+                        : `<div class="meta bad">downloading: ${size(d.size)}, moov at the end, watch only once the download is done</div>`)
+        : `<div class="meta">${size(d.size)} · ${new Date(d.mtime * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${d.faststart === false ? " · ⚠ moov at the end" : ""}</div>`;
       html += `<div class="dli"><div class="nm"><div title="${esc(d.name)}">${esc(d.video_name)}</div>${meta}${pct != null ? `<div class="pbar"><i style="width:${(pct * 100).toFixed(1)}%"></i></div>` : ""}</div>
-        <button data-imp="${esc(d.name)}" ${d.partial ? "" : 'class="acc"'}>${d.partial ? "Добавить" : "В библиотеку"}</button>
-        <button class="acc" data-impplay="${esc(d.name)}" ${d.streamable ? "" : "disabled"} title="Добавить и сразу включить на ТВ">▶</button></div>`;
+        <button data-imp="${esc(d.name)}" ${d.partial ? "" : 'class="acc"'}>${d.partial ? "Add" : "To the library"}</button>
+        <button class="acc" data-impplay="${esc(d.name)}" ${d.streamable ? "" : "disabled"} title="Add and play on the TV right away">▶</button></div>`;
     }
     $("dl").innerHTML = html;
     if (list.some((d) => d.partial)) dlTimer = setTimeout(loadDownloads, 3000);
-  } catch (e) { $("dl").innerHTML = `<div class="dl-empty">Ошибка: ${esc(e.message)}</div>`; }
+  } catch (e) { $("dl").innerHTML = `<div class="dl-empty">Error: ${esc(e.message)}</div>`; }
 }
 $("dlRefresh").onclick = loadDownloads;
 $("dl").addEventListener("click", async (e) => {
@@ -630,19 +630,19 @@ $("dl").addEventListener("click", async (e) => {
   b.disabled = true;
   try {
     const r = await api("/api/import", { name, folder: $("upFolder").value.trim() });
-    toast(r.mode === "linked" ? "Добавлено, докачивается" : "Перемещено в библиотеку");
+    toast(r.mode === "linked" ? "Added, still downloading" : "Moved into the library");
     await load(); await loadDownloads();
     if (b.dataset.impplay) playOnTv(r.id);
   } catch (err) { toast(err.message, true); b.disabled = false; }
 });
 
 // ------------------------------------------------------------------ TV remote
-async function cmd(c) { try { await api("/api/remote/cmd", c); } catch (e) { toast("Не отправилось: " + e.message, true); } }
+async function cmd(c) { try { await api("/api/remote/cmd", c); } catch (e) { toast("Not sent: " + e.message, true); } }
 async function playOnTv(id) {
   // the server checks what is on the TV screen and opens the browser if our page is not in front
-  toast("Отправляю на ТВ…");
-  try { const r = await api("/api/tv/play", { id }); toast(r.via === "open" ? "Открыл браузер на ТВ" : "Отправлено на ТВ"); }
-  catch (e) { toast("Не удалось открыть ТВ: " + e.message, true); }
+  toast("Sending to the TV…");
+  try { const r = await api("/api/tv/play", { id }); toast(r.via === "open" ? "Opened the browser on the TV" : "Sent to the TV"); }
+  catch (e) { toast("Could not open the TV: " + e.message, true); }
 }
 
 let lastTvRender = "";
@@ -652,24 +652,24 @@ async function pollTv() {
     const online = tv && tv.age < 6;
     tvStatus = online ? tv : null;
     $("tvDot").classList.toggle("on", !!online);
-    $("tvState").textContent = online ? `онлайн · ${tv.ip}` : tv ? `оффлайн ${Math.round(tv.age)} с` : "плеер на ТВ не открыт";
+    $("tvState").textContent = online ? `online · ${tv.ip}` : tv ? `offline ${Math.round(tv.age)} s` : "the player is not open on the TV";
     let html = "";
     if (online && tv.view === "player" && tv.id) {
       const d = tv.duration || 0, p = tv.position || 0, b = tv.buffered || 0;
       html = `<div class="np"><div class="tt">${esc(tv.title)}</div>
         <div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div>
-        <div class="times"><span>${fmt(p)}</span><span>буфер +${fmt(b)}</span><span>${fmt(d)}</span></div>
-        <div class="ctl"><button data-c="prev" title="Предыдущая серия">⏮</button><button data-c="seek" data-t="-30">−30</button><button data-c="seek" data-t="-10">−10</button>
+        <div class="times"><span>${fmt(p)}</span><span>buffer +${fmt(b)}</span><span>${fmt(d)}</span></div>
+        <div class="ctl"><button data-c="prev" title="Previous episode">⏮</button><button data-c="seek" data-t="-30">−30</button><button data-c="seek" data-t="-10">−10</button>
         <button class="acc" data-c="toggle">${tv.paused ? "▶" : "❚❚"}</button>
-        <button data-c="seek" data-t="10">+10</button><button data-c="seek" data-t="30">+30</button><button data-c="next" title="Следующая серия">⏭</button><button data-c="stop">■</button></div></div>`;
+        <button data-c="seek" data-t="10">+10</button><button data-c="seek" data-t="30">+30</button><button data-c="next" title="Next episode">⏭</button><button data-c="stop">■</button></div></div>`;
     } else if (online) {
-      html = `<div class="hintbox">ТВ на экране библиотеки. Жми «▶ На ТВ» у любого видео.</div>`;
+      html = `<div class="hintbox">The TV is on the library screen. Press "▶ On TV" next to any video.</div>`;
     } else {
-      html = `<div class="hintbox">На ТВ открой браузер и зайди на <code>${esc(window.__lanUrl || location.host)}</code>, или жми кнопку ниже. Как только страница откроется, здесь появится пульт.</div>`;
+      html = `<div class="hintbox">Open the browser on the TV and go to <code>${esc(window.__lanUrl || location.host)}</code>, or press the button below. As soon as the page opens, the remote appears here.</div>`;
     }
     if (html !== lastTvRender) { $("tvNp").innerHTML = html; lastTvRender = html; render(); }
     renderTvAudio(online && tv.view === "player" ? tv : null);
-  } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "сервер недоступен"; }
+  } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "server unavailable"; }
   setTimeout(pollTv, 1500);
 }
 let tvAudioKey = "", tvAudioPending = null;
@@ -690,7 +690,7 @@ function renderTvAudio(tv) {
 $("tvAudio").addEventListener("change", (e) => {
   tvAudioPending = +e.target.value;
   cmd({ cmd: "audio", t: tvAudioPending });
-  toast("Озвучка: " + e.target.selectedOptions[0].textContent);
+  toast("Audio track: " + e.target.selectedOptions[0].textContent);
   e.target.blur();
   setTimeout(() => { tvAudioPending = null; }, 8000);
 });
@@ -709,17 +709,17 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("tvLaunch").onclick = async () => {
-  const b = $("tvLaunch"); b.disabled = true; b.textContent = "Открываю…";
-  try { await api("/api/tv/open", { path: "/" }); toast("Плеер открыт на ТВ"); }
-  catch (e) { toast("Не удалось: " + e.message, true); }
-  b.disabled = false; b.textContent = "Открыть плеер на ТВ";
+  const b = $("tvLaunch"); b.disabled = true; b.textContent = "Opening…";
+  try { await api("/api/tv/open", { path: "/" }); toast("The player is open on the TV"); }
+  catch (e) { toast("Failed: " + e.message, true); }
+  b.disabled = false; b.textContent = "Open the player on the TV";
 };
 
 (async () => {
   try {
     const info = await api("/api/info");
     window.__lanUrl = (info.urls[0] || "").replace(/^http:\/\//, "");
-    $("urls").innerHTML = "ТВ: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
+    $("urls").innerHTML = "TV: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
   } catch {}
   await load(); pollTv(); loadDownloads();
   setInterval(() => { if (!uploading && !editing) load(); }, 15000);
