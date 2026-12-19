@@ -660,6 +660,31 @@ def tv_open(path):
 
 
 BROWSER_APP = "com.webos.app.browser"
+FS_KEY = os.environ.get("HPLAYER_FS_KEY", "BLUE")   # a remote key the TV page ignores; it only makes fullscreen allowed
+
+
+def tv_fullscreen(since, wait=20):
+    """Browsers allow fullscreen only after a user action, and the TV page turns it on at the first key
+    press. Once the freshly opened page reports in, press a key for the viewer (via the webOS input
+    socket that counts as a real key press) unless the page is fullscreen already."""
+    import tv
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        time.sleep(1)
+        st = REMOTE.status().get("tv") or {}
+        if st.get("at", 0) <= since + 1 or st.get("hidden"):
+            continue
+        if st.get("fs"):
+            return
+        t = tv.TV()
+        try:
+            t.connect(pair_wait=5)
+            t.button(FS_KEY)
+        except Exception as e:
+            print("hplayer: fullscreen key press failed:", e)
+        finally:
+            t.close()
+        return
 
 
 def tv_play(item_id):
@@ -681,7 +706,14 @@ def tv_play(item_id):
             print("hplayer: could not ask the TV what is on screen:", e)
     if page_live:
         return {"ok": True, "via": "page", "seq": REMOTE.push({"cmd": "play", "id": item_id})}
-    return dict(tv_open("/#play/" + quote(item_id, safe="")), via="open")
+    return dict(tv_open_fullscreen("/#play/" + quote(item_id, safe="")), via="open")
+
+
+def tv_open_fullscreen(path):
+    since = time.time()
+    r = tv_open(path)
+    threading.Thread(target=tv_fullscreen, args=(since,), daemon=True).start()
+    return r
 
 
 # --------------------------------------------------------------------------- http
@@ -920,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err(404)
                 return self._json(tv_play(item_id))
             if path == "/api/tv/open":
-                return self._json(tv_open(str(data.get("path") or "/")))
+                return self._json(tv_open_fullscreen(str(data.get("path") or "/")))
             if path == "/api/grab/probe":
                 return self._json(grab.probe(str(data["url"]), data.get("referer")))
             if path == "/api/grab/refresh":

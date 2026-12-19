@@ -33,6 +33,7 @@
     ./hplayer admin       # открыть админку на Маке
     ./hplayer tv          # открыть плеер в браузере ТВ (LG webOS API)
     ./hplayer tv pair     # один раз: спарить ТВ (подтвердить пультом), ключ в state/tv.json
+    python3 tv.py button HOME   # нажать кнопку пульта (HOME, BACK, ENTER, UP, BLUE, ...)
 
 Пока сервер работает, Mac не уходит в сон (`caffeinate -i`). Порт задаётся через `HPLAYER_PORT`, папка через `HPLAYER_INPUTS`. Если открываешь сервер по имени вроде `nas.home.arpa`, добавь его в `HPLAYER_HOSTS` (через запятую), иначе будет 403.
 

@@ -5,6 +5,7 @@
     python3 tv.py pair              pair (accept the prompt on the TV); key saved to state/tv.json
     python3 tv.py open <url>        open a URL in the TV browser
     python3 tv.py toast <text>      show a notification on the TV
+    python3 tv.py button <NAME>...  press remote buttons (HOME, BACK, ENTER, UP, INFO, ...)
     python3 tv.py info              software / system info
     python3 tv.py screenshot [file] capture the TV screen (default state/tv.jpg)
 """
@@ -73,8 +74,8 @@ def discover(timeout=3.0):
 class WS:
     """Just enough of a WebSocket client for SSAP (text frames, client masking)."""
 
-    def __init__(self, host, secure=True, timeout=10):
-        port = 3001 if secure else 3000
+    def __init__(self, host, secure=True, timeout=10, port=None, path="/"):
+        port = port or (3001 if secure else 3000)
         raw = socket.create_connection((host, port), timeout=timeout)
         if secure:
             ctx = ssl.create_default_context()
@@ -88,8 +89,8 @@ class WS:
             self.fingerprint = None
         self.sock = raw
         key = base64.b64encode(os.urandom(16)).decode()
-        req = ("GET / HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n") % (host, port, key)
+        req = ("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n") % (path, host, port, key)
         self.sock.sendall(req.encode())
         resp = b""
         while b"\r\n\r\n" not in resp:
@@ -208,6 +209,20 @@ class TV:
     def open_url(self, url):
         return self.request("ssap://system.launcher/open", {"target": url})
 
+    def button(self, *names):
+        """Press remote buttons (HOME, BACK, ENTER, UP, INFO, RED, ...) through the pointer input socket.
+        To a web page these are real key presses, i.e. user actions (fullscreen is allowed)."""
+        u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
+        ws = WS(u.hostname, secure=u.scheme == "wss", timeout=self.timeout, port=u.port, path=u.path)
+        try:
+            if ws.fingerprint and self.conf.get("cert_sha256") and ws.fingerprint != self.conf["cert_sha256"]:
+                raise RuntimeError("TV certificate changed on the input socket")
+            for n in names:
+                ws.send("type:button\nname:%s\n\n" % n)
+                time.sleep(0.15)
+        finally:
+            ws.close()
+
     def toast(self, text):
         return self.request("ssap://system.notifications/createToast", {"message": text})
 
@@ -259,6 +274,8 @@ def main(argv):
             print("paired, key saved to", os.path.relpath(CONF, ROOT))
         elif cmd == "open":
             print(tv.open_url(argv[1]))
+        elif cmd == "button":
+            tv.button(*[a.upper() for a in argv[1:]])
         elif cmd == "toast":
             print(tv.toast(" ".join(argv[1:])))
         elif cmd == "screenshot":
