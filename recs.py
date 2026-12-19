@@ -194,6 +194,24 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
     return out
 
 
+def marked_seeds(marked, now=None):
+    """Seeds from what the viewer marked "already watched" in the row (Recs.watched). The TMDB id is
+    already known, so there is no search; it counts as one title's worth of interest, because for a
+    series we only know that it was watched, not how far."""
+    now = now or time.time()
+    out = []
+    for key, w in (marked or {}).items():
+        if not w.get("tmdb") or not w.get("title"):
+            continue
+        weight = recency((now - (w.get("at") or 0)) / 86400.0)
+        media = w.get("media") or "movie"
+        out.append({"key": key, "title": w["title"], "year": w.get("year"), "media": media,
+                    "weight": round(weight, 4), "last": w.get("at") or 0,
+                    "match": {"id": w["tmdb"], "media": media, "title": w["title"],
+                              "genres": w.get("genres") or []}})
+    return out
+
+
 # ------------------------------------------------------------------ matching
 
 def match(api, seed, cache):
@@ -421,7 +439,7 @@ class Recs:
         self.path = os.path.join(state_dir, "recs.json")
         self.lock = threading.Lock()
         self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
-                     "genres": {}, "llm": None}
+                     "genres": {}, "llm": None, "watched": {}}
         try:
             with open(self.path, encoding="utf-8") as f:
                 self.data.update(json.load(f))
@@ -455,6 +473,19 @@ class Recs:
                                         "at": time.time()}
             self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
             self._save()
+
+    def watched(self, key):
+        """Already watched: out of the row now, and a positive seed on the next recompute. Not "hidden":
+        the viewer liked it, so its look-alikes should not sink."""
+        with self.lock:
+            it = next((i for i in self.data["items"] if i["key"] == key), None)
+            if not it:
+                return False
+            self.data["watched"][key] = {"title": it.get("title"), "year": it.get("year"), "media": it.get("media"),
+                                         "tmdb": it.get("tmdb"), "genres": it.get("genres") or [], "at": time.time()}
+            self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
+            self._save()
+        return True
 
     def stale(self):
         return time.time() - self.data["computed"] > REFRESH
@@ -532,10 +563,17 @@ class Recs:
             matches = dict(self.data["matches"])
             hidden = dict(self.data["hidden"])
             history = list(self.data.get("history") or [])
+            marked = dict(self.data.get("watched") or {})
             cache = dict(self.data.get("lists") or {})
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
+        keys = {s["key"] for s in seeds}
+        for s in marked_seeds(marked):         # "already watched": a positive seed, not a search
+            if s["key"] not in keys:
+                seeds.append(s)
+                keys.add(s["key"])
         for s in seeds:
-            s["match"] = match(api, s, matches)
+            if not s.get("match"):
+                s["match"] = match(api, s, matches)
         lists = {}
         for s in seeds:
             m = s["match"]
@@ -554,6 +592,7 @@ class Recs:
         if len([s for s in seeds if s["weight"] > 0]) < 3:
             trending = api.get("/trending/all/week").get("results") or []
         have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds if s.get("match")}
+        have |= set(marked)                    # "already watched" never comes back in the row
         cands = score(seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))

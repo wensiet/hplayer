@@ -1,6 +1,6 @@
 # Recommendations
 
-Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and "Not interested".
+Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and three buttons: Back, Already watched, Not interested.
 
 ## Decisions
 
@@ -28,7 +28,7 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 6. **Rating floor:** below 6.5 with 200+ votes is never suggested; viewers clearly did not like it (live, Justice League 6.1 kept coming up).
 7. **Variety:** MMR (λ = 0.7): every next card must be good *and* unlike the ones already picked. How many cards one watched title may fill depends on its share of the interest (at least 3): a fixed cap of 3 left a 6-card row when almost everything came from one series.
 8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
-9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes; whatever gets watched becomes a new seed.
+9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
 
 ## The LLM pick (`llm.py`)
 
@@ -51,7 +51,7 @@ Recomputed at most once a day, in the background, when the TV opens the home scr
 
 ## Access
 
-The TV may read the row (`GET /api/recs`) and say "Not interested" (`POST /api/recs/hide`); recompute and history import are for the Mac only, like the rest of the management API.
+The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute and history import are for the Mac only, like the rest of the management API.
 
 ## Rejected
 
@@ -62,3 +62,4 @@ The TV may read the row (`GET /api/recs`) and say "Not interested" (`POST /api/r
 ## On the TV home screen
 
 - **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats.
+- **Details page:** overview, the reason, and one row of buttons: Back · Already watched · Not interested. The page closes back to the home screen, and the card is gone from both the row and the carousel at once.

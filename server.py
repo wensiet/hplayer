@@ -648,7 +648,7 @@ REMOTE = Remote()
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
 TV_GET = ("/", "/index.html", "/tv", "/api/library", "/api/remote/poll", "/api/recs")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
-TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide")   # "Not interested" on the TV
+TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched")   # feedback on the TV
 
 
 def client_ok(addr, method, path):
@@ -1088,6 +1088,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recs/hide":
                 RECS.hide(str(data["key"]))
                 return self._json({"ok": True})
+            if path == "/api/recs/watched":       # "Already watched": out of the row, a seed later
+                return self._json({"ok": RECS.watched(str(data["key"]))})
             if path == "/api/recs/history":       # {text}: watch history copied from a site, see recs.parse_history
                 n = RECS.import_history(recs.parse_history(str(data.get("text") or "")))
                 return self._json({"ok": True, "imported": n})

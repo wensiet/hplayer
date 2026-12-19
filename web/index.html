@@ -350,17 +350,27 @@
       (r.overview ? '<div class="d">' + esc(r.overview) + "</div>" : "") +
       (r.why ? '<div class="why2">' + esc(r.why) + "</div>" : "") +
       (r.because && r.because.length ? '<div class="why">Because you watched: ' + esc(r.because.join(", ")) + "</div>" : "") +
-      '<div class="btns"><div class="btn f" tabindex="0" data-back="1">Back</div><div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div></div>' +
+      '<div class="btns"><div class="btn f" tabindex="0" data-back="1">Back</div>' +
+      '<div class="btn f" tabindex="0" data-watched="' + esc(r.key) + '">Already watched</div>' +
+      '<div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div></div>' +
       '<div class="soon">Find and watch from a site: coming soon</div>';
     focusEl(focusables()[0]);
   }
-  function hideRec(k) {
-    xhr("POST", "/api/recs/hide", { key: k }, function () {});
+  function dropRec(k, msg) {
     var keep = [];
     for (var i = 0; i < recItems.length; i++) if (recItems[i].key !== k) keep.push(recItems[i]);
     recItems = keep;
-    toast("Won't show it again");
+    if (heroIdx >= heroCount()) heroIdx = 0;
+    toast(msg);
     back();
+  }
+  function hideRec(k) {
+    xhr("POST", "/api/recs/hide", { key: k }, function () {});
+    dropRec(k, "Won't show it again");
+  }
+  function markWatched(k) {                // it was watched elsewhere: a new seed on the next recompute
+    xhr("POST", "/api/recs/watched", { key: k }, function () {});
+    dropRec(k, "Marked as watched");
   }
 
   function renderHome() {
@@ -502,6 +512,8 @@
     if (rk) return go("#rec/" + encodeURIComponent(rk));
     var hk = el.getAttribute("data-hide");
     if (hk) return hideRec(hk);
+    var wk = el.getAttribute("data-watched");
+    if (wk) return markWatched(wk);
     if (el.getAttribute("data-back")) return back();
     var s = el.getAttribute("data-show"), p = el.getAttribute("data-play");
     if (s) go("#show/" + encodeURIComponent(s));
