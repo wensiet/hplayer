@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hplayer</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0d0f12; color: #e9e6df;
+    font-family: "LG Smart UI", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
+  body { font-size: 22px; }
+  .view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: none; }
+  .view.on { display: block; }
+  .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 48px 72px 120px; }
+  header { display: flex; align-items: baseline; margin-bottom: 36px; }
+  .brand { font-size: 30px; font-weight: 700; letter-spacing: .5px; color: #f2b84b; }
+  .brand-sub { margin-left: 18px; color: #7c7d80; font-size: 20px; }
+  h2 { font-size: 24px; font-weight: 600; color: #9c9a95; margin: 34px 0 16px; text-transform: uppercase; letter-spacing: 2px; }
+  .row { display: flex; flex-wrap: wrap; margin: 0 -10px; }
+  .card { width: 270px; margin: 10px; border-radius: 10px; background: #181b20; outline: none;
+    border: 4px solid transparent; overflow: hidden; position: relative; cursor: pointer;
+    transition: transform .12s, border-color .12s; }
+  .card:focus, .card.focus { border-color: #f2b84b; transform: scale(1.06); z-index: 2; background: #20242b; }
+  .thumb { height: 152px; background: #23272e center / cover no-repeat; position: relative; }
+  .thumb .ph { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
+    justify-content: center; font-size: 58px; font-weight: 700; color: #3a3f48; }
+  .bar { position: absolute; left: 0; bottom: 0; height: 6px; background: #f2b84b; }
+  .card .meta { padding: 12px 14px 14px; }
+  .card .t { font-size: 21px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .s { font-size: 17px; color: #8d8b86; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.7); color: #f2b84b;
+    font-size: 15px; padding: 3px 9px; border-radius: 12px; }
+  .empty { color: #8d8b86; font-size: 24px; line-height: 1.6; margin-top: 80px; max-width: 900px; }
+  .empty b { color: #e9e6df; }
+
+  /* show page */
+  .ep { display: flex; align-items: center; padding: 14px 18px; margin: 6px 0; border-radius: 10px;
+    background: #15181c; border: 4px solid transparent; outline: none; cursor: pointer; }
+  .ep:focus, .ep.focus { border-color: #f2b84b; background: #20242b; }
+  .ep.remote, .card.remote { opacity: .45; }
+  .ep.current { background: #1f2329; border-left-color: #f2b84b; }
+  .ep .w.cur { color: #f2b84b; margin-right: 18px; }   /* not downloaded yet: fetched when played */
+  .ep.remote:focus, .ep.remote.focus, .card.remote:focus, .card.remote.focus { opacity: .85; }
+  .ep .n { width: 90px; font-size: 26px; font-weight: 700; color: #f2b84b; }
+  .ep .body { flex: 1; min-width: 0; }
+  .ep .t { font-size: 23px; font-weight: 600; }
+  .ep .d { font-size: 17px; color: #8d8b86; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ep .pr { width: 160px; height: 6px; background: #2b2f36; border-radius: 3px; margin-left: 20px; position: relative; overflow: hidden; }
+  .ep .pr i { position: absolute; left: 0; top: 0; bottom: 0; background: #f2b84b; }
+  .ep .w { width: 160px; margin-left: 20px; text-align: right; color: #6f9e6a; font-size: 18px; }
+  .show-title { font-size: 46px; font-weight: 700; margin: 0 0 8px; }
+  .show-sub { color: #8d8b86; font-size: 20px; }
+
+  /* player */
+  #player { background: #000; }
+  video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
+  video::cue { font-size: 34px; background: rgba(0,0,0,.55); }
+  .osd { position: absolute; left: 0; right: 0; bottom: 0; padding: 120px 72px 52px;
+    background: linear-gradient(to top, rgba(0,0,0,.88), rgba(0,0,0,0)); transition: opacity .3s; }
+  .osd.hide { opacity: 0; }
+  .osd .t { font-size: 34px; font-weight: 700; }
+  .osd .s { font-size: 20px; color: #b4b1aa; margin-top: 4px; }
+  .track { position: relative; height: 10px; background: rgba(255,255,255,.18); border-radius: 5px; margin: 26px 0 12px; overflow: hidden; }
+  .track .buf { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.32); }
+  .track .pos { position: absolute; left: 0; top: 0; bottom: 0; background: #f2b84b; }
+  .times { display: flex; font-size: 20px; color: #d6d3cc; }
+  .times .sp { flex: 1; }
+  .hint { font-size: 16px; color: #7c7d80; margin-top: 14px; }
+  .osd .nextbtn { position: absolute; right: 72px; bottom: 150px; font-size: 22px; font-weight: 600; padding: 12px 22px;
+    border-radius: 10px; background: rgba(242,184,75,.16); color: #f2b84b; border: 2px solid rgba(242,184,75,.5); cursor: pointer; }
+  .osd .nextbtn.off { display: none; }
+  .center { position: absolute; top: 50%; left: 50%; margin: -60px 0 0 -160px; width: 320px; height: 120px;
+    display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700;
+    background: rgba(0,0,0,.6); border-radius: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .center.on { opacity: 1; }
+  .spin { position: absolute; top: 50%; left: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px;
+    border: 6px solid rgba(255,255,255,.15); border-top-color: #f2b84b; border-radius: 50%;
+    animation: sp 0.9s linear infinite; display: none; }
+  .spin.on { display: block; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .next { position: absolute; right: 72px; bottom: 200px; background: rgba(20,22,26,.95); padding: 22px 28px;
+    border-radius: 12px; border: 3px solid #f2b84b; display: none; max-width: 520px; }
+  .next.on { display: block; }
+  .next .s { color: #8d8b86; font-size: 18px; }
+  .next .k { display: block; font-size: 15px; color: #6f6e6a; margin-top: 4px; }
+  .next .t { font-size: 26px; font-weight: 700; margin-top: 6px; }
+  .toast { position: absolute; top: 40px; left: 50%; width: 600px; margin-left: -300px; text-align: center;
+    background: rgba(20,22,26,.95); padding: 16px; border-radius: 10px; font-size: 20px; display: none; z-index: 10; }
+  .toast.on { display: block; }
+</style>
+</head>
+<body>
+
+<div id="home" class="view"><div class="scroll" id="homeScroll"></div></div>
+<div id="show" class="view"><div class="scroll" id="showScroll"></div></div>
+<div id="player" class="view">
+  <video id="v" preload="auto" crossorigin="anonymous"></video>
+  <div class="spin" id="spin"></div>
+  <div class="center" id="center"></div>
+  <div class="next" id="next"><div class="s">Следующая серия через <span id="nextSec">5</span>… <span class="k">OK — сейчас · Назад — досмотреть</span></div><div class="t" id="nextTitle"></div></div>
+  <div class="osd" id="osd">
+    <div class="t" id="osdTitle"></div>
+    <div class="s" id="osdSub"></div>
+    <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div></div>
+    <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span id="dur">0:00</span></div>
+    <div class="hint">OK — пауза · ◀ ▶ — 10 сек · ▲ ▼ — 1 мин · CH ▲▼ — серии · Зелёная — озвучка · Жёлтая — субтитры · Назад — выход</div>
+    <div class="nextbtn off" id="nextBtn"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- utils
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function fmt(t) {
+    if (!isFinite(t) || t < 0) t = 0;
+    t = Math.floor(t);
+    var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+    return h ? h + ":" + pad(m) + ":" + pad(s) : m + ":" + pad(s);
+  }
+  function xhr(method, url, body, cb) {
+    var r = new XMLHttpRequest();
+    r.open(method, url, true);
+    if (body != null) r.setRequestHeader("Content-Type", "application/json");
+    r.onreadystatechange = function () {
+      if (r.readyState !== 4) return;
+      var data = null;
+      try { data = JSON.parse(r.responseText); } catch (e) {}
+      if (cb) cb(r.status >= 200 && r.status < 300 ? null : r.status || "net", data);
+    };
+    r.send(body != null ? JSON.stringify(body) : null);
+  }
+  var toastTimer;
+  function toast(msg) {
+    var t = $("toast"); t.innerHTML = esc(msg); t.className = "toast on";
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = "toast"; }, 3500);
+  }
+  // where a series stands: the episode watched last; if it was finished, the one after it
+  function resumeOf(eps) {
+    var last = null, i;
+    for (i = 0; i < eps.length; i++) { var p = eps[i].progress; if (p && p.updated && (!last || p.updated > last.progress.updated)) last = eps[i]; }
+    if (!last) return null;
+    if (!watched(last)) return { it: last, at: last.progress.position };
+    for (i = 0; i < eps.length - 1; i++) if (eps[i] === last) return { it: eps[i + 1], at: 0, after: last };
+    return null;
+  }
+
+  function epLabel(it) {
+    if (it.season == null && it.episode == null) return "";
+    return "S" + pad(it.season || 0) + "E" + pad(it.episode || 0);
+  }
+  function frac(it) {
+    var p = it.progress;
+    return p && p.duration ? Math.min(1, p.position / p.duration) : 0;
+  }
+  // credits: the last max(5%, min(3 min, 15%)) of a video. Past that point it counts as watched and
+  // the "next episode" card comes up (23-min episode: last 3 min; 2-h film: last 6 min)
+  function creditsAt(d) { return d - Math.max(0.05 * d, Math.min(180, 0.15 * d)); }
+  function watchedAt(pos, d) { return !!d && pos >= creditsAt(d); }
+  function watched(it) { var p = it.progress; return !!p && watchedAt(p.position, p.duration); }
+  function dlBadge(it) {
+    var d = it.download;
+    if (!d) return "";
+    if (d.remote) return "☁";
+    return "⬇ " + (d.total ? Math.floor(d.have / d.total * 100) + "%" : "");
+  }
+
+  // ---------------------------------------------------------------- state
+  var items = [], byId = {}, view = "home", currentShow = null, playing = null;
+
+  function load(cb) {
+    xhr("GET", "/api/library", null, function (err, data) {
+      if (err) { toast("Сервер недоступен (" + err + ")"); if (cb) cb(); return; }
+      items = data.items; byId = {};
+      for (var i = 0; i < items.length; i++) byId[items[i].id] = items[i];
+      if (cb) cb();
+    });
+  }
+
+  function groups() {
+    var shows = {}, order = [], movies = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.series) {
+        if (!shows[it.series]) { shows[it.series] = []; order.push(it.series); }
+        shows[it.series].push(it);
+      } else movies.push(it);
+    }
+    return { shows: shows, order: order, movies: movies };
+  }
+
+  function nextEpisode(it) {
+    if (!it || !it.series) return null;
+    var eps = groups().shows[it.series] || [];
+    for (var i = 0; i < eps.length - 1; i++) if (eps[i].id === it.id) return eps[i + 1];
+    return null;
+  }
+
+  // ---------------------------------------------------------------- routing (hash; Back = history.back)
+  function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+  function back() {
+    if (view === "home") return;
+    var before = location.hash;
+    history.back();
+    setTimeout(function () { if (location.hash === before) go(view === "player" && currentShow ? "#show/" + encodeURIComponent(currentShow) : "#"); }, 250);
+  }
+  window.onhashchange = route;
+
+  function route() {
+    var h = location.hash.replace(/^#/, "");
+    if (view === "player" && h.indexOf("play/") !== 0) stopPlayer();
+    if (h.indexOf("play/") === 0) {
+      var id = decodeURIComponent(h.slice(5).split("@")[0]);
+      var at = h.split("@")[1];
+      if (byId[id]) return openPlayer(byId[id], at != null ? parseFloat(at) : null);
+      return go("#");
+    }
+    if (h.indexOf("show/") === 0) {
+      currentShow = decodeURIComponent(h.slice(5));
+      return renderShow();
+    }
+    renderHome();
+  }
+
+  function show(name) {
+    view = name;
+    var vs = ["home", "show", "player"];
+    for (var i = 0; i < vs.length; i++) $(vs[i]).className = "view" + (vs[i] === name ? " on" : "");
+  }
+
+  // ---------------------------------------------------------------- home
+  function card(it, opts) {
+    opts = opts || {};
+    var f = frac(it);
+    var bg = it.poster ? ' style="background-image:url(\'' + esc(it.poster) + '\')"' : "";
+    var initial = esc((opts.title || it.title || "?").charAt(0).toUpperCase());
+    return '<div class="card f' + (it.download && it.download.remote && !opts.show ? " remote" : "") + '" tabindex="0" data-' + (opts.show ? 'show="' + esc(opts.show) : 'play="' + esc(it.id)) + '">' +
+      '<div class="thumb"' + bg + '>' + (it.poster ? "" : '<div class="ph">' + initial + "</div>") +
+      (opts.badge ? '<span class="badge">' + esc(opts.badge) + "</span>" : dlBadge(it) ? '<span class="badge">' + dlBadge(it) + "</span>" : "") +
+      (f > 0.01 && !opts.show ? '<div class="bar" style="width:' + (f * 100).toFixed(1) + '%"></div>' : "") +
+      '</div><div class="meta"><div class="t">' + esc(opts.title || it.title) + '</div><div class="s">' + esc(opts.sub || "") + "</div></div></div>";
+  }
+
+  function renderHome() {
+    show("home");
+    var g = groups(), html = '<header><div class="brand">hplayer</div><div class="brand-sub">' + items.length + " видео</div></header>";
+    if (!items.length) {
+      html += '<div class="empty">Пусто. Закинь MP4 в папку <b>inputs</b> на Маке или загрузи через <b>/admin</b>, потом нажми OK, чтобы обновить.</div>';
+      html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Обновить</div></div></div></div>';
+    }
+    // continue watching: in progress, most recently updated
+    var cont = [];
+    for (var i = 0; i < items.length; i++) {
+      var p = items[i].progress;
+      if (p && p.position > 15 && !watched(items[i])) cont.push(items[i]);
+    }
+    // also: next unwatched episode of a show whose last-watched ep is finished
+    cont.sort(function (a, b) { return b.progress.updated - a.progress.updated; });
+    if (cont.length) {
+      html += "<h2>Продолжить</h2><div class=\"row\">";
+      for (i = 0; i < Math.min(cont.length, 8); i++) {
+        var c = cont[i];
+        html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") + fmt(c.progress.position) + " / " + fmt(c.progress.duration) });
+      }
+      html += "</div>";
+    }
+    if (g.order.length) {
+      html += "<h2>Сериалы</h2><div class=\"row\">";
+      for (i = 0; i < g.order.length; i++) {
+        var eps = g.shows[g.order[i]], left = 0, poster = null;
+        for (var j = 0; j < eps.length; j++) { if (!watched(eps[j])) left++; if (!poster && eps[j].poster) poster = eps[j]; }
+        var rs = resumeOf(eps);
+        html += card(poster || eps[0], { show: g.order[i], title: g.order[i], badge: left ? left : "✓",
+          sub: rs ? (rs.after ? "дальше " + epLabel(rs.it) : epLabel(rs.it) + " · " + fmt(rs.at)) :
+            eps.length + " эп." + (left && left < eps.length ? " · осталось " + left : left === 0 ? " · всё просмотрено" : "") });
+      }
+      html += "</div>";
+    }
+    if (g.movies.length) {
+      html += "<h2>Фильмы и видео</h2><div class=\"row\">";
+      for (i = 0; i < g.movies.length; i++) {
+        var m = g.movies[i];
+        html += card(m, { sub: [m.year, watched(m) ? "просмотрено" : ""].filter(Boolean).join(" · ") });
+      }
+      html += "</div>";
+    }
+    $("homeScroll").innerHTML = html;
+    restoreFocus("home");
+  }
+
+  // ---------------------------------------------------------------- show page
+  function renderShow() {
+    var eps = groups().shows[currentShow];
+    if (!eps) return go("#");
+    show("show");
+    var rs = resumeOf(eps);
+    var html = '<div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " эпизодов" +
+      (rs ? " · " + (rs.after ? "дальше " + epLabel(rs.it) : "остановились на " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Назад — к списку</div>";
+    var season = -1;
+    for (var i = 0; i < eps.length; i++) {
+      var e = eps[i];
+      if (e.season !== season) { season = e.season; html += "<h2>" + (season != null ? "Сезон " + season : "Без сезона") + "</h2>"; }
+      var f = frac(e);
+      html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
+        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:#f2b84b;font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
+        (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "остановились на " + fmt(rs.at) : "дальше эта") + "</div>" : "") +
+        (watched(e) ? '<div class="w">✓ просмотрено</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
+    }
+    $("showScroll").innerHTML = html;
+    // focus: where we stopped, else remembered, else first unwatched
+    var all = focusables();
+    if (rs) focusEl(all[eps.indexOf(rs.it)]);
+    else if (!restoreFocus("show:" + currentShow)) {
+      for (i = 0; i < eps.length; i++) if (!watched(eps[i])) { focusEl(all[i]); break; }
+    }
+  }
+
+  // ---------------------------------------------------------------- spatial navigation
+  var lastFocus = {};
+  function focusables() {
+    var root = $(view);
+    return root ? root.querySelectorAll(".f") : [];
+  }
+  function focusEl(el) {
+    if (!el) return;
+    el.focus();
+    var sc = el.parentNode;
+    while (sc && sc.className !== "scroll") sc = sc.parentNode;
+    if (sc) {
+      var r = el.getBoundingClientRect(), H = window.innerHeight;
+      if (r.top < 120) sc.scrollTop += r.top - 120;
+      else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
+    }
+    var key = view === "show" ? "show:" + currentShow : view;
+    lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || "";
+  }
+  function restoreFocus(key) {
+    var all = focusables(), want = lastFocus[key];
+    for (var i = 0; i < all.length; i++) {
+      if (want && (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want)) { focusEl(all[i]); return true; }
+    }
+    if (!want && all.length && key === "home") { focusEl(all[0]); return true; }
+    return false;
+  }
+  function move(dx, dy) {
+    var all = focusables(), cur = document.activeElement;
+    if (!all.length) return;
+    var found = false;
+    for (var k = 0; k < all.length; k++) if (all[k] === cur) found = true;
+    if (!found) return focusEl(all[0]);
+    var a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2, best = null, bestScore = 1e9;
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i]; if (el === cur) continue;
+      var b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
+      var ddx = bx - ax, ddy = by - ay;
+      var primary = dx ? ddx * dx : ddy * dy, secondary = dx ? Math.abs(ddy) : Math.abs(ddx);
+      if (primary <= 2) continue;
+      if (dx && secondary > a.height * 0.6) continue;  // left/right: stay in the row
+      var score = primary + secondary * 3;
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
+    if (best) focusEl(best);
+  }
+  function activate(el) {
+    if (!el) return;
+    if (el.getAttribute("data-reload")) return load(route);
+    var s = el.getAttribute("data-show"), p = el.getAttribute("data-play");
+    if (s) go("#show/" + encodeURIComponent(s));
+    else if (p) go("#play/" + encodeURIComponent(p));
+  }
+  // ---------------------------------------------------------------- fullscreen (hides the LG browser bar)
+  // Browsers only allow it in response to a user action, so the first remote key / click turns it on.
+  function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function goFullscreen() {
+    if (isFullscreen()) return;
+    var el = document.documentElement;
+    try {
+      var r = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null;
+      if (r && r["catch"]) r["catch"](function () {});
+    } catch (e) {}
+  }
+  document.addEventListener("keydown", goFullscreen, true);
+  document.addEventListener("click", goFullscreen, true);
+
+  document.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== document && !(el.className && /(^| )f( |$)/.test(el.className))) el = el.parentNode;
+    if (el && el !== document) activate(el);
+    else if (view === "player") { togglePlay(); showOsd(); }
+  });
+
+  // ---------------------------------------------------------------- player
+  var v = $("v"), osdTimer, progressTimer, pendingSeek = null, seekTimer, nextTimer, resumeAt = null, subsOn = true;
+  var audioSel = {};  // id -> chosen audio track index (this session)
+  function defaultAudio(it) {
+    var tr = it.audio_tracks;
+    for (var i = 0; i < tr.length; i++) if (tr[i]["default"]) return i;
+    return 0;
+  }
+  function audioIndex(it) {
+    if (!it.audio_tracks) return null;
+    if (audioSel[it.id] != null) return audioSel[it.id];
+    return it.audio != null && it.audio < it.audio_tracks.length ? it.audio : null;
+  }
+  function mediaUrl(it) {
+    var a = audioIndex(it);
+    return it.url + (a != null ? "?a=" + a : "");
+  }
+  function audioLabel(it) {
+    if (!it.audio_tracks) return "";
+    var a = audioIndex(it);
+    if (a == null) a = defaultAudio(it);
+    var tr = it.audio_tracks[a];
+    return "Озвучка " + (a + 1) + "/" + it.audio_tracks.length + " · " + (tr.name || tr.lang || "?");
+  }
+  function subLine(it) {
+    return (it.series ? it.series + " · " + epLabel(it) : it.year || "") + (it.audio_tracks ? " · " + audioLabel(it) : "") + (it.description ? " — " + it.description : "");
+  }
+  function currentAudio() {
+    if (!playing || !playing.audio_tracks) return null;
+    var a = audioIndex(playing);
+    return a == null ? defaultAudio(playing) : a;
+  }
+  function cycleAudio() {
+    if (!playing || !playing.audio_tracks) return center("Одна дорожка");
+    setAudio((currentAudio() + 1) % playing.audio_tracks.length);
+  }
+  function setAudio(idx) {
+    if (!playing || !playing.audio_tracks || idx < 0 || idx >= playing.audio_tracks.length) return;
+    if (idx === currentAudio()) return center(audioLabel(playing));
+    audioSel[playing.id] = idx;
+    var wasPaused = v.paused;
+    resumeAt = v.currentTime;
+    v.src = mediaUrl(playing); v.load();
+    if (!wasPaused) { var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {}); }
+    center(audioLabel(playing));
+    $("osdSub").innerHTML = esc(subLine(playing));
+  }
+
+  function openPlayer(it, at) {
+    if (it.download && !it.download.streamable) {
+      toast("Ещё качается, а индекс (moov) в конце файла: смотреть можно будет после загрузки");
+      if (view === "player") return;
+      return history.back();
+    }
+    if (it.download && it.download.remote) toast("Качаю серию, через несколько секунд начнётся…");
+    show("player");
+    playing = it;
+    if (it.series) currentShow = it.series;
+    $("osdTitle").innerHTML = esc(it.title);
+    $("osdSub").innerHTML = esc(subLine(it));
+    updateNextBtn();
+    hideNext();
+    while (v.firstChild) v.removeChild(v.firstChild);
+    if (it.subtitles) {
+      var tr = document.createElement("track");
+      tr.kind = "subtitles"; tr.src = it.subtitles; tr.srclang = "ru"; tr.label = "Субтитры"; tr["default"] = true;
+      v.appendChild(tr);
+    }
+    var p = it.progress;
+    creditsShown = false;
+    resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration) ? p.position - 3 : null);
+    v.src = mediaUrl(it);
+    v.load();
+    var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {});
+    showOsd();
+    clearInterval(progressTimer);
+    progressTimer = setInterval(saveProgress, 10000);
+  }
+
+  v.addEventListener("loadedmetadata", function () {
+    if (resumeAt != null && resumeAt > 0 && resumeAt < v.duration) { v.currentTime = resumeAt; center("▶ " + fmt(resumeAt)); }
+    resumeAt = null;
+    applySubs();
+  });
+  v.addEventListener("waiting", function () { $("spin").className = "spin on"; });
+  v.addEventListener("playing", function () { $("spin").className = "spin"; });
+  v.addEventListener("canplay", function () { $("spin").className = "spin"; });
+  v.addEventListener("pause", function () { saveProgress(); showOsd(true); });
+  v.addEventListener("play", function () { showOsd(); });
+  v.addEventListener("timeupdate", updateOsd);
+  v.addEventListener("progress", updateOsd);
+  var lastError = null;
+  v.addEventListener("error", function () {
+    if (view !== "player") return;
+    var code = v.error ? v.error.code : 0, msg = v.error && v.error.message ? v.error.message : "";
+    lastError = { code: code, message: msg, id: playing ? playing.id : null, t: v.currentTime, at: Date.now() };
+    xhr("POST", "/api/remote/status", statusPayload());
+    toast((code === 4 ? "ТВ не смог открыть видео" : "Ошибка воспроизведения") + " (" + code + (msg ? ": " + msg : "") + ")");
+  });
+  // "next episode" card with a countdown: when the credits start (once per play) and at the very end
+  var creditsShown = false;
+  function startNextCountdown(sec) {
+    var n = nextEpisode(playing);
+    if (!n || nextTimer) return !!n;
+    $("nextTitle").innerHTML = esc(epLabel(n) + " · " + n.title);
+    $("nextSec").innerHTML = sec; $("next").className = "next on";
+    nextTimer = setInterval(function () {
+      if (v.paused && !v.ended) return;   // paused on the credits: wait
+      sec--; $("nextSec").innerHTML = sec;
+      if (sec <= 0) { hideNext(); saveProgress(true); location.replace("#play/" + encodeURIComponent(n.id)); }
+    }, 1000);
+    return true;
+  }
+  v.addEventListener("timeupdate", function () {
+    if (view !== "player" || creditsShown || v.paused || !playing || !isFinite(v.duration)) return;
+    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); startNextCountdown(10); }
+  });
+  v.addEventListener("ended", function () {
+    saveProgress(true);
+    if (!startNextCountdown(5)) back();
+  });
+  function prevEpisode(it) {
+    if (!it || !it.series) return null;
+    var eps = groups().shows[it.series] || [];
+    for (var i = 1; i < eps.length; i++) if (eps[i].id === it.id) return eps[i - 1];
+    return null;
+  }
+  // CH+/CH-, the ⏭ button on screen, or the remote in the admin page
+  function gotoEpisode(dir) {
+    if (view !== "player" || !playing) return;
+    var n = dir > 0 ? nextEpisode(playing) : prevEpisode(playing);
+    if (!n) return toast(dir > 0 ? "Это последняя серия" : "Это первая серия");
+    saveProgress();
+    hideNext();
+    toast((dir > 0 ? "⏭ " : "⏮ ") + epLabel(n) + " · " + n.title + (n.download && n.download.remote ? " · качаю…" : ""));
+    location.replace("#play/" + encodeURIComponent(n.id));
+  }
+  function updateNextBtn() {
+    var n = nextEpisode(playing);
+    $("nextBtn").innerHTML = n ? "⏭ Следующая: " + esc(epLabel(n)) : "";
+    $("nextBtn").className = "nextbtn" + (n ? "" : " off");
+  }
+  $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
+  function hideNext() { clearInterval(nextTimer); nextTimer = null; $("next").className = "next"; }
+
+  function applySubs() {
+    for (var i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = subsOn ? "showing" : "hidden";
+  }
+
+  function saveProgress(done) {
+    if (!playing || !v.duration || !isFinite(v.duration)) return;
+    var pos = done === true ? v.duration : v.currentTime;
+    var p = { position: pos, duration: v.duration, updated: Date.now() / 1000 };
+    playing.progress = p;
+    xhr("POST", "/api/progress", { id: playing.id, position: pos, duration: v.duration });
+  }
+
+  function stopPlayer() {
+    saveProgress();
+    clearInterval(progressTimer); hideNext();
+    v.pause(); v.removeAttribute("src"); v.load();
+    playing = null;
+    $("spin").className = "spin";
+  }
+
+  function showOsd(sticky) {
+    $("osd").className = "osd";
+    clearTimeout(osdTimer);
+    if (!sticky && !v.paused) osdTimer = setTimeout(function () { if (!v.paused) $("osd").className = "osd hide"; }, 3500);
+    updateOsd();
+  }
+
+  function bufferedAhead() {
+    var t = v.currentTime, b = v.buffered;
+    for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.5 && b.end(i) >= t) return { start: b.start(i), end: b.end(i) };
+    return null;
+  }
+
+  function updateOsd() {
+    var d = v.duration;
+    if (!isFinite(d) || !d) return;
+    var t = pendingSeek != null ? pendingSeek : v.currentTime, br = bufferedAhead();
+    $("pos").style.width = (t / d * 100) + "%";
+    if (br) {
+      $("buf").style.left = (br.start / d * 100) + "%";
+      $("buf").style.width = ((br.end - br.start) / d * 100) + "%";
+      $("bufInfo").innerHTML = "буфер +" + fmt(br.end - v.currentTime);
+    } else { $("buf").style.width = "0"; $("bufInfo").innerHTML = ""; }
+    $("cur").innerHTML = fmt(t);
+    $("dur").innerHTML = fmt(d);
+  }
+
+  var centerTimer;
+  function center(txt) {
+    $("center").innerHTML = esc(txt); $("center").className = "center on";
+    clearTimeout(centerTimer); centerTimer = setTimeout(function () { $("center").className = "center"; }, 900);
+  }
+
+  function togglePlay() {
+    if (v.paused) { var p = v.play(); if (p && p["catch"]) p["catch"](function () {}); center("▶"); }
+    else { v.pause(); center("❚❚"); }
+  }
+
+  function seekBy(sec) {
+    if (!isFinite(v.duration)) return;
+    var base = pendingSeek != null ? pendingSeek : v.currentTime;
+    pendingSeek = Math.max(0, Math.min(v.duration - 1, base + sec));
+    center((sec > 0 ? "» " : "« ") + fmt(pendingSeek));
+    showOsd();
+    clearTimeout(seekTimer);
+    seekTimer = setTimeout(function () { v.currentTime = pendingSeek; pendingSeek = null; updateOsd(); }, 500);
+  }
+  function seekTo(t) {
+    if (!isFinite(v.duration)) return;
+    v.currentTime = Math.max(0, Math.min(v.duration - 1, t)); showOsd();
+  }
+
+  // ---------------------------------------------------------------- keys (LG remote codes included)
+  var K = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BKSP: 8, ESC: 27,
+    PLAY: 415, PAUSE: 19, PLAYPAUSE: 179, STOP: 413, FF: 417, RW: 412, YELLOW: 405, RED: 403, GREEN: 404, SPACE: 32,
+    CHUP: 33, CHDOWN: 34, NEXT: 176, PREV: 177 };
+
+  document.addEventListener("keydown", function (e) {
+    var k = e.keyCode, handled = true;
+    if (k === K.BACK || k === K.BKSP || k === K.ESC) {
+      if (view === "player" && nextTimer) hideNext(); else back();
+    } else if (view === "player") {
+      if (k === K.OK || k === K.SPACE || k === K.PLAYPAUSE) {
+        if (nextTimer) { hideNext(); var n = nextEpisode(playing); if (n) location.replace("#play/" + encodeURIComponent(n.id)); }
+        else { togglePlay(); showOsd(); }
+      }
+      else if (k === K.PLAY) { if (v.paused) togglePlay(); }
+      else if (k === K.PAUSE) { if (!v.paused) togglePlay(); }
+      else if (k === K.STOP) back();
+      else if (k === K.LEFT) seekBy(-10);
+      else if (k === K.RIGHT) seekBy(10);
+      else if (k === K.UP || k === K.FF) seekBy(60);
+      else if (k === K.DOWN || k === K.RW) seekBy(-60);
+      else if (k === K.GREEN) cycleAudio();
+      else if (k === K.CHUP || k === K.NEXT) gotoEpisode(1);
+      else if (k === K.CHDOWN || k === K.PREV) gotoEpisode(-1);
+      else if (k === K.YELLOW || k === K.RED) {
+        subsOn = !subsOn; applySubs();
+        center(playing && playing.subtitles ? (subsOn ? "Субтитры: вкл" : "Субтитры: выкл") : "Нет субтитров");
+      }
+      else handled = false;
+    } else {
+      if (k === K.LEFT) move(-1, 0);
+      else if (k === K.RIGHT) move(1, 0);
+      else if (k === K.UP) move(0, -1);
+      else if (k === K.DOWN) move(0, 1);
+      else if (k === K.OK) activate(document.activeElement);
+      else handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  // ---------------------------------------------------------------- remote control from the Mac admin page
+  var lastSeq = null;
+  function pollRemote() {
+    xhr("GET", "/api/remote/poll", null, function (err, data) {
+      if (!err && data) {
+        if (lastSeq === null) lastSeq = data.seq;   // don't replay old commands on page load
+        else if (data.seq > lastSeq) { lastSeq = data.seq; runCmd(data.cmd); }
+      }
+      setTimeout(pollRemote, 1500);
+    });
+  }
+  function runCmd(c) {
+    if (!c) return;
+    if (c.cmd === "play") {
+      var go2 = function () {
+        if (!byId[c.id]) return toast("Нет такого видео: " + c.id);
+        location.hash = "#play/" + encodeURIComponent(c.id) + (c.t != null ? "@" + c.t : "");
+      };
+      return byId[c.id] ? go2() : load(go2);
+    }
+    if (view !== "player") return;
+    if (c.cmd === "pause") { if (!v.paused) togglePlay(); }
+    else if (c.cmd === "resume") { if (v.paused) togglePlay(); }
+    else if (c.cmd === "toggle") togglePlay();
+    else if (c.cmd === "stop") back();
+    else if (c.cmd === "seek") seekBy(+c.t || 0);
+    else if (c.cmd === "seekto") seekTo(+c.t || 0);
+    else if (c.cmd === "next") gotoEpisode(1);
+    else if (c.cmd === "prev") gotoEpisode(-1);
+    else if (c.cmd === "audio") { if (c.t != null && c.t !== "") setAudio(+c.t); else cycleAudio(); }
+    showOsd();
+  }
+  function reportStatus() { xhr("POST", "/api/remote/status", statusPayload()); }
+  function statusPayload() {
+    var br = view === "player" ? bufferedAhead() : null;
+    return {
+      view: view, id: playing ? playing.id : null, title: playing ? playing.title : null,
+      position: view === "player" ? v.currentTime : null, duration: view === "player" && isFinite(v.duration) ? v.duration : null,
+      paused: view === "player" ? v.paused : null, buffered: br ? br.end - v.currentTime : null,
+      ua: navigator.userAgent, error: lastError, audio: view === "player" ? currentAudio() : null,
+      tracks: view === "player" && v.audioTracks ? v.audioTracks.length : null
+    };
+  }
+  setInterval(reportStatus, 2000);
+
+  // refresh library when returning to lists (new uploads appear)
+  setInterval(function () { if (view !== "player") load(function () { if (view !== "player") route(); }); }, 30000);
+
+  load(function () { route(); pollRemote(); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "hplayer grab",
+  "version": "1.0",
+  "description": "Ловит MP4, который играет плеер на странице, и отправляет его качаться в hplayer.",
+  "permissions": ["webRequest", "storage", "tabs", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "hplayer" }
+}

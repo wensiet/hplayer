@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# ./hplayer — project-local CLI (nothing is installed anywhere) for the home media server.
+#   ./hplayer            run in foreground (Ctrl+C to stop)
+#   ./hplayer start      run in background
+#   ./hplayer stop       stop background server
+#   ./hplayer restart
+#   ./hplayer status     is it running + URLs
+#   ./hplayer logs       follow the background log
+#   ./hplayer admin      open the admin page in the Mac browser
+#   ./hplayer tv         open the player in the TV browser (webOS API; pair once: ./hplayer tv pair)
+# Env: HPLAYER_PORT (default 8080), HPLAYER_INPUTS (default ./inputs)
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+PORT="${HPLAYER_PORT:-8080}"
+STATE="$DIR/state"
+PIDF="$STATE/server.pid"
+LOG="$STATE/server.log"
+mkdir -p "$STATE" "$DIR/inputs"
+
+running() { [[ -f "$PIDF" ]] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+lan_ip() { ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo 127.0.0.1; }
+urls() {
+  local ip; ip="$(lan_ip)"
+  echo "TV:     http://$ip:$PORT"
+  echo "Admin:  http://localhost:$PORT/admin"
+}
+# caffeinate -i keeps the Mac from idle-sleeping while the server runs (display may still sleep).
+run_cmd() { caffeinate -i -w $$ & exec python3 -u "$DIR/server.py"; }
+
+case "${1:-run}" in
+  run|fg)
+    if running; then echo "already running in background (pid $(cat "$PIDF")). Use: ./hplayer stop"; exit 1; fi
+    cd "$DIR"; run_cmd ;;
+  start)
+    if running; then echo "already running (pid $(cat "$PIDF"))"; urls; exit 0; fi
+    cd "$DIR"
+    nohup python3 -u "$DIR/server.py" >>"$LOG" 2>&1 &
+    echo $! >"$PIDF"
+    caffeinate -i -w "$(cat "$PIDF")" >/dev/null 2>&1 &
+    sleep 0.7
+    if running; then echo "started (pid $(cat "$PIDF"))"; urls; else echo "failed to start, see: $LOG"; tail -n 20 "$LOG"; exit 1; fi ;;
+  stop)
+    if running; then kill "$(cat "$PIDF")"; rm -f "$PIDF"; echo "stopped"; else rm -f "$PIDF"; echo "not running"; fi ;;
+  restart) "$SELF" stop || true; "$SELF" start ;;
+  status)
+    if running; then echo "running (pid $(cat "$PIDF"))"; urls; else echo "not running"; fi ;;
+  logs) touch "$LOG"; exec tail -n 50 -f "$LOG" ;;
+  admin|open) open "http://localhost:$PORT/admin" ;;
+  tv)
+    shift
+    case "${1:-open}" in
+      open) exec python3 "$DIR/tv.py" open "http://$(lan_ip):$PORT/${2:-}" ;;
+      *) exec python3 "$DIR/tv.py" "$@" ;;
+    esac ;;
+  -h|--help|help) sed -n '2,11p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *) echo "unknown command: $1 (try: ./hplayer help)"; exit 1 ;;
+esac

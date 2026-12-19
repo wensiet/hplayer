@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hplayer · admin</title>
+<style>
+  :root {
+    --bg: #0f1114; --panel: #171a1f; --panel2: #1e2228; --line: #2a2f37; --text: #e8e5de; --dim: #8b8a86;
+    --acc: #f2b84b; --acc-ink: #1a1306; --bad: #e0675a; --ok: #79b26f;
+    --r: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: #3a414b; background: #242931; }
+  button.acc { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 600; }
+  button.acc:hover { filter: brightness(1.07); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--dim); }
+  button.ghost:hover { color: var(--text); background: var(--panel2); }
+  button.danger:hover { color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  input, textarea, select { background: #0c0e11; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%; }
+  input:focus, textarea:focus { outline: none; border-color: var(--acc); }
+  label { display: block; font-size: 12px; color: var(--dim); margin: 0 0 4px; }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 22px 28px 80px; }
+  .top { display: flex; align-items: center; gap: 18px; margin-bottom: 22px; }
+  .brand { font-size: 22px; font-weight: 750; color: var(--acc); letter-spacing: .3px; }
+  .urls { color: var(--dim); font-size: 13px; }
+  .urls code { color: var(--text); background: var(--panel); padding: 2px 7px; border-radius: 6px; margin-left: 4px; user-select: all; }
+  .sp { flex: 1; }
+
+  .grid { display: grid; grid-template-columns: 1fr 380px; gap: 18px; align-items: start; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+  .panel > .hd { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .panel > .hd h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1.4px; color: var(--dim); font-weight: 600; }
+  .panel > .bd { padding: 14px 16px; }
+
+  /* drop zone */
+  .drop { border: 2px dashed var(--line); border-radius: var(--r); padding: 22px; text-align: center; color: var(--dim); transition: .15s; cursor: pointer; }
+  .drop.over { border-color: var(--acc); background: rgba(242,184,75,.06); color: var(--text); }
+  .drop b { color: var(--text); }
+  .up-opts { display: flex; gap: 10px; margin-top: 12px; align-items: end; }
+  .queue { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .qi { background: var(--panel2); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .qi .row { display: flex; gap: 8px; }
+  .qi .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qi .st { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .qi.err .st { color: var(--bad); } .qi.done .st { color: var(--ok); }
+  .pbar { height: 4px; background: #0c0e11; border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .pbar i { display: block; height: 100%; background: var(--acc); width: 0; transition: width .2s; }
+
+  /* library */
+  .tools { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tools input[type=search] { max-width: 260px; }
+  .bulk { display: none; gap: 8px; align-items: center; background: rgba(242,184,75,.08); border-bottom: 1px solid var(--line); padding: 10px 16px; flex-wrap: wrap; }
+  .bulk.on { display: flex; }
+  .bulk input { width: 160px; }
+  .group-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; color: var(--acc); font-weight: 650; font-size: 15px; }
+  .group-h small { color: var(--dim); font-weight: 400; }
+  .fold { cursor: pointer; user-select: none; border-radius: 8px; }
+  .fold:hover { background: rgba(255,255,255,.04); }
+  .fold .arr { width: 14px; display: inline-block; color: var(--dim); }
+  .entry { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .entry:first-child { border-top: 0; }
+  .entry.fold { border-radius: 0; }
+  .entry.remote { opacity: .5; }
+  .entry .ck { width: 16px; display: flex; justify-content: center; flex: none; }
+  .entry .ck input { margin: 0; }
+  .entry .arr { width: 12px; margin-left: -4px; display: flex; justify-content: center; color: var(--dim); flex: none; }
+  .gthumb { width: 34px; height: 50px; border-radius: 5px; background: var(--panel2) center/cover; flex: none;
+    display: flex; align-items: center; justify-content: center; color: var(--dim); font-weight: 700; }
+  .ebody { flex: 1; min-width: 0; }
+  .etitle { color: var(--acc); font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .etitle small { color: var(--dim); font-weight: 400; }
+  .emeta { color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+  .entry .mini { max-width: 220px; margin-top: 5px; }
+  .entry .act { flex: none; white-space: nowrap; }
+  .disk { color: var(--dim); font-size: 12.5px; margin-right: 8px; cursor: help; }
+  .disk.low { color: #e5534b; }
+  .eresume { color: var(--text); font-size: 12.5px; margin-top: 3px; }
+  tr.current td { background: rgba(242,184,75,.07); }
+  tr.current td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
+  .season-h { display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 44px; border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 14px; }
+  .season-h small { color: var(--dim); font-weight: 400; }
+  table.nested { margin-left: 24px; width: calc(100% - 24px); }
+  tr.remote { opacity: .5; }
+  tr.remote:hover { opacity: .85; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 8px; border-top: 1px solid #20242a; vertical-align: middle; }
+  tr:hover td { background: #1b1f24; }
+  td.ck { width: 34px; padding-left: 16px; } td.ck input { width: auto; }
+  td.th { width: 74px; }
+  .thumb { width: 64px; height: 36px; border-radius: 5px; background: #262b33 center/cover no-repeat; display: flex; align-items: center; justify-content: center; color: #4a505b; font-weight: 700; }
+  td.ep { width: 74px; color: var(--acc); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .tt { font-weight: 550; }
+  .sub { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
+  .warn { color: var(--bad); font-size: 12px; }
+  td.pr { width: 110px; }
+  .mini { height: 4px; background: #0c0e11; border-radius: 2px; overflow: hidden; } .mini i { display: block; height: 100%; background: var(--acc); }
+  td.sz { width: 80px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+  td.act { width: 1%; white-space: nowrap; text-align: right; padding-right: 16px; }
+  .empty { padding: 40px 16px; text-align: center; color: var(--dim); }
+
+  /* downloads */
+  .dl { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
+  .dli { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: var(--panel2); border-radius: 8px; font-size: 13px; }
+  .dli .nm { flex: 1; min-width: 0; }
+  .dli .nm div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dli .meta { color: var(--dim); font-size: 12px; }
+  .dli .meta.live { color: var(--acc); } .dli .meta.bad { color: var(--bad); }
+  .dli .pbar { margin-top: 4px; }
+  .dl-empty { color: var(--dim); font-size: 13px; }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(242,184,75,.15); color: var(--acc); margin-left: 6px; }
+
+  /* tv panel */
+  .tvst { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 4px rgba(121,178,111,.15); }
+  .np { margin-top: 12px; }
+  .np .tt { font-size: 16px; }
+  .seek { height: 8px; background: #0c0e11; border-radius: 4px; margin: 12px 0 6px; position: relative; cursor: pointer; overflow: hidden; }
+  .seek .b { position: absolute; top: 0; bottom: 0; background: #3a3f48; } .seek .p { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc); }
+  .times { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ctl { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+  .ctl button { flex: 1; }
+  .hintbox { color: var(--dim); font-size: 13px; }
+  #tvAudioRow { margin-top: 12px; display: none; }
+  #tvAudioRow.on { display: block; }
+  .hintbox ol { padding-left: 18px; margin: 8px 0 0; }
+
+  /* modal */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal-bg.on { display: flex; }
+  .modal { width: 560px; max-width: calc(100vw - 32px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  .modal .hd { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  .modal .hd b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal .bd { padding: 16px 18px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .modal .bd .full { grid-column: 1 / -1; } .modal .bd .two { grid-column: span 2; }
+  .modal .ft { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+  .side { display: flex; gap: 10px; align-items: center; }
+  .side .thumb { width: 96px; height: 54px; }
+  .file { color: var(--dim); font-size: 12px; word-break: break-all; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #262b33; border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; display: none; z-index: 60; }
+  .toast.on { display: block; } .toast.bad { border-color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">hplayer</div>
+    <div class="urls" id="urls"></div>
+    <div class="sp"></div>
+    <a href="/" target="_blank"><button class="ghost">Открыть TV-интерфейс ↗</button></a>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="tools">
+        <input type="search" id="q" placeholder="Поиск…">
+        <div class="sp"></div>
+        <span class="disk" id="disk"></span>
+        <button class="ghost" id="selAll">Выбрать все</button>
+        <button id="refresh">Обновить</button>
+      </div>
+      <div class="bulk" id="bulk">
+        <b id="bulkN"></b>
+        <input id="bSeries" placeholder="Сериал" list="seriesList">
+        <input id="bSeason" placeholder="Сезон" type="number" style="width:90px">
+        <input id="bStart" placeholder="С эпизода" type="number" style="width:110px" title="Пронумеровать выбранные по порядку, начиная с этого номера">
+        <button class="acc" id="bApply">Применить</button>
+        <button class="danger" id="bDelete">Удалить</button>
+        <button class="ghost" id="bClear">Снять выбор</button>
+      </div>
+      <div id="lib"></div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div class="panel">
+        <div class="hd"><h3>Телевизор</h3><div class="sp"></div><div class="tvst"><span class="dot" id="tvDot"></span><span id="tvState" class="hintbox">нет связи</span></div></div>
+        <div class="bd">
+          <div id="tvNp"></div>
+          <div id="tvAudioRow"><label>Озвучка</label><select id="tvAudio"></select></div>
+          <div class="ctl"><button id="tvLaunch">Открыть плеер на ТВ</button></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="hd"><h3>Загрузка</h3></div>
+        <div class="bd">
+          <div class="drop" id="drop"><b>Перетащи сюда MP4</b><br>или кликни, чтобы выбрать.<br><span style="font-size:12px">Можно сразу вместе с .json / .jpg / .srt с тем же именем</span></div>
+          <input type="file" id="fileIn" multiple accept=".mp4,.m4v,.mov,.webm,.json,.jpg,.jpeg,.png,.webp,.srt,.vtt" hidden>
+          <div class="up-opts">
+            <div style="flex:1"><label>Папка (сериал), необязательно</label><input id="upFolder" placeholder="например: Breaking Bad" list="seriesList"></div>
+          </div>
+          <div class="queue" id="queue"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="hd"><h3>Из Загрузок</h3><div class="sp"></div><button class="ghost" id="dlRefresh">Обновить</button></div>
+        <div class="bd">
+          <div class="dl" id="dl"><div class="dl-empty">…</div></div>
+          <div class="hintbox" style="margin-top:10px;font-size:12px">Готовые файлы переезжают в библиотеку (в папку из поля «Папка» выше). Недокачанные можно смотреть сразу, а в библиотеку они переедут сами, когда докачаются.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<datalist id="seriesList"></datalist>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <div class="hd"><b id="mTitle"></b><button class="ghost" id="mClose">✕</button></div>
+    <div class="bd">
+      <div class="full"><label>Название</label><input id="fTitle"></div>
+      <div class="full"><label>Сериал (пусто — это фильм)</label><input id="fSeries" list="seriesList"></div>
+      <div><label>Сезон</label><input id="fSeason" type="number"></div>
+      <div><label>Эпизод</label><input id="fEpisode" type="number"></div>
+      <div><label>Год</label><input id="fYear" type="number"></div>
+      <div class="full"><label>Описание</label><textarea id="fDesc" rows="3"></textarea></div>
+      <div class="full" id="fAudioRow"><label>Озвучка по умолчанию (на ТВ переключается зелёной кнопкой)</label><select id="fAudio"></select></div>
+      <div class="two side"><div class="thumb" id="fPoster"></div><div><button id="fPosterBtn">Постер…</button><div class="file" id="fPosterName"></div></div></div>
+      <div class="side"><div><button id="fSubsBtn">Субтитры…</button><div class="file" id="fSubsName"></div></div></div>
+      <div class="full file" id="fFile"></div>
+    </div>
+    <div class="ft">
+      <button class="danger" id="mDelete">Удалить</button>
+      <button class="ghost" id="mReset">Сбросить прогресс</button>
+      <div class="sp"></div>
+      <button class="ghost" id="mCancel">Отмена</button>
+      <button class="acc" id="mSave">Сохранить</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="posterIn" accept=".jpg,.jpeg,.png,.webp" hidden>
+<input type="file" id="subsIn" accept=".srt,.vtt" hidden>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`; };
+const size = (b) => b > 1e9 ? (b / 1e9).toFixed(2) + " ГБ" : (b / 1e6).toFixed(0) + " МБ";
+const ep = (it) => it.season == null && it.episode == null ? "" : `S${pad(it.season ?? 0)}E${pad(it.episode ?? 0)}`;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!r.ok) throw new Error(typeof data === "string" ? data : r.status);
+  return data;
+}
+let toastT;
+function toast(msg, bad) { const t = $("toast"); t.textContent = msg; t.className = "toast on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "toast", 3500); }
+
+// ------------------------------------------------------------------ library
+let items = [], selected = new Set(), tvStatus = null;
+
+async function loadDisk() {
+  try {
+    const st = await api("/api/storage"), gb = (n) => (n / 1073741824).toFixed(n < 10 * 1073741824 ? 1 : 0) + " ГБ";
+    const pol = st.policy;
+    $("disk").textContent = `свободно ${gb(st.free)}` + (st.series_files ? ` · сериалы ${gb(st.series_bytes)}` : "");
+    $("disk").classList.toggle("low", st.free < pol.min_free_gb * 1073741824);
+    $("disk").title = `Автоочистка (только серии сериалов из расширения, они скачаются снова при включении):\n` +
+      `· просмотренные удаляются через ${pol.keep_watched_days} дн.\n· нетронутые — через ${pol.keep_idle_days} дн.\n` +
+      `· если свободно меньше ${pol.min_free_gb} ГБ — просмотренные сразу, старые первыми\n` +
+      `Просмотренные серии сейчас занимают ${gb(st.watched_bytes)}` + (st.pending_bytes ? `, к удалению при следующей проверке: ${gb(st.pending_bytes)}` : "");
+  } catch { /* old server */ }
+}
+
+async function load() {
+  loadDisk();
+  items = (await api("/api/library")).items;
+  for (const id of [...selected]) if (!items.some((i) => i.id === id)) selected.delete(id);
+  const series = [...new Set(items.map((i) => i.series).filter(Boolean))];
+  $("seriesList").innerHTML = series.map((s) => `<option value="${esc(s)}">`).join("");
+  render();
+}
+
+// series and seasons fold open/closed; the state survives reloads
+const openFolds = new Set(JSON.parse(localStorage.getItem("hp.open") || "[]"));
+const toggled = new Set(JSON.parse(localStorage.getItem("hp.toggled") || "[]"));   // seasons opened/closed by hand
+function toggleFold(k) {
+  const isOpen = $("lib").querySelector(`[data-fold="${CSS.escape(k)}"] .arr`)?.textContent === "▾";
+  isOpen ? openFolds.delete(k) : openFolds.add(k);
+  if (k.startsWith("e:")) toggled.add(k);
+  localStorage.setItem("hp.open", JSON.stringify([...openFolds]));
+  localStorage.setItem("hp.toggled", JSON.stringify([...toggled]));
+  render();
+}
+
+function warnsOf(it) {
+  const warns = [];
+  if (it.faststart === false) warns.push("moov в конце: медленный старт/перемотка");
+  if (it.meta_error) warns.push("битый JSON: " + it.meta_error);
+  const d = it.download;
+  if (d && d.remote) { if (d.note) warns.push(d.note); }
+  else if (d && d.status === "expired") warns.push("загрузка на паузе: ссылка протухла, открой фильм в Chrome и нажми Play, продолжится само");
+  else if (d && d.status === "error") warns.push("загрузка встала: " + (d.error || "ошибка"));
+  else if (d && d.note) warns.push(d.note);
+  else if (d && !d.streamable) warns.push("качается, moov в конце: можно будет смотреть только после загрузки");
+  return warns;
+}
+// where a series stands: the episode watched last; if finished, the one after it
+function resumeOf(g) {
+  let last = null;
+  for (const i of g) if (i.progress && i.progress.updated && (!last || i.progress.updated > last.progress.updated)) last = i;
+  if (!last) return { it: g.find((i) => !isWatched(i)) || g[0], at: 0, fresh: true };
+  if (!isWatched(last)) return { it: last, at: last.progress.position };
+  const nx = g[g.indexOf(last) + 1];
+  return nx ? { it: nx, at: 0, after: last } : { it: last, at: 0, done: true };
+}
+// watched = into the credits: the last max(5%, min(3 min, 15%)) (same rule as the TV page and the server)
+const watchedP = (p) => !!(p && p.duration) && p.position >= p.duration - Math.max(0.05 * p.duration, Math.min(180, 0.15 * p.duration));
+const isWatched = (it) => watchedP(it.progress);
+const fracOf = (it) => { const p = it.progress; return p && p.duration ? Math.min(1, p.position / p.duration) : 0; };
+const pillOf = (d) => d ? `<span class="pill">${d.remote ? "☁ не скачано" : "⬇ " + (d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have))}</span>` : "";
+
+function row(it, current) {
+  const p = it.progress, f = fracOf(it), d = it.download, warns = warnsOf(it);
+  const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
+  return `<tr class="${d && d.remote ? "remote" : ""} ${current ? "current" : ""}" data-id="${esc(it.id)}">
+    <td class="ck">${d && d.remote ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</td>
+    <td class="th"><div class="thumb" style="${it.poster ? `background-image:url('${esc(it.poster)}')` : ""}">${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}</div></td>
+    <td class="ep">${esc(ep(it))}</td>
+    <td><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
+        <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length ? `<div class="warn">⚠ ${esc(warns.join(" · "))}</div>` : ""}</td>
+    <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "просмотрено" : fmt(p.position)}</div>` : ""}</td>
+    <td class="sz">${d && d.remote ? "" : size(it.size)}</td>
+    <td class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</td>
+  </tr>`;
+}
+
+// one list, films and series together, alphabetically; a series folds open into seasons and episodes
+function entryThumb(poster, title) {
+  return `<span class="gthumb" style="${poster ? `background-image:url('${esc(poster)}')` : ""}">${poster ? "" : esc((title[0] || "?").toUpperCase())}</span>`;
+}
+
+function filmEntry(it) {
+  const d = it.download, f = fracOf(it), warns = warnsOf(it);
+  const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
+  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "просмотрено" : f > 0.01 ? "остановился на " + fmt(it.progress.position) : ""].filter(Boolean);
+  return `<div class="entry ${d && d.remote ? "remote" : ""}" data-id="${esc(it.id)}">
+    <span class="ck">${d && d.remote ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</span><span class="arr"></span>
+    ${entryThumb(it.poster, it.title)}
+    <div class="ebody"><div class="etitle">${esc(it.title)}${it.subtitles ? ' <small>· CC</small>' : ""}${pillOf(d)}</div>
+      <div class="emeta">${esc(bits.join(" · "))}${playingNow ? " · ▶ сейчас на ТВ" : ""}</div>
+      ${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
+      ${warns.length ? `<div class="warn">⚠ ${esc(warns.join(" · "))}</div>` : ""}</div>
+    <div class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</div>
+  </div>`;
+}
+
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const list = items.filter((i) => !q || [i.title, i.series, i.id, i.description].join(" ").toLowerCase().includes(q));
+  if (!items.length) { $("lib").innerHTML = `<div class="empty">Библиотека пуста. Перетащи MP4 в «Загрузка» справа или положи файлы в папку <code>inputs/</code>.</div>`; renderBulk(); return; }
+  const entries = [];   // {name, film} or {name, eps}
+  const shows = new Map();
+  for (const it of list) {
+    if (!it.series) { entries.push({ name: it.title, film: it }); continue; }
+    if (!shows.has(it.series)) { const e = { name: it.series, eps: [] }; shows.set(it.series, e); entries.push(e); }
+    shows.get(it.series).eps.push(it);
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const stats = (g) => {
+    const have = g.filter((i) => !(i.download && i.download.remote)).length;
+    const seen = g.filter(isWatched).length;
+    return `${g.length} сер.${have < g.length ? ` · скачано ${have}` : ""}${seen ? ` · просмотрено ${seen}` : ""}`;
+  };
+  const playingIn = (g) => tvStatus && tvStatus.view === "player" && g.some((i) => i.id === tvStatus.id);
+  let html = "";
+  for (const en of entries) {
+    if (en.film) { html += filmEntry(en.film); continue; }
+    const g = en.eps, k = en.name;
+    const sk = "s:" + k, sOpen = !!q || openFolds.has(sk);
+    const poster = (g.find((i) => i.poster) || {}).poster;
+    const playing = tvStatus && tvStatus.view === "player" ? g.find((i) => i.id === tvStatus.id) : null;
+    const rs = playing ? { it: playing, at: tvStatus.position || 0, live: true } : resumeOf(g);
+    const next = rs.it;
+    const where = rs.done ? "всё просмотрено" : rs.fresh ? "" : rs.after
+      ? `досмотрели ${ep(rs.after)}, дальше ${ep(next)}`
+      : `${rs.live ? "сейчас на ТВ" : "остановились на"} ${ep(next)} · ${fmt(rs.at)}${next.progress && next.progress.duration ? " из " + fmt(next.progress.duration) : ""}`;
+    const local = g.filter((i) => !(i.download && i.download.remote)), nSel = local.filter((i) => selected.has(i.id)).length;
+    const ck = local.length
+      ? `<input type="checkbox" data-selshow="${esc(k)}" ${nSel && nSel === local.length ? "checked" : ""} ${nSel && nSel < local.length ? 'data-ind="1"' : ""} title="Выбрать все скачанные серии">`
+      : `<input type="checkbox" disabled title="Нет скачанных серий">`;
+    html += `<div class="entry fold" data-fold="${esc(sk)}"><span class="ck">${ck}</span><span class="arr">${sOpen ? "▾" : "▸"}</span>
+      ${entryThumb(poster, k)}
+      <div class="ebody"><div class="etitle">${esc(k)}</div><div class="emeta">${stats(g)}</div>
+        ${where ? `<div class="eresume">${esc(where)}</div>` : ""}
+        ${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="mini"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}</div>
+      <div class="act"><button class="acc" data-cont="${esc(next.id)}" title="${esc(ep(next) + " " + next.title)}">▶ ${rs.at > 5 ? "Продолжить" : "Смотреть"} ${esc(ep(next))}</button></div></div>`;
+    if (!sOpen) continue;
+    const seasons = new Map();
+    for (const it of g) { const n = it.season ?? 0; if (!seasons.has(n)) seasons.set(n, []); seasons.get(n).push(it); }
+    for (const [n, eps] of seasons) {
+      const ek = "e:" + k + ":" + n;
+      const eOpen = !!q || seasons.size === 1 || (toggled.has(ek) ? openFolds.has(ek) : (next.season ?? 0) === n);
+      if (seasons.size > 1) html += `<div class="season-h fold" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Сезон " + n : "Без сезона"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ сейчас на ТВ" : ""}</small></div>`;
+      if (eOpen) html += `<table class="nested">${eps.map((i) => row(i, i === next)).join("")}</table>`;
+    }
+  }
+  $("lib").innerHTML = html || `<div class="empty">Ничего не найдено.</div>`;
+  $("lib").querySelectorAll("[data-ind]").forEach((x) => (x.indeterminate = true));
+  renderBulk();
+}
+
+$("lib").addEventListener("click", async (e) => {
+  const show = e.target.closest("[data-selshow]");
+  if (show) {   // a series' checkbox: all its downloaded episodes
+    for (const i of items) if (i.series === show.dataset.selshow && !(i.download && i.download.remote)) show.checked ? selected.add(i.id) : selected.delete(i.id);
+    return render();
+  }
+  if (e.target.matches(".entry.fold input[disabled]")) return;
+  const cont = e.target.closest("[data-cont]"); if (cont) return playOnTv(cont.dataset.cont);
+  const fold = e.target.closest("[data-fold]"); if (fold) return toggleFold(fold.dataset.fold);
+  const tr = e.target.closest("[data-id]"); if (!tr) return;
+  const id = tr.dataset.id;
+  if (e.target.matches("[data-sel]")) { e.target.checked ? selected.add(id) : selected.delete(id); render(); }
+  else if (e.target.matches("[data-play]")) playOnTv(id);
+  else if (e.target.matches("[data-edit]")) openEdit(id);
+});
+$("lib").addEventListener("dblclick", (e) => { const tr = e.target.closest("[data-id]"); if (tr && !tr.classList.contains("remote") && !e.target.closest("button,input")) openEdit(tr.dataset.id); });
+$("q").addEventListener("input", render);
+$("refresh").onclick = load;
+$("selAll").onclick = () => { const q = $("q").value.trim().toLowerCase(); items.forEach((i) => !(i.download && i.download.remote) && (!q || [i.title, i.series, i.id].join(" ").toLowerCase().includes(q)) && selected.add(i.id)); render(); };
+
+function renderBulk() {
+  $("bulk").classList.toggle("on", selected.size > 0);
+  $("bulkN").textContent = `Выбрано: ${selected.size}`;
+}
+$("bClear").onclick = () => { selected.clear(); render(); };
+$("bApply").onclick = async () => {
+  const series = $("bSeries").value.trim(), season = $("bSeason").value, start = $("bStart").value;
+  const sel = items.filter((i) => selected.has(i.id)); // already in display order
+  let n = start === "" ? null : parseInt(start, 10);
+  for (const it of sel) {
+    const meta = metaOf(it);
+    if (series) meta.series = series;
+    if (season !== "") meta.season = parseInt(season, 10);
+    if (n != null) meta.episode = n++;
+    await api("/api/meta", { id: it.id, meta });
+  }
+  toast(`Обновлено: ${sel.length}`); await load();
+};
+$("bDelete").onclick = async () => {
+  if (!confirm(`Удалить ${selected.size} видео с диска (вместе с .json/постером/сабами)?`)) return;
+  for (const id of selected) await api("/api/delete", { id });
+  selected.clear(); toast("Удалено"); await load();
+};
+
+const metaOf = (it) => ({ title: it.title, series: it.series, season: it.season, episode: it.episode, year: it.year, description: it.description, audio: it.audio });
+
+// ------------------------------------------------------------------ edit modal
+let editing = null;
+function openEdit(id) {
+  editing = items.find((i) => i.id === id); if (!editing) return;
+  const it = editing;
+  $("mTitle").textContent = it.title;
+  $("fTitle").value = it.title || ""; $("fSeries").value = it.series || ""; $("fSeason").value = it.season ?? "";
+  $("fEpisode").value = it.episode ?? ""; $("fYear").value = it.year ?? ""; $("fDesc").value = it.description || "";
+  $("fAudioRow").style.display = it.audio_tracks ? "" : "none";
+  if (it.audio_tracks) {
+    $("fAudio").innerHTML = `<option value="">как в файле</option>` + it.audio_tracks.map((t, i) => `<option value="${i}">${i + 1}. ${esc(t.name || t.lang || "?")}${t.name && t.lang ? ` [${esc(t.lang)}]` : ""}${t.default ? " (по умолчанию в файле)" : ""}</option>`).join("");
+    $("fAudio").value = it.audio ?? "";
+  }
+  $("fPoster").style.backgroundImage = it.poster ? `url('${it.poster}?${Date.now()}')` : "";
+  $("fPosterName").textContent = it.poster ? "есть" : "нет";
+  $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "нет";
+  $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · метадата угадана по имени файла"}`;
+  $("modalBg").classList.add("on"); $("fTitle").focus();
+}
+const closeEdit = () => { $("modalBg").classList.remove("on"); editing = null; };
+$("mClose").onclick = $("mCancel").onclick = closeEdit;
+$("modalBg").addEventListener("mousedown", (e) => { if (e.target === $("modalBg")) closeEdit(); });
+document.addEventListener("keydown", (e) => {
+  if (!editing) return;
+  if (e.key === "Escape") closeEdit();
+  if (e.key === "Enter" && (e.metaKey || e.target.tagName === "INPUT")) $("mSave").click();
+});
+$("mSave").onclick = async () => {
+  const meta = { title: $("fTitle").value.trim(), series: $("fSeries").value.trim(), season: $("fSeason").value, episode: $("fEpisode").value, year: $("fYear").value, description: $("fDesc").value.trim(), audio: editing.audio_tracks ? $("fAudio").value : "" };
+  try { await api("/api/meta", { id: editing.id, meta }); toast("Сохранено"); closeEdit(); await load(); } catch (e) { toast("Ошибка: " + e.message, true); }
+};
+$("mDelete").onclick = async () => {
+  if (!confirm(`Удалить «${editing.title}» с диска?`)) return;
+  await api("/api/delete", { id: editing.id }); closeEdit(); toast("Удалено"); await load();
+};
+$("mReset").onclick = async () => { await api("/api/progress", { id: editing.id, clear: true }); toast("Прогресс сброшен"); closeEdit(); await load(); };
+$("fPosterBtn").onclick = () => $("posterIn").click();
+$("fSubsBtn").onclick = () => $("subsIn").click();
+for (const [inp, label] of [["posterIn", "Постер"], ["subsIn", "Субтитры"]]) {
+  $(inp).onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f || !editing) return;
+    const ext = "." + f.name.split(".").pop().toLowerCase(), id = editing.id;
+    const r = await fetch(`/api/sidecar?id=${encodeURIComponent(id)}&ext=${encodeURIComponent(ext)}`, { method: "POST", body: f });
+    if (!r.ok) return toast(label + ": " + await r.text(), true);
+    toast(label + " загружен"); await load(); openEdit(id);
+  };
+}
+
+// ------------------------------------------------------------------ upload
+const queue = [];
+let uploading = false;
+const drop = $("drop");
+drop.onclick = () => $("fileIn").click();
+$("fileIn").onchange = (e) => { enqueue([...e.target.files]); e.target.value = ""; };
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => enqueue([...e.dataTransfer.files]));
+// whole-page drop goes to the queue too
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); if (!drop.contains(e.target)) enqueue([...e.dataTransfer.files]); });
+
+function enqueue(files) {
+  const folder = $("upFolder").value.trim();
+  // videos first so sidecars land next to them
+  files.sort((a, b) => (/\.(mp4|m4v|mov|webm)$/i.test(b.name)) - (/\.(mp4|m4v|mov|webm)$/i.test(a.name)));
+  for (const f of files) {
+    const el = document.createElement("div"); el.className = "qi";
+    el.innerHTML = `<div class="row"><span class="nm">${esc(f.name)}</span><span class="st">в очереди</span><button class="ghost" style="padding:0 6px">✕</button></div><div class="pbar"><i></i></div>`;
+    $("queue").prepend(el);
+    const job = { f, folder, el, xhr: null, cancelled: false };
+    el.querySelector("button").onclick = () => { job.cancelled = true; job.xhr?.abort(); el.remove(); };
+    queue.push(job);
+  }
+  pump();
+}
+
+async function pump() {
+  if (uploading) return;
+  uploading = true;
+  while (queue.length) {
+    const job = queue.shift();
+    if (job.cancelled) continue;
+    await uploadOne(job);
+  }
+  uploading = false;
+  await load();
+}
+
+function uploadOne(job, overwrite) {
+  return new Promise((resolve) => {
+    const { f, folder, el } = job, st = el.querySelector(".st"), bar = el.querySelector(".pbar i");
+    const x = new XMLHttpRequest(); job.xhr = x;
+    const t0 = performance.now();
+    x.open("POST", `/api/upload?name=${encodeURIComponent(f.name)}&folder=${encodeURIComponent(folder)}${overwrite ? "&overwrite=1" : ""}`);
+    x.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = e.loaded / e.total, mbps = e.loaded / 1e6 / ((performance.now() - t0) / 1000);
+      bar.style.width = (pct * 100).toFixed(1) + "%";
+      st.textContent = `${(pct * 100).toFixed(0)}% · ${mbps.toFixed(0)} МБ/с`;
+    };
+    x.onload = async () => {
+      if (x.status === 409 && !overwrite) {
+        if (confirm(`«${f.name}» уже есть. Перезаписать?`)) return resolve(await uploadOne(job, true));
+        el.className = "qi err"; st.textContent = "уже есть"; return resolve();
+      }
+      if (x.status >= 200 && x.status < 300) { el.className = "qi done"; st.textContent = "готово"; bar.style.width = "100%"; setTimeout(() => el.remove(), 6000); }
+      else { el.className = "qi err"; st.textContent = x.responseText || "ошибка " + x.status; }
+      resolve();
+    };
+    x.onerror = () => { el.className = "qi err"; st.textContent = "сеть"; resolve(); };
+    x.onabort = () => resolve();
+    x.send(f);
+  });
+}
+window.addEventListener("beforeunload", (e) => { if (uploading) { e.preventDefault(); e.returnValue = ""; } });
+
+// ------------------------------------------------------------------ from ~/Downloads
+let dlTimer;
+async function loadDownloads() {
+  clearTimeout(dlTimer);
+  try {
+    const r = await api("/api/downloads");
+    const list = r.items.filter((d) => !d.imported);
+    let html = r.error ? `<div class="dl-empty">Нет доступа к ${esc(r.dir)}: ${esc(r.error)}</div>` : "";
+    if (!r.error && !list.length) html = `<div class="dl-empty">В ${esc(r.dir)} нет новых видео.</div>`;
+    for (const d of list) {
+      const pct = d.partial && d.total ? d.size / d.total : null;
+      const meta = d.partial
+        ? (d.streamable ? `<div class="meta live">качается: ${size(d.size)} из ${size(d.total)}, можно смотреть уже сейчас</div>`
+                        : `<div class="meta bad">качается: ${size(d.size)}, moov в конце, смотреть только после загрузки</div>`)
+        : `<div class="meta">${size(d.size)} · ${new Date(d.mtime * 1000).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${d.faststart === false ? " · ⚠ moov в конце" : ""}</div>`;
+      html += `<div class="dli"><div class="nm"><div title="${esc(d.name)}">${esc(d.video_name)}</div>${meta}${pct != null ? `<div class="pbar"><i style="width:${(pct * 100).toFixed(1)}%"></i></div>` : ""}</div>
+        <button data-imp="${esc(d.name)}" ${d.partial ? "" : 'class="acc"'}>${d.partial ? "Добавить" : "В библиотеку"}</button>
+        <button class="acc" data-impplay="${esc(d.name)}" ${d.streamable ? "" : "disabled"} title="Добавить и сразу включить на ТВ">▶</button></div>`;
+    }
+    $("dl").innerHTML = html;
+    if (list.some((d) => d.partial)) dlTimer = setTimeout(loadDownloads, 3000);
+  } catch (e) { $("dl").innerHTML = `<div class="dl-empty">Ошибка: ${esc(e.message)}</div>`; }
+}
+$("dlRefresh").onclick = loadDownloads;
+$("dl").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-imp],[data-impplay]"); if (!b) return;
+  const name = b.dataset.imp || b.dataset.impplay;
+  b.disabled = true;
+  try {
+    const r = await api("/api/import", { name, folder: $("upFolder").value.trim() });
+    toast(r.mode === "linked" ? "Добавлено, докачивается" : "Перемещено в библиотеку");
+    await load(); await loadDownloads();
+    if (b.dataset.impplay) playOnTv(r.id);
+  } catch (err) { toast(err.message, true); b.disabled = false; }
+});
+
+// ------------------------------------------------------------------ TV remote
+async function cmd(c) { try { await api("/api/remote/cmd", c); } catch (e) { toast("Не отправилось: " + e.message, true); } }
+async function playOnTv(id) {
+  if (!tvStatus) {
+    toast("Открываю браузер на ТВ…");
+    try { await api("/api/tv/open", { path: "/#play/" + encodeURIComponent(id) }); toast("Запущено на ТВ"); }
+    catch (e) { toast("Не удалось открыть ТВ: " + e.message, true); }
+    return;
+  }
+  await cmd({ cmd: "play", id });
+  toast("Отправлено на ТВ");
+}
+
+let lastTvRender = "";
+async function pollTv() {
+  try {
+    const { tv } = await api("/api/remote/status");
+    const online = tv && tv.age < 6;
+    tvStatus = online ? tv : null;
+    $("tvDot").classList.toggle("on", !!online);
+    $("tvState").textContent = online ? `онлайн · ${tv.ip}` : tv ? `оффлайн ${Math.round(tv.age)} с` : "плеер на ТВ не открыт";
+    let html = "";
+    if (online && tv.view === "player" && tv.id) {
+      const d = tv.duration || 0, p = tv.position || 0, b = tv.buffered || 0;
+      html = `<div class="np"><div class="tt">${esc(tv.title)}</div>
+        <div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div>
+        <div class="times"><span>${fmt(p)}</span><span>буфер +${fmt(b)}</span><span>${fmt(d)}</span></div>
+        <div class="ctl"><button data-c="prev" title="Предыдущая серия">⏮</button><button data-c="seek" data-t="-30">−30</button><button data-c="seek" data-t="-10">−10</button>
+        <button class="acc" data-c="toggle">${tv.paused ? "▶" : "❚❚"}</button>
+        <button data-c="seek" data-t="10">+10</button><button data-c="seek" data-t="30">+30</button><button data-c="next" title="Следующая серия">⏭</button><button data-c="stop">■</button></div></div>`;
+    } else if (online) {
+      html = `<div class="hintbox">ТВ на экране библиотеки. Жми «▶ На ТВ» у любого видео.</div>`;
+    } else {
+      html = `<div class="hintbox">На ТВ открой браузер и зайди на <code>${esc(window.__lanUrl || location.host)}</code>, или жми кнопку ниже. Как только страница откроется, здесь появится пульт.</div>`;
+    }
+    if (html !== lastTvRender) { $("tvNp").innerHTML = html; lastTvRender = html; render(); }
+    renderTvAudio(online && tv.view === "player" ? tv : null);
+  } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "сервер недоступен"; }
+  setTimeout(pollTv, 1500);
+}
+let tvAudioKey = "", tvAudioPending = null;
+function renderTvAudio(tv) {
+  const row = $("tvAudioRow"), sel = $("tvAudio");
+  const it = tv && items.find((i) => i.id === tv.id);
+  if (!it || !it.audio_tracks) { row.classList.remove("on"); tvAudioKey = ""; return; }
+  row.classList.add("on");
+  if (tvAudioPending != null && tv.audio === tvAudioPending) tvAudioPending = null;
+  const key = it.id + "|" + it.audio_tracks.length;
+  if (key !== tvAudioKey) {
+    sel.innerHTML = it.audio_tracks.map((t, i) => `<option value="${i}">${i + 1}. ${esc(t.name || t.lang || "?")}${t.name && t.lang ? ` [${esc(t.lang)}]` : ""}</option>`).join("");
+    tvAudioKey = key;
+  }
+  // don't fight the user while the list is open or a switch is in flight
+  if (document.activeElement !== sel && tvAudioPending == null && tv.audio != null) sel.value = String(tv.audio);
+}
+$("tvAudio").addEventListener("change", (e) => {
+  tvAudioPending = +e.target.value;
+  cmd({ cmd: "audio", t: tvAudioPending });
+  toast("Озвучка: " + e.target.selectedOptions[0].textContent);
+  e.target.blur();
+  setTimeout(() => { tvAudioPending = null; }, 8000);
+});
+
+$("tvNp").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-c]");
+  if (b) return cmd({ cmd: b.dataset.c, t: b.dataset.t != null ? +b.dataset.t : undefined });
+  const s = e.target.closest("#seek");
+  if (s && tvStatus?.duration) { const r = s.getBoundingClientRect(); cmd({ cmd: "seekto", t: (e.clientX - r.left) / r.width * tvStatus.duration }); }
+});
+document.addEventListener("keydown", (e) => {
+  if (editing || /INPUT|TEXTAREA/.test(e.target.tagName) || !tvStatus || tvStatus.view !== "player") return;
+  if (e.code === "Space") { e.preventDefault(); cmd({ cmd: "toggle" }); }
+  if (e.code === "ArrowLeft") cmd({ cmd: "seek", t: -10 });
+  if (e.code === "ArrowRight") cmd({ cmd: "seek", t: 10 });
+});
+
+$("tvLaunch").onclick = async () => {
+  const b = $("tvLaunch"); b.disabled = true; b.textContent = "Открываю…";
+  try { await api("/api/tv/open", { path: "/" }); toast("Плеер открыт на ТВ"); }
+  catch (e) { toast("Не удалось: " + e.message, true); }
+  b.disabled = false; b.textContent = "Открыть плеер на ТВ";
+};
+
+(async () => {
+  try {
+    const info = await api("/api/info");
+    window.__lanUrl = (info.urls[0] || "").replace(/^http:\/\//, "");
+    $("urls").innerHTML = "ТВ: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
+  } catch {}
+  await load(); pollTv(); loadDownloads();
+  setInterval(() => { if (!uploading && !editing) load(); }, 15000);
+  window.addEventListener("focus", loadDownloads);
+})();
+</script>
+</body>
+</html>

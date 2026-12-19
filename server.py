@@ -1,0 +1,1154 @@
+#!/usr/bin/env python3
+"""hplayer — tiny home media server for a TV browser.
+
+Serves MP4 files from ./inputs over plain HTTP with Range support, so the TV
+downloads ahead and buffers (unlike AirPlay mirroring, which is real-time).
+
+Layout:
+    inputs/Show.S01E02.mp4     the video
+    inputs/Show.S01E02.json    optional metadata (title, series, season, episode, ...)
+    inputs/Show.S01E02.jpg     optional poster (.jpg / .jpeg / .png / .webp)
+    inputs/Show.S01E02.srt     optional subtitles (.srt or .vtt)
+
+Subfolders are fine. Only the Python standard library is used.
+"""
+
+import json
+import mimetypes
+import os
+import re
+import shutil
+import socket
+import struct
+import sys
+import threading
+import time
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import grab
+import playlist
+import series
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+INPUTS = os.path.abspath(os.environ.get("HPLAYER_INPUTS", os.path.join(ROOT, "inputs")))
+STATE_DIR = os.path.join(ROOT, "state")
+PROGRESS_FILE = os.path.abspath(os.environ.get("HPLAYER_PROGRESS", os.path.join(STATE_DIR, "progress.json")))
+WEB_DIR = os.path.join(ROOT, "web")
+PORT = int(os.environ.get("HPLAYER_PORT", "8080"))
+DOWNLOADS = os.path.abspath(os.path.expanduser(os.environ.get("HPLAYER_DOWNLOADS", "~/Downloads")))
+GRAB_DIR = os.path.abspath(os.environ.get("HPLAYER_GRABS", os.path.join(STATE_DIR, "grabs")))   # downloads started by the Chrome extension (grab.py)
+
+VIDEO_EXT = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
+POSTER_EXT = (".jpg", ".jpeg", ".png", ".webp")
+SUB_EXT = (".vtt", ".srt")
+CHUNK = 1024 * 1024
+PARTIAL_EXT = (".crdownload", ".part")   # Chrome, Firefox; Safari uses a "<name>.download/" folder
+GROW_TIMEOUT = 120                       # stop waiting for a growing download after this many idle seconds
+
+EP_RE = re.compile(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})")
+EP_RE_X = re.compile(r"(?<!\d)(\d{1,2})x(\d{2,3})(?!\d)")
+
+
+# --------------------------------------------------------------------------- library
+
+def mp4_info(path):
+    """Look at top-level MP4 boxes.
+    faststart: True if 'moov' precedes 'mdat' (instant start, and a partial download is playable),
+               False if moov is at the end, None if unknown.
+    total:     final file size implied by the mdat header when moov comes first (lets us stream a
+               file that is still downloading), else None."""
+    info = {"faststart": None, "total": None}
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            pos, seen_moov = 0, False
+            while pos + 8 <= size:
+                f.seek(pos)
+                hdr = f.read(8)
+                if len(hdr) < 8:
+                    break
+                box_size, box_type = struct.unpack(">I4s", hdr)
+                if box_size == 1:
+                    box_size = struct.unpack(">Q", f.read(8))[0]
+                elif box_size == 0:
+                    box_size = None
+                if box_type == b"moov":
+                    seen_moov = True
+                    info["faststart"] = True
+                if box_type == b"mdat":
+                    if not seen_moov:
+                        info["faststart"] = False
+                    elif box_size:
+                        info["total"] = pos + box_size
+                    break
+                if not box_size or box_size < 8:
+                    break
+                pos += box_size
+    except OSError:
+        pass
+    return info
+
+
+_tracks_cache: dict = {}
+
+
+def mp4_tracks(path):
+    """List tracks in the moov box: type, codec, language, enabled flag, and byte offsets we can patch.
+    Works on partial downloads as long as moov is at the start."""
+    st = os.stat(path)
+    with open(path, "rb") as f:
+        size = st.st_size
+        pos, moov = 0, None
+        while pos + 8 <= size:
+            f.seek(pos)
+            n, t = struct.unpack(">I4s", f.read(8))
+            hdr = 8
+            if n == 1:
+                n = struct.unpack(">Q", f.read(8))[0]
+                hdr = 16
+            if t == b"moov":
+                moov = (pos, hdr, n)
+                break
+            if t == b"mdat" or n < 8:
+                return []
+            pos += n
+        if not moov or moov[0] + moov[2] > size:
+            return []
+        key = (path, st.st_ino, moov)
+        if key in _tracks_cache:
+            return _tracks_cache[key]
+        f.seek(moov[0])
+        buf = f.read(moov[2])
+
+    tracks = []
+
+    def boxes(start, end):
+        p = start
+        while p + 8 <= end:
+            n, t = struct.unpack(">I4s", buf[p:p + 8])
+            h = 8
+            if n == 1:
+                n = struct.unpack(">Q", buf[p + 8:p + 16])[0]
+                h = 16
+            if n < 8 or p + n > end:
+                return
+            yield p, h, n, t
+            p += n
+
+    def walk(start, end, tr):
+        for p, h, n, t in boxes(start, end):
+            if t in (b"mdia", b"minf", b"stbl"):
+                walk(p + h, p + n, tr)
+            elif t == b"tkhd":
+                tr["flags_off"] = moov[0] + p + h + 1   # 24-bit flags after the version byte
+                tr["enabled"] = bool(buf[p + h + 3] & 1)
+            elif t == b"hdlr":
+                tr["type"] = buf[p + h + 8:p + h + 12].decode("latin-1")
+            elif t == b"mdhd":
+                ver = buf[p + h]
+                o = p + h + (20 if ver == 0 else 32)
+                code = struct.unpack(">H", buf[o:o + 2])[0]
+                tr["lang"] = "".join(chr(((code >> sh) & 31) + 0x60) for sh in (10, 5, 0))
+            elif t == b"stsd":
+                tr["codec"] = buf[p + h + 12:p + h + 16].decode("latin-1")
+            elif t == b"udta":
+                for q, qh, qn, qt in boxes(p + h, p + n):
+                    if qt == b"name":
+                        tr["name"] = buf[q + qh:q + qn].rstrip(b"\x00").decode("utf-8", "replace").strip()
+
+    for p, h, n, t in boxes(moov[1], moov[2]):
+        if t == b"trak":
+            tr = {"index": len(tracks), "moov_off": moov[0], "moov_len": moov[2]}
+            walk(p + h, p + n, tr)
+            tracks.append(tr)
+    _tracks_cache[key] = tracks
+    return tracks
+
+
+_layout_cache: dict = {}
+MAX_MOOV_FOR_TV = 8 * 1024 * 1024  # LG's demuxer gave up when mdat started ~65 MB in; 9 MB was fine
+
+
+def build_layout(path, audio=None):
+    """TV demuxers give up when the media data ('mdat') starts far into the file, which happens when
+    moov is huge (e.g. 11 audio tracks -> 65 MB). Build a *virtual* file: the original bytes up to
+    moov, then a compact moov holding only the first video track and one audio track (chunk offsets
+    shifted), then the rest of the original file. Nothing on disk changes.
+    Returns {"head": bytes, "resume": offset in the real file where the virtual tail continues,
+    "shift": bytes removed} or None when the file is fine as it is."""
+    tracks = mp4_tracks(path)
+    if not tracks:
+        return None
+    auds = [t for t in tracks if t.get("type") == "soun"]
+    video = next((t for t in tracks if t.get("type") == "vide"), None)
+    if audio is None or not 0 <= audio < len(auds):
+        keep_audio = ([t for t in auds if t.get("enabled")] or auds or [None])[0]
+    else:
+        keep_audio = auds[audio]
+    keep = {t["index"] for t in (video, keep_audio) if t}
+    explicit = audio is not None and keep_audio is not None and not keep_audio.get("enabled")
+    moov_off, moov_len = tracks[0]["moov_off"], tracks[0]["moov_len"]
+    if len(keep) == len(tracks) and not explicit:
+        return None
+    key = (path, os.stat(path).st_ino, tuple(sorted(keep)))
+    if key in _layout_cache:
+        return _layout_cache[key]
+
+    with open(path, "rb") as f:
+        f.seek(0)
+        prefix = f.read(moov_off)
+        buf = bytearray(f.read(moov_len))
+    hdr = 16 if struct.unpack(">I", buf[:4])[0] == 1 else 8
+
+    def children(b, start, end):
+        p = start
+        while p + 8 <= end:
+            n = struct.unpack(">I", b[p:p + 4])[0]
+            h = 8
+            if n == 1:
+                n = struct.unpack(">Q", b[p + 8:p + 16])[0]
+                h = 16
+            if n < 8 or p + n > end:
+                return
+            yield p, h, n, bytes(b[p + 4:p + 8])
+            p += n
+
+    # first pass: keep wanted traks, neutralise dangling track references, enable chosen audio
+    kept, idx = [], 0
+    for p, h, n, t in children(buf, hdr, moov_len):
+        box = bytearray(buf[p:p + n])
+        if t == b"trak":
+            if idx in keep:
+                tr = tracks[idx]
+                if tr.get("type") == "soun":
+                    o = tr["flags_off"] - moov_off - p
+                    box[o:o + 3] = b"\x00\x00\x03"  # enabled + in_movie
+                for q, qh, qn, qt in children(box, h, n):
+                    if qt == b"tref":
+                        box[q + 4:q + 8] = b"free"
+                kept.append(box)
+            idx += 1
+        else:
+            kept.append(box)
+    new_len = 8 + sum(len(b) for b in kept)
+    shift = moov_len - new_len
+    if shift < 0 or (shift == 0 and not explicit):
+        return None
+
+    # second pass: shift chunk offsets (stco / co64) by -shift
+    def fix(box, start):
+        for p, h, n, t in list(children(box, start, len(box))):
+            if t in (b"trak", b"mdia", b"minf", b"stbl"):
+                sub = box[p:p + n]
+                fix(sub, h)
+                box[p:p + n] = sub
+            elif t == b"stco":
+                cnt = struct.unpack(">I", box[p + 12:p + 16])[0]
+                vals = struct.unpack(">%dI" % cnt, box[p + 16:p + 16 + 4 * cnt])
+                box[p + 16:p + 16 + 4 * cnt] = struct.pack(">%dI" % cnt, *[v - shift for v in vals])
+            elif t == b"co64":
+                cnt = struct.unpack(">I", box[p + 12:p + 16])[0]
+                vals = struct.unpack(">%dQ" % cnt, box[p + 16:p + 16 + 8 * cnt])
+                box[p + 16:p + 16 + 8 * cnt] = struct.pack(">%dQ" % cnt, *[v - shift for v in vals])
+
+    body = bytearray()
+    for box in kept:
+        if box[4:8] == b"trak":
+            fix(box, 8)
+        body += box
+    new_moov = struct.pack(">I4s", 8 + len(body), b"moov") + bytes(body)
+    layout = {"head": prefix + new_moov, "resume": moov_off + moov_len, "shift": shift}
+    _layout_cache.clear()
+    _layout_cache[key] = layout
+    return layout
+
+
+def mp4_faststart(path):
+    return mp4_info(path)["faststart"]
+
+
+def is_partial(real):
+    return real.lower().endswith(PARTIAL_EXT) or os.path.dirname(real).lower().endswith(".download")
+
+
+def finished_path(partial):
+    """Where a browser will put the file once the download completes."""
+    low = partial.lower()
+    for ext in PARTIAL_EXT:
+        if low.endswith(ext):
+            return partial[: -len(ext)]
+    parent = os.path.dirname(partial)
+    if parent.lower().endswith(".download"):  # Safari: X.mp4.download/X.mp4 -> X.mp4
+        return os.path.join(os.path.dirname(parent), os.path.basename(partial))
+    return partial
+
+
+def within(path, root):
+    root = os.path.realpath(root)
+    return path == root or path.startswith(root + os.sep)
+
+
+def reconcile_links():
+    """Links in inputs/ that point at in-progress downloads: follow the rename when the browser
+    finishes, then move the finished file into inputs/ in place of the link."""
+    for dirpath, _dirs, files in os.walk(INPUTS):
+        for fn in files:
+            link = os.path.join(dirpath, fn)
+            if not os.path.islink(link):
+                continue
+            target = os.path.join(os.path.dirname(link), os.readlink(link))
+            try:
+                if not os.path.exists(target):
+                    done = finished_path(target)
+                    if done != target and os.path.isfile(done):
+                        tmp = link + ".relink"
+                        os.symlink(done, tmp)
+                        os.replace(tmp, link)
+                        target = done
+                    else:
+                        continue
+                real = os.path.realpath(target)
+                if not is_partial(real) and within(real, DOWNLOADS):
+                    try:
+                        os.replace(real, link)          # same disk: instant, link becomes the file
+                    except OSError:
+                        os.remove(link)
+                        shutil.move(real, link)
+                    print("hplayer: download finished, moved into inputs:", os.path.relpath(link, INPUTS))
+            except OSError as e:
+                print("hplayer: link check failed for %s: %s" % (link, e))
+
+
+def guess_from_filename(stem):
+    meta = {}
+    m = EP_RE.search(stem) or EP_RE_X.search(stem)
+    clean = lambda s: re.sub(r"[._]+", " ", s).strip(" -_.")
+    if m:
+        meta["season"] = int(m.group(1))
+        meta["episode"] = int(m.group(2))
+        series = clean(stem[: m.start()])
+        if series:
+            meta["series"] = series
+        rest = clean(stem[m.end():])
+        meta["title"] = rest or "Episode %d" % meta["episode"]
+    else:
+        meta["title"] = clean(stem)
+    return meta
+
+
+def find_sidecar(base, exts):
+    for ext in exts:
+        for cand in (base + ext, base + ext.upper()):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+_scan_cache: dict = {"key": None, "items": None}
+_scan_lock = threading.Lock()
+
+
+def scan_library():
+    """Walk INPUTS, return list of items. Cached until any file mtime changes."""
+    reconcile_links()
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(INPUTS):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        for fn in filenames:
+            if fn.startswith(".") or fn.endswith((".part", ".tmp")):
+                continue
+            full = os.path.join(dirpath, fn)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            entries.append((full, st.st_mtime, st.st_size))
+    key = tuple(sorted(entries))
+    with _scan_lock:
+        if _scan_cache["key"] == key:
+            return _scan_cache["items"]
+
+    items = []
+    for full, _mtime, size in sorted(entries):
+        base, ext = os.path.splitext(full)
+        if ext.lower() not in VIDEO_EXT:
+            continue
+        rel = os.path.relpath(full, INPUTS)
+        stem = os.path.basename(base)
+        meta = guess_from_filename(stem)
+        # folder name as series fallback: inputs/Breaking Bad/S01E01.mp4
+        parent = os.path.dirname(rel)
+        if "series" not in meta and "season" in meta and parent:
+            meta["series"] = os.path.basename(parent)
+
+        meta_path = find_sidecar(base, (".json",))
+        meta_error = None
+        if meta_path:
+            try:
+                with open(meta_path, encoding="utf-8") as f:
+                    user_meta = json.load(f)
+                if isinstance(user_meta, dict):
+                    meta.update({k: v for k, v in user_meta.items() if v is not None})
+            except (OSError, ValueError) as e:
+                meta_error = str(e)
+
+        item_id = rel.replace(os.sep, "/")
+        q = quote(item_id)
+        real = os.path.realpath(full)
+        info = mp4_info(real) if ext.lower() in (".mp4", ".m4v", ".mov") else {"faststart": None, "total": None}
+        audio_tracks = None
+        if info["faststart"]:
+            try:
+                auds = [t for t in mp4_tracks(real) if t.get("type") == "soun"]
+                if len(auds) > 1:
+                    audio_tracks = [{"lang": t.get("lang") or "", "codec": t.get("codec") or "",
+                                     "name": t.get("name") or "",
+                                     "default": bool(t.get("enabled"))} for t in auds]
+            except (OSError, struct.error):
+                pass
+        download = None
+        if is_partial(real):
+            job = GRABS.job_for(real)
+            if job:
+                download = dict(job.info(), source="browser")
+                size = job.total or size
+            else:
+                total = info["total"]
+                download = {"have": size, "total": total, "streamable": bool(total),
+                            "source": os.path.basename(real)}
+                size = total or size
+        poster = find_sidecar(base, POSTER_EXT) or find_sidecar(os.path.join(os.path.dirname(full), "folder"), POSTER_EXT)
+        subs = find_sidecar(base, SUB_EXT)
+        items.append({
+            "id": item_id,
+            "title": str(meta.get("title") or stem),
+            "series": meta.get("series") or None,
+            "season": _int_or_none(meta.get("season")),
+            "episode": _int_or_none(meta.get("episode")),
+            "year": meta.get("year"),
+            "description": meta.get("description") or "",
+            "size": size,
+            "added": _mtime,
+            "has_meta": bool(meta_path),
+            "url": "/media/" + q,
+            "poster": ("/file/" + quote(os.path.relpath(poster, INPUTS).replace(os.sep, "/"))) if poster else None,
+            "subtitles": ("/subs/" + quote(os.path.relpath(subs, INPUTS).replace(os.sep, "/"))) if subs else None,
+            "faststart": info["faststart"],
+            "download": download,
+            "audio_tracks": audio_tracks,
+            "audio": _int_or_none(meta.get("audio")),
+            "meta_error": meta_error,
+        })
+
+    items.sort(key=library_order)
+    with _scan_lock:
+        _scan_cache["key"] = key
+        _scan_cache["items"] = items
+    return items
+
+
+def library_order(i):
+    return ((i["series"] or i["title"]).lower(),
+            i["season"] if i["season"] is not None else 0,
+            i["episode"] if i["episode"] is not None else 0,
+            i["title"].lower())
+
+
+def library_items():
+    """Files on disk plus the not-yet-downloaded episodes of series added from the extension."""
+    items = scan_library()
+    remote = SERIES.remote_items({i["id"] for i in items})
+    return sorted(items + remote, key=library_order) if remote else items
+
+
+def _int_or_none(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------------------- progress
+
+_progress_lock = threading.Lock()
+
+
+def load_progress():
+    try:
+        with open(PROGRESS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_progress(item_id, position, duration):
+    with _progress_lock:
+        data = load_progress()
+        data[item_id] = {"position": float(position), "duration": float(duration), "updated": time.time()}
+        write_json(PROGRESS_FILE, data)
+
+
+
+def clear_progress(item_id):
+    with _progress_lock:
+        data = load_progress()
+        if data.pop(item_id, None) is not None:
+            write_json(PROGRESS_FILE, data)
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+META_KEYS = ("title", "series", "season", "episode", "year", "description", "audio")
+
+
+def safe_name(name):
+    name = os.path.basename(name.replace("\\", "/")).strip()
+    name = re.sub(r'[\x00-\x1f/:]', "_", name)
+    return "" if name in ("", ".", "..") or name.startswith(".") else name
+
+
+def safe_folder(folder):
+    parts = [safe_name(p) for p in folder.replace("\\", "/").split("/")]
+    return os.path.join(*[p for p in parts if p]) if any(parts) else ""
+
+
+def prune_empty_dirs(d):
+    root = os.path.realpath(INPUTS)
+    d = os.path.realpath(d)
+    while d.startswith(root + os.sep):
+        try:
+            leftovers = [f for f in os.listdir(d) if f != ".DS_Store"]
+            if leftovers:
+                return
+            for f in os.listdir(d):
+                os.remove(os.path.join(d, f))
+            os.rmdir(d)
+        except OSError:
+            return
+        d = os.path.dirname(d)
+
+
+def list_downloads():
+    """Videos in ~/Downloads, finished or still downloading."""
+    out = []
+    try:
+        names = os.listdir(DOWNLOADS)
+    except OSError as e:
+        return {"dir": DOWNLOADS, "error": str(e), "items": []}
+    linked = set()
+    for dirpath, _d, files in os.walk(INPUTS):
+        for fn in files:
+            p = os.path.join(dirpath, fn)
+            if os.path.islink(p):
+                linked.add(os.path.realpath(p))
+    for name in names:
+        if name.startswith("."):
+            continue
+        path = os.path.join(DOWNLOADS, name)
+        if os.path.isdir(path):
+            if not name.lower().endswith(".download"):
+                continue
+            inner = os.path.join(path, name[: -len(".download")])
+            if not os.path.isfile(inner):
+                continue
+            real = inner
+        elif os.path.isfile(path):
+            real = path
+        else:
+            continue
+        final_name = os.path.basename(finished_path(real))
+        if os.path.splitext(final_name)[1].lower() not in VIDEO_EXT:
+            continue
+        partial = is_partial(real)
+        try:
+            st = os.stat(real)
+        except OSError:
+            continue
+        info = mp4_info(real) if final_name.lower().endswith((".mp4", ".m4v", ".mov")) else {"faststart": None, "total": None}
+        out.append({
+            "name": name, "video_name": final_name, "size": st.st_size, "mtime": st.st_mtime,
+            "partial": partial, "total": info["total"] if partial else st.st_size,
+            "streamable": (not partial) or bool(info["total"]),
+            "faststart": info["faststart"], "imported": os.path.realpath(real) in linked,
+        })
+    out.sort(key=lambda d: -d["mtime"])
+    return {"dir": DOWNLOADS, "items": out}
+
+
+def import_download(name, folder):
+    """Finished file: move it into inputs/. Still downloading: link it, it moves itself when done."""
+    name = safe_name(name)
+    src = os.path.join(DOWNLOADS, name)
+    if not name or not os.path.exists(src):
+        raise FileNotFoundError(name)
+    if os.path.isdir(src):  # Safari
+        src = os.path.join(src, name[: -len(".download")])
+    final_name = os.path.basename(finished_path(src))
+    if os.path.splitext(final_name)[1].lower() not in VIDEO_EXT:
+        raise ValueError("not a video")
+    dest_dir = os.path.join(INPUTS, safe_folder(folder))
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, final_name)
+    if os.path.lexists(dest):
+        raise FileExistsError(final_name)
+    if is_partial(src):
+        os.symlink(src, dest)
+        mode = "linked"
+    else:
+        shutil.move(src, dest)
+        mode = "moved"
+    return {"ok": True, "id": os.path.relpath(dest, INPUTS).replace(os.sep, "/"), "mode": mode}
+
+
+class Remote:
+    """Mac -> TV command channel. The TV page polls; the admin page pushes."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.cmd = None
+        self.tv = None  # last status reported by the TV
+
+    def push(self, cmd):
+        with self.lock:
+            self.seq += 1
+            self.cmd = dict(cmd, seq=self.seq, at=time.time())
+            return self.seq
+
+    def poll(self):
+        with self.lock:
+            return {"seq": self.seq, "cmd": self.cmd}
+
+    def set_status(self, st, ip):
+        with self.lock:
+            self.tv = dict(st, ip=ip, at=time.time())
+
+    def status(self):
+        with self.lock:
+            tv = dict(self.tv) if self.tv else None
+        if tv:
+            tv["age"] = time.time() - tv["at"]
+        return {"tv": tv}
+
+
+REMOTE = Remote()
+
+def tv_open(path):
+    """Open this server's TV page in the TV's browser via the webOS API (tv.py)."""
+    import tv
+    if not path.startswith("/"):
+        path = "/" + path
+    url = "http://%s:%d%s" % (local_ips()[0], PORT, path)
+    t = tv.TV()
+    try:
+        t.connect(pair_wait=30)
+        t.open_url(url)
+    finally:
+        t.close()
+    return {"ok": True, "url": url, "tv": t.host}
+
+
+# --------------------------------------------------------------------------- http
+
+def srt_to_vtt(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿")
+    text = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", text)
+    return "WEBVTT\n\n" + text
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "hplayer/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("HPLAYER_VERBOSE"):
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    # -- helpers
+    def _send_bytes(self, body, ctype, status=200, extra=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, status=200):
+        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                         "application/json; charset=utf-8", status)
+
+    def _err(self, status, msg=""):
+        self._send_bytes((msg or str(status)).encode(), "text/plain; charset=utf-8", status)
+
+    def _resolve(self, rel):
+        """Map a URL path segment to a file inside INPUTS (no traversal)."""
+        rel = unquote(rel)
+        full = os.path.normpath(os.path.join(INPUTS, rel))
+        if not full.startswith(INPUTS + os.sep):
+            return None
+        real = os.path.realpath(full)
+        # a link in inputs/ may point at a download in progress, nothing else outside inputs/
+        if not (within(real, INPUTS) or within(real, DOWNLOADS) or within(real, GRAB_DIR)) or not os.path.isfile(real):
+            return None
+        return full
+
+    # -- routing
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        try:
+            if path in ("/", "/index.html", "/tv"):
+                return self._static("index.html")
+            if path in ("/admin", "/admin/"):
+                return self._static("admin.html")
+            if path == "/api/remote/poll":
+                return self._json(REMOTE.poll())
+            if path == "/api/remote/status":
+                return self._json(REMOTE.status())
+            if path == "/api/downloads":
+                return self._json(list_downloads())
+            if path == "/api/grabs":
+                return self._json({"items": GRABS.list(), "queue": GRABS.queue_info(), "series": SERIES.info()})
+            if path == "/api/tv":
+                import tv
+                c = tv.load_conf()
+                return self._json({"ip": c.get("ip"), "paired": bool(c.get("client_key"))})
+            if path == "/api/storage":
+                return self._json(SERIES.storage(load_progress(), retention_protect()))
+            if path == "/api/info":
+                return self._json({"inputs": INPUTS, "urls": ["http://%s:%d" % (ip, PORT) for ip in local_ips()]})
+            if path.startswith("/static/"):
+                return self._static(path[len("/static/"):])
+            if path == "/api/library":
+                progress = load_progress()
+                items = [dict(i, progress=progress.get(i["id"])) for i in library_items()]
+                return self._json({"items": items})
+            if path.startswith("/media/"):
+                rel = path[len("/media/"):]
+                full = self._resolve(rel)
+                if not full and SERIES.find(unquote(rel)):
+                    try:   # an episode that isn't downloaded yet: fetch it now, answer once it's playable
+                        SERIES.ensure(unquote(rel))
+                    except ValueError as e:
+                        self.close_connection = True
+                        return self._err(503, str(e))
+                    full = self._resolve(rel)
+                if not full:
+                    return self._err(404)
+                ext = os.path.splitext(full)[1].lower()
+                layout = None
+                if ext in (".mp4", ".m4v", ".mov"):
+                    a = parse_qs(urlparse(self.path).query).get("a", [None])[0]
+                    try:
+                        layout = build_layout(os.path.realpath(full), int(a) if a not in (None, "") else None)
+                    except (OSError, ValueError, struct.error) as e:
+                        print("hplayer: moov rewrite failed for %s: %s" % (full, e))
+                return self._serve_file(full, VIDEO_EXT.get(ext, "application/octet-stream"), cache=True, layout=layout)
+            if path.startswith("/file/"):
+                full = self._resolve(path[len("/file/"):])
+                if not full or not full.lower().endswith(POSTER_EXT):
+                    return self._err(404)
+                return self._serve_file(full, mimetypes.guess_type(full)[0] or "image/jpeg", cache=True)
+            if path.startswith("/subs/"):
+                full = self._resolve(path[len("/subs/"):])
+                if not full or not full.lower().endswith(SUB_EXT):
+                    return self._err(404)
+                with open(full, "rb") as f:
+                    raw = f.read()
+                for enc in ("utf-8-sig", "cp1251", "latin-1"):
+                    try:
+                        text = raw.decode(enc)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                if full.lower().endswith(".srt"):
+                    text = srt_to_vtt(text)
+                return self._send_bytes(text.encode("utf-8"), "text/vtt; charset=utf-8")
+            return self._err(404)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _read_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        data = json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("expected object")
+        return data
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        path, qs = u.path, parse_qs(u.query)
+        try:
+            if path == "/api/upload":
+                return self._upload(qs)
+            if path == "/api/sidecar":
+                return self._upload_sidecar(qs)
+            data = self._read_json()
+            if path == "/api/progress":
+                item_id = str(data["id"])
+                if not self._resolve(item_id):
+                    return self._err(404)
+                if data.get("clear"):
+                    clear_progress(item_id)
+                else:
+                    save_progress(item_id, data.get("position", 0), data.get("duration", 0))
+                return self._json({"ok": True})
+            if path == "/api/meta":
+                full = self._resolve(str(data["id"]))
+                if not full:
+                    return self._err(404)
+                meta = {k: v for k, v in dict(data.get("meta") or {}).items()
+                        if k in META_KEYS and v not in (None, "")}
+                for k in ("season", "episode", "year", "audio"):
+                    if k in meta:
+                        meta[k] = _int_or_none(meta[k])
+                        if meta[k] is None:
+                            del meta[k]
+                write_json(os.path.splitext(full)[0] + ".json", meta)
+                return self._json({"ok": True})
+            if path == "/api/delete":
+                full = self._resolve(str(data["id"]))
+                if not full:
+                    return self._err(404)
+                job = GRABS.job_for(os.path.realpath(full))
+                if job:
+                    GRABS.cancel(job.key)   # removes the link and the partial file
+                base = os.path.splitext(full)[0]
+                removed = [full] if os.path.lexists(full) else []
+                for ext in (".json",) + POSTER_EXT + SUB_EXT:
+                    side = find_sidecar(base, (ext,))
+                    if side:
+                        removed.append(side)
+                for f in removed:
+                    os.remove(f)
+                clear_progress(str(data["id"]))
+                prune_empty_dirs(os.path.dirname(full))
+                return self._json({"ok": True, "removed": [os.path.relpath(f, INPUTS) for f in removed]})
+            if path == "/api/remote/cmd":
+                cmd = str(data.get("cmd"))
+                if cmd not in ("play", "pause", "resume", "toggle", "stop", "seek", "seekto", "audio", "next", "prev"):
+                    return self._err(400, "bad cmd")
+                if cmd == "play" and not self._resolve(str(data.get("id", ""))) and not SERIES.find(str(data.get("id", ""))):
+                    return self._err(404)
+                return self._json({"seq": REMOTE.push(data)})
+            if path == "/api/remote/status":
+                REMOTE.set_status(data, self.client_address[0])
+                return self._json({"ok": True})
+            if path == "/api/import":
+                try:
+                    return self._json(import_download(str(data.get("name", "")), str(data.get("folder", ""))))
+                except FileExistsError as e:
+                    return self._err(409, "уже есть в библиотеке: %s" % e)
+                except FileNotFoundError as e:
+                    return self._err(404, "нет такого файла: %s" % e)
+            if path == "/api/tv/open":
+                return self._json(tv_open(str(data.get("path") or "/")))
+            if path == "/api/grab/probe":
+                return self._json(grab.probe(str(data["url"]), data.get("referer")))
+            if path == "/api/grab/refresh":
+                job = GRABS.refresh(str(data["url"]), data.get("referer"))
+                return self._json({"ok": True, "job": job.info() if job else None})
+            if path == "/api/grab":
+                return self._grab(data)
+            if path == "/api/playlist":
+                return self._json(playlist.fetch(str(data["embed"]), data.get("page")))
+            if path == "/api/queue":
+                eps = [e for e in data["episodes"] if isinstance(e, dict) and e.get("data")]
+                n = GRABS.enqueue(str(data["embed"]), data.get("page"), safe_name(str(data["series"])) or "Сериал",
+                                  int(data.get("quality") or 1080), eps, self._poster(data), data.get("description"))
+                return self._json({"ok": True, "added": n})
+            if path == "/api/queue/clear":
+                GRABS.clear_queue()
+                return self._json({"ok": True})
+            if path == "/api/queue/refresh":
+                embed, page = str(data["embed"]), data.get("page")
+                return self._json({"ok": True, "updated": GRABS.refresh_embed(embed, page) + SERIES.refresh_embed(embed, page)})
+            if path == "/api/series/add":
+                sub = SERIES.add(str(data["embed"]), data.get("page"), safe_name(str(data["name"])) or "Сериал",
+                                 str(data.get("voice") or ""), int(data.get("quality") or 1080), self._poster(data),
+                                 data.get("description"))
+                return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
+            if path == "/api/series/remove":
+                SERIES.remove(str(data["id"]))
+                return self._json({"ok": True})
+            if path == "/api/grab/cancel":
+                GRABS.cancel(str(data["key"]))
+                return self._json({"ok": True})
+            return self._err(404)
+        except (KeyError, ValueError, TypeError) as e:
+            self.close_connection = True
+            return self._err(400, str(e))
+        except (OSError, RuntimeError) as e:
+            self.close_connection = True
+            return self._err(500, str(e))
+
+    def _grab(self, data):
+        """From the extension: {url, referer, meta: {title, year, ...}, poster: data URL}."""
+        meta = {k: v for k, v in dict(data.get("meta") or {}).items() if k in META_KEYS and v not in (None, "")}
+        for k in ("season", "episode", "year", "audio"):
+            if k in meta:
+                meta[k] = _int_or_none(meta[k])
+                if meta[k] is None:
+                    del meta[k]
+        job, created = GRABS.add(str(data["url"]), data.get("referer"), meta, self._poster(data))
+        return self._json({"ok": True, "created": created, "job": job.info()})
+
+    @staticmethod
+    def _poster(data):
+        m = re.match(r"data:image/(jpeg|jpg|png|webp);base64,(.+)$", str(data.get("poster") or ""), re.S)
+        return (base64.b64decode(m.group(2)), "." + m.group(1).replace("jpeg", "jpg")) if m else None
+
+    def _upload(self, qs):
+        """Raw-body upload (no multipart): POST /api/upload?name=file.mp4&folder=Show"""
+        name = safe_name(qs.get("name", [""])[0])
+        folder = safe_folder(qs.get("folder", [""])[0])
+        ext = os.path.splitext(name)[1].lower()
+        if not name or ext not in VIDEO_EXT and ext not in POSTER_EXT + SUB_EXT + (".json",):
+            self.close_connection = True
+            return self._err(400, "unsupported file type")
+        dest_dir = os.path.join(INPUTS, folder)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, name)
+        if os.path.exists(dest) and qs.get("overwrite", ["0"])[0] != "1":
+            self.close_connection = True
+            return self._err(409, "already exists")
+        self._receive_to(dest)
+        rel = os.path.relpath(dest, INPUTS).replace(os.sep, "/")
+        return self._json({"ok": True, "id": rel})
+
+    def _upload_sidecar(self, qs):
+        """POST /api/sidecar?id=<video id>&ext=.jpg  (poster or subtitles for a video)"""
+        full = self._resolve(qs.get("id", [""])[0])
+        ext = qs.get("ext", [""])[0].lower()
+        if not full or ext not in POSTER_EXT + SUB_EXT:
+            self.close_connection = True
+            return self._err(400, "bad id or ext")
+        base = os.path.splitext(full)[0]
+        group = POSTER_EXT if ext in POSTER_EXT else SUB_EXT
+        for old_ext in group:  # replace any previous poster / subs
+            old = find_sidecar(base, (old_ext,))
+            if old:
+                os.remove(old)
+        self._receive_to(base + ext)
+        return self._json({"ok": True})
+
+    def _receive_to(self, dest):
+        n = int(self.headers.get("Content-Length") or -1)
+        if n < 0:
+            raise ValueError("Content-Length required")
+        tmp = dest + ".part"
+        try:
+            with open(tmp, "wb") as f:
+                remaining = n
+                while remaining > 0:
+                    buf = self.rfile.read(min(CHUNK, remaining))
+                    if not buf:
+                        raise ValueError("upload interrupted")
+                    f.write(buf)
+                    remaining -= len(buf)
+            os.replace(tmp, dest)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
+
+    # -- files
+    def _static(self, name):
+        full = os.path.realpath(os.path.join(WEB_DIR, name))
+        if not full.startswith(os.path.realpath(WEB_DIR) + os.sep) or not os.path.isfile(full):
+            return self._err(404)
+        with open(full, "rb") as f:
+            body = f.read()
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self._send_bytes(body, ctype)
+
+    def _serve_file(self, full, ctype, cache=False, layout=None):
+        """Serve a file with Range support. `layout` (see build_layout) serves a virtual file:
+        layout["head"] followed by the real file from layout["resume"]. A growing download is
+        served at its final size; reads past what exists wait for the browser to write more."""
+        real = os.path.realpath(full)
+        growing = is_partial(real)
+        real_size = os.path.getsize(full)
+        job = GRABS.job_for(real) if growing else None
+        if job and not job.linked:
+            self.close_connection = True
+            return self._err(503, "ещё качается начало файла")
+        if growing:
+            total = job.total if job else mp4_info(real)["total"]
+            if not total:
+                self.close_connection = True
+                return self._err(503, "still downloading and moov is at the end: wait until it finishes")
+            real_size = max(real_size, total)
+        head, resume = (layout["head"], layout["resume"]) if layout else (b"", 0)
+        size = len(head) + real_size - resume
+        start, end = 0, size - 1
+        status = 200
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
+            if not m or (m.group(1) == "" and m.group(2) == ""):
+                return self._range_error(size)
+            if m.group(1) == "":  # suffix: last N bytes
+                start = max(0, size - int(m.group(2)))
+            else:
+                start = int(m.group(1))
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+            if start >= size or start > end:
+                return self._range_error(size)
+            status = 206
+
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        st = os.stat(full)
+        tag = "%x-%x-%x" % (st.st_ino, size, layout["shift"] if layout else 0)
+        if growing:
+            self.send_header("ETag", '"g%s"' % tag)
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+            self.send_header("ETag", '"%x-%s"' % (int(st.st_mtime), tag))
+            self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-cache")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        remaining = length
+        if start < len(head):
+            part = head[start:min(len(head), end + 1)]
+            self.wfile.write(part)
+            remaining -= len(part)
+            start += len(part)
+        if remaining <= 0:
+            return
+        with open(full, "rb") as f:
+            f.seek(resume + start - len(head))
+            idle_since = time.time()
+            while remaining > 0:
+                want = min(CHUNK, remaining)
+                if job:  # sparse file: wait until this part is downloaded (and pull the download here)
+                    want = job.wait_available(f.tell(), want, GROW_TIMEOUT)
+                    if not want:
+                        self.close_connection = True
+                        break
+                buf = f.read(want)
+                if buf:
+                    self.wfile.write(buf)
+                    remaining -= len(buf)
+                    idle_since = time.time()
+                    continue
+                # EOF: a growing download -> wait for the browser to write more (the open fd survives
+                # the .crdownload -> .mp4 rename)
+                if not growing or time.time() - idle_since > GROW_TIMEOUT:
+                    self.close_connection = True
+                    break
+                time.sleep(0.25)
+
+    def _range_error(self, size):
+        self.send_response(416)
+        self.send_header("Content-Range", "bytes */%d" % size)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def server_bind(self):
+        # Large send buffer helps keep the Wi-Fi pipe full.
+        try:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+        except OSError:
+            pass
+        super().server_bind()
+
+
+def local_ips():
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # no packet is sent
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    return sorted(ips) or ["127.0.0.1"]
+
+
+def retention_protect():
+    """Ids retention must not touch right now: what the TV plays and the episode after it."""
+    tv = REMOTE.status().get("tv") or {}
+    if not tv.get("id") or tv.get("age", 1e9) > 3600:
+        return set()
+    ids = [i["id"] for i in library_items()]
+    out = {tv["id"]}
+    if tv["id"] in ids and ids.index(tv["id"]) + 1 < len(ids):
+        out.add(ids[ids.index(tv["id"]) + 1])
+    return out
+
+
+def retention_loop():
+    time.sleep(60)
+    while True:
+        try:
+            SERIES.cleanup(load_progress(), retention_protect())
+        except Exception as e:   # never let it kill the server
+            print("hplayer: retention failed:", e)
+        time.sleep(3600)
+
+
+GRABS = grab.Grabber(GRAB_DIR, INPUTS)
+SERIES = series.Series(os.path.join(os.path.dirname(GRAB_DIR), "series.json"), INPUTS, GRABS)
+
+
+def main():
+    os.makedirs(INPUTS, exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    GRABS.load()
+    SERIES.load()
+    threading.Thread(target=retention_loop, daemon=True, name="retention").start()
+    items = scan_library()
+    print("hplayer: %d video(s) in %s" % (len(items), INPUTS))
+    for i in items:
+        flags = []
+        if i["faststart"] is False:
+            flags.append("moov at end -> slow start/seek, see README")
+        if i["meta_error"]:
+            flags.append("bad JSON: " + i["meta_error"])
+        label = (i["series"] + " S%02dE%02d " % (i["season"] or 0, i["episode"] or 0)) if i["series"] else ""
+        print("  - %s%s%s" % (label, i["title"], ("   [!] " + "; ".join(flags)) if flags else ""))
+    httpd = Server(("0.0.0.0", PORT), Handler)
+    print()
+    for ip in local_ips():
+        print("TV:     http://%s:%d" % (ip, PORT))
+        print("Admin:  http://%s:%d/admin" % (ip, PORT))
+    print("Ctrl+C to stop.")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nbye")
+
+
+if __name__ == "__main__":
+    main()
