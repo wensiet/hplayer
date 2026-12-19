@@ -6,6 +6,7 @@
     python3 tv.py open <url>        open a URL in the TV browser
     python3 tv.py toast <text>      show a notification on the TV
     python3 tv.py button <NAME>...  press remote buttons (HOME, BACK, ENTER, UP, INFO, ...)
+    python3 tv.py on                turn the TV on (Wake-on-LAN) or light its screen
     python3 tv.py info              software / system info
     python3 tv.py screenshot [file] capture the TV screen (default state/tv.jpg)
 """
@@ -46,6 +47,34 @@ def save_conf(conf):
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
     with open(CONF, "w", encoding="utf-8") as f:
         json.dump(conf, f, indent=2)
+
+
+def wol(macs, ip=None):
+    """Wake-on-LAN magic packets (to the broadcast and to the TV's last IP, ports 9 and 7). The TV must
+    have 'Turn on via Wi-Fi' / 'Mobile TV On' enabled, else it ignores them when off."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        for mac in macs:
+            raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+            pkt = b"\xff" * 6 + raw * 16
+            targets = ["255.255.255.255"] + ([ip.rsplit(".", 1)[0] + ".255", ip] if ip else [])
+            for t in targets:
+                for port in (9, 7):
+                    try:
+                        s.sendto(pkt, (t, port))
+                    except OSError:
+                        pass
+    finally:
+        s.close()
+
+
+def reachable(host, port=3001, timeout=1.0):
+    try:
+        socket.create_connection((host, port), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
 
 
 def discover(timeout=3.0):
@@ -189,10 +218,53 @@ class TV:
                     self.conf.update(ip=self.host, client_key=new_key, cert_sha256=self.ws.fingerprint)
                     save_conf(self.conf)
                 self.ws.sock.settimeout(self.timeout)
+                self._remember_macs()
                 return self
             if msg.get("type") == "error":
                 raise RuntimeError("register: %s" % msg.get("error"))
             # "response" with pairingType PROMPT -> waiting for the user to accept on the TV
+
+    def _remember_macs(self):
+        """MAC addresses for Wake-on-LAN, learned while the TV is on."""
+        if self.conf.get("macs"):
+            return
+        try:
+            info = self.request("ssap://com.webos.service.connectionmanager/getinfo")
+        except (RuntimeError, OSError, ValueError):
+            return
+        macs = [m for m in ((info.get(k) or {}).get("macAddress") for k in ("wifiInfo", "wiredInfo")) if m]
+        if macs:
+            self.conf["macs"] = macs
+            save_conf(self.conf)
+
+    def power_on(self, wait=30):
+        """Make sure the TV is on with the screen lit: wake it over the LAN if it is off, light the
+        screen if it is in 'screen off' mode. Returns what was done: "on", "woke" or "screen"."""
+        if reachable(self.host):
+            self.connect(pair_wait=5)
+            try:
+                state = self.request("ssap://com.webos.service.tvpower/power/getPowerState").get("state")
+            except RuntimeError:
+                state = "Active"
+            if state in ("Screen Off", "Screen Saver"):
+                self.request("ssap://com.webos.service.tvpower/power/turnOnScreen", {"standbyMode": "active"})
+                return "screen"
+            if state == "Active":
+                return "on"
+            self.close()   # "Active Standby" etc.: wake it like a TV that is off
+        macs = self.conf.get("macs")
+        if not macs:
+            raise RuntimeError("TV is off and its MAC address is unknown: turn it on once with the remote "
+                               "and run any ./hplayer tv command")
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            wol(macs, self.host)
+            if reachable(self.host, timeout=2):
+                time.sleep(3)   # the SSAP service is up a moment after the port opens
+                self.connect(pair_wait=5)
+                return "woke"
+        raise RuntimeError("TV did not wake up in %d s. Is 'Turn on via Wi-Fi' enabled on the TV? "
+                           "(Settings > General > Devices > TV Management / External Devices)" % wait)
 
     def request(self, uri, payload=None):
         self.n += 1
@@ -266,9 +338,19 @@ def main(argv):
         ips = discover()
         print("\n".join(ips) if ips else "not found")
         return 0 if ips else 1
+    if cmd == "on":
+        tv = TV()
+        try:
+            print({"on": "already on", "woke": "woke up", "screen": "screen turned on"}[tv.power_on()])
+        finally:
+            tv.close()
+        return 0
     tv = TV()
     print("TV: %s%s" % (tv.host, "" if tv.conf.get("client_key") else "  (look at the TV and accept the prompt)"))
-    tv.connect()
+    if cmd == "open":
+        tv.power_on()          # off: wake it first
+    else:
+        tv.connect()
     try:
         if cmd == "pair":
             print("paired, key saved to", os.path.relpath(CONF, ROOT))

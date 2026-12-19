@@ -652,11 +652,13 @@ def tv_open(path):
     url = "http://%s:%d%s" % (local_ips()[0], PORT, path)
     t = tv.TV()
     try:
-        t.connect(pair_wait=30)
+        power = t.power_on()      # off or screen off: wake it first, then open the page
+        if not t.ws:
+            t.connect(pair_wait=30)
         t.open_url(url)
     finally:
         t.close()
-    return {"ok": True, "url": url, "tv": t.host}
+    return {"ok": True, "url": url, "tv": t.host, "power": power}
 
 
 BROWSER_APP = "com.webos.app.browser"
