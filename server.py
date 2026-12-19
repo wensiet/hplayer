@@ -659,6 +659,31 @@ def tv_open(path):
     return {"ok": True, "url": url, "tv": t.host}
 
 
+BROWSER_APP = "com.webos.app.browser"
+
+
+def tv_play(item_id):
+    """'▶ На ТВ': if our page is on the TV screen, tell it to play; otherwise (TV on its home screen,
+    another app, our page in a background tab) open the browser on the video. The page keeps polling
+    in the background on webOS, so 'it reported recently' alone does not mean it is visible."""
+    st = REMOTE.status().get("tv") or {}
+    page_live = st.get("age", 1e9) < 6 and not st.get("hidden")
+    if page_live:
+        import tv
+        try:
+            t = tv.TV()
+            try:
+                t.connect(pair_wait=5)
+                page_live = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId") == BROWSER_APP
+            finally:
+                t.close()
+        except Exception as e:   # TV API unreachable: trust the page
+            print("hplayer: could not ask the TV what is on screen:", e)
+    if page_live:
+        return {"ok": True, "via": "page", "seq": REMOTE.push({"cmd": "play", "id": item_id})}
+    return dict(tv_open("/#play/" + quote(item_id, safe="")), via="open")
+
+
 # --------------------------------------------------------------------------- http
 
 def srt_to_vtt(text):
@@ -886,6 +911,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err(409, "уже есть в библиотеке: %s" % e)
                 except FileNotFoundError as e:
                     return self._err(404, "нет такого файла: %s" % e)
+            if path == "/api/tv/play":
+                item_id = str(data.get("id", ""))
+                if not self._resolve(item_id) and not SERIES.find(item_id):
+                    return self._err(404)
+                return self._json(tv_play(item_id))
             if path == "/api/tv/open":
                 return self._json(tv_open(str(data.get("path") or "/")))
             if path == "/api/grab/probe":

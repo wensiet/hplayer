@@ -694,11 +694,12 @@
       view: view, id: playing ? playing.id : null, title: playing ? playing.title : null,
       position: view === "player" ? v.currentTime : null, duration: view === "player" && isFinite(v.duration) ? v.duration : null,
       paused: view === "player" ? v.paused : null, buffered: br ? br.end - v.currentTime : null,
-      ua: navigator.userAgent, error: lastError, audio: view === "player" ? currentAudio() : null,
+      ua: navigator.userAgent, error: lastError, hidden: !!document.hidden, audio: view === "player" ? currentAudio() : null,
       tracks: view === "player" && v.audioTracks ? v.audioTracks.length : null
     };
   }
   setInterval(reportStatus, 2000);
+  document.addEventListener("visibilitychange", reportStatus);
 
   // refresh library when returning to lists (new uploads appear)
   setInterval(function () { if (view !== "player") load(function () { if (view !== "player") route(); }); }, 30000);

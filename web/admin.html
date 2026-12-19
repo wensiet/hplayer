@@ -614,14 +614,10 @@ $("dl").addEventListener("click", async (e) => {
 // ------------------------------------------------------------------ TV remote
 async function cmd(c) { try { await api("/api/remote/cmd", c); } catch (e) { toast("Не отправилось: " + e.message, true); } }
 async function playOnTv(id) {
-  if (!tvStatus) {
-    toast("Открываю браузер на ТВ…");
-    try { await api("/api/tv/open", { path: "/#play/" + encodeURIComponent(id) }); toast("Запущено на ТВ"); }
-    catch (e) { toast("Не удалось открыть ТВ: " + e.message, true); }
-    return;
-  }
-  await cmd({ cmd: "play", id });
-  toast("Отправлено на ТВ");
+  // the server checks what is on the TV screen and opens the browser if our page is not in front
+  toast("Отправляю на ТВ…");
+  try { const r = await api("/api/tv/play", { id }); toast(r.via === "open" ? "Открыл браузер на ТВ" : "Отправлено на ТВ"); }
+  catch (e) { toast("Не удалось открыть ТВ: " + e.message, true); }
 }
 
 let lastTvRender = "";
