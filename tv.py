@@ -419,7 +419,7 @@ class LG(TV):
             ws.close()
 
     def click_page(self):
-        """Click the Magic Remote pointer on an empty spot of the page (top right, away from the cards).
+        """Click the Magic Remote pointer on the page (near the bottom-right corner).
         Unlike OK this always reaches the page: when the browser reloads a tab that is already open,
         keyboard focus stays on the browser's own bar and OK goes there (seen live), but a click lands
         on the page, gives it focus and counts as a user action. Same caution as button()."""
@@ -429,9 +429,13 @@ class LG(TV):
         try:
             if ws.fingerprint and self.conf.get("cert_sha256") and ws.fingerprint != self.conf["cert_sha256"]:
                 raise RuntimeError("TV certificate changed on the input socket")
-            for _ in range(6):
-                ws.send_text("type:move\ndx:200\ndy:-120\ndown:0\n\n")
-                time.sleep(0.05)
+            # Moves are relative and the pointer stays where it was, so first pin it into the
+            # bottom-right corner (it stops at the edges), then step back onto the page. Just moving
+            # "up-right" piled up over several calls and parked it on the browser's top bar.
+            for _ in range(10):
+                ws.send_text("type:move\ndx:400\ndy:400\ndown:0\n\n")
+                time.sleep(0.03)
+            ws.send_text("type:move\ndx:-160\ndy:-160\ndown:0\n\n")
             time.sleep(0.3)
             ws.send_text("type:click\n\n")
             time.sleep(0.2)
