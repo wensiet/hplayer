@@ -288,6 +288,7 @@
   }
   function recByKey(k) { for (var i = 0; i < recItems.length; i++) if (recItems[i].key === k) return recItems[i]; return null; }
   function recSub(r) {
+    if (r.source === "llm") return [r.year, "✦ AI pick"].filter(Boolean).join(" · ");
     return [r.year, r.because && r.because.length ? "because of " + r.because[0] : (r.media === "tv" ? "series" : "film")].filter(Boolean).join(" · ");
   }
   function recCard(r) {
@@ -303,7 +304,7 @@
     show("rec");
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
-    $("recBody").innerHTML = '<div class="k">You might like</div><h1>' + esc(r.title) + "</h1>" +
+    $("recBody").innerHTML = '<div class="k">' + (r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" : "You might like") + '</div><h1>' + esc(r.title) + "</h1>" +
       (r.original_title && r.original_title !== r.title ? '<div class="o">' + esc(r.original_title) + "</div>" : "") +
       '<div class="m">' + esc(meta) + "</div>" +
       (r.overview ? '<div class="d">' + esc(r.overview) + "</div>" : "") +

@@ -1,5 +1,6 @@
 """Recommendation engine on a fake TMDB. Run: python3 test_recs.py"""
 
+import json
 import os
 import sys
 import tempfile
@@ -24,6 +25,7 @@ CATALOG = {
     "Рик и Морти": show(60625, "Рик и Морти", [ANIM, COMEDY, SCIFI]),
     "Во все тяжкие": show(1396, "Во все тяжкие", [DRAMA, CRIME]),
     "Скучный сериал": show(500, "Скучный сериал", [DRAMA], votes=300, rating=6.0),
+    "Хороший новый": show(4242, "Хороший новый", [DRAMA, CRIME], year="2019"),
 }
 LISTS = {
     60625: {"recommendations": [show(615, "Футурама", [ANIM, COMEDY, SCIFI]), show(61222, "Конь БоДжек", [ANIM, COMEDY, DRAMA]),
@@ -170,6 +172,24 @@ class RecsTest(unittest.TestCase):
         self.assertIn("Рик и Морти", seen["user"])                      # the profile went to the model
         self.assertIn("Скучный сериал", seen["user"].split("dropped")[1])  # and what was dropped
         self.assertEqual(r.status()["llm"]["picked"], 2)
+
+    def test_llm_own_titles_are_checked(self):
+        def fake_chat(key, system, user):
+            return (json.dumps({"picks": [{"key": "tv:60059", "why": "Сол"}], "extras": [
+                {"title": "Хороший новый", "year": 2019, "type": "series", "why": "Свежая находка"},     # real
+                {"title": "Фильм, которого нет", "year": 2021, "type": "film", "why": "выдумка"},       # invented
+                {"title": "Во все тяжкие", "year": 2008, "type": "series", "why": "уже смотрел"},       # watched
+                {"title": "Хороший новый", "year": 1990, "type": "series", "why": "не тот год"}]}),    # wrong year
+                    {})
+        r = recs.Recs(self.dir)
+        out = r.compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        own = [i for i in out if i["source"] == "llm"]
+        self.assertEqual([i["title"] for i in own], ["Хороший новый"])
+        self.assertEqual(own[0]["why"], "Свежая находка")
+        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own title spread in
+        self.assertEqual(out[1]["title"], "Хороший новый")
+        self.assertNotIn("Фильм, которого нет", [i["title"] for i in out])
+        self.assertEqual(r.status()["llm"]["own"], 1)
 
     def test_llm_failure_falls_back(self):
         def broken(key, system, user):

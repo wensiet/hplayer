@@ -2,6 +2,8 @@
 
 The engine shortlists ~40 candidates; the model sees the viewer's taste profile (what was watched,
 how much, what was dropped or hidden) and picks the row, with a short personal reason for each.
+It may also suggest a few titles of its own ("extras"): recs.py checks every one against TMDB
+(exists, right year, not watched, not hidden, rating floor) before it gets anywhere near the TV.
 If there is no key, the call fails or the answer does not parse, the engine's own row is used.
 
 Key: env OPENROUTER_API_KEY or state/openrouter_key.txt. Model: env HPLAYER_LLM_MODEL.
@@ -60,7 +62,13 @@ Rules:
 - Variety: at most 3 titles from one franchise or of one kind; mix series and films roughly as asked.
 - The reason ("why"): in {lang}, up to 90 characters, specific and personal, referring to what the viewer watched.
   Bad: "A great science fiction film". Good: "Villeneuve in the desert again, if Dune clicked".
-- Answer with JSON only, no comments: {{"picks": [{{"key": "...", "why": "..."}}]}}"""
+- Besides the picks, suggest up to {extras} titles of your own that are NOT among the candidates and that
+  the viewer has not watched: things the engine cannot see (a director's new film, a cult classic close
+  to their taste, a hidden gem). Only real, released titles; give the exact title and year so they can
+  be looked up. Same reason rules.
+- Answer with JSON only, no comments:
+  {{"picks": [{{"key": "...", "why": "..."}}],
+    "extras": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series", "why": "..."}}]}}"""
 
 
 def profile_text(seeds, hidden, n=45):
@@ -91,29 +99,42 @@ def candidates_text(cands, genre_names):
     return json.dumps(out, ensure_ascii=False)
 
 
-def parse_picks(text, valid):
-    """{"picks": [...]} from the model's answer (tolerates code fences / chatter around the JSON)."""
+def parse_picks(text, valid, max_extras=4):
+    """(picks, extras) from the model's answer (tolerates code fences / chatter around the JSON).
+    picks: [{key, why}] with keys from `valid` only; extras: [{title, original_title, year, media, why}],
+    unchecked: recs.verify_extras looks each one up on TMDB."""
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
-        return []
+        return [], []
     try:
         data = json.loads(m.group(0))
     except ValueError:
-        return []
+        return [], []
     out, seen = [], set()
     for p in data.get("picks") or []:
         k = str(p.get("key") or "")
         if k in valid and k not in seen:
             seen.add(k)
             out.append({"key": k, "why": str(p.get("why") or "").strip()[:140]})
-    return out
+    extras = []
+    for e in (data.get("extras") or [])[:max_extras]:
+        if not isinstance(e, dict) or not str(e.get("title") or "").strip():
+            continue
+        y = e.get("year")
+        extras.append({"title": str(e["title"]).strip()[:200], "original_title": str(e.get("original_title") or "").strip()[:200],
+                       "year": int(y) if str(y).isdigit() else None,
+                       "media": "tv" if str(e.get("type") or "").lower().startswith(("series", "tv", "сериал")) else "movie",
+                       "why": str(e.get("why") or "").strip()[:140]})
+    return out, extras
 
 
-def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", chat_fn=None):
-    """Picks from cands by the LLM: [{key, why}] (possibly fewer than n), plus usage info."""
-    system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"))
+def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None):
+    """The LLM's choice: (picks from cands [{key, why}], possibly fewer than n; its own unchecked
+    suggestions [{title, original_title, year, media, why}]; usage info)."""
+    system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras)
     user = (profile_text(seeds, hidden) +
             "\n\nCandidates (JSON):\n" + candidates_text(cands, genre_names) +
             "\n\nChoose %d: about %d films and %d series." % (n, films, n - films))
     text, usage = (chat_fn or chat)(key, system, user)
-    return parse_picks(text, {c["key"] for c in cands}), usage
+    picks, own = parse_picks(text, {c["key"] for c in cands}, extras)
+    return picks, own, usage

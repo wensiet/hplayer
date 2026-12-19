@@ -42,6 +42,7 @@ LIST_TTL = 7 * 24 * 3600 # TMDB neighbour lists change slowly: reuse them for a 
 EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 22 episodes watched
 ROW = 12                 # recommendations shown
 SHORTLIST = 40           # candidates handed to the LLM (llm.py) to pick the row from
+EXTRAS = 4               # titles of its own the LLM may add (each checked on TMDB)
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
 COEF = {"recommendations": 1.0, "similar": 0.5}
 # TMDB "similar" (keyword overlap) is mostly noise in practice (Terminator -> Pokemon 2000), so it is
@@ -357,6 +358,46 @@ def _trim(results, n=20):
     return [{k: r.get(k) for k in KEEP if r.get(k) is not None} for r in results[:n]]
 
 
+def verify_extras(api, extras, seeds, hidden, have_ids, taken):
+    """The LLM's own suggestions, checked: each must exist on TMDB under that title (or original title)
+    with the year within one, not be watched, hidden, already in the row, or poorly rated.
+    Returns candidates like score() makes, marked source="llm"."""
+    watched = {_norm(s["title"]) for s in seeds}
+    out = []
+    for e in extras:
+        if _norm(e["title"]) in watched or (e.get("original_title") and _norm(e["original_title"]) in watched):
+            continue
+        hit = None
+        for q in [e["title"], e.get("original_title")]:
+            if not q:
+                continue
+            params = {"query": q}
+            if e.get("year"):
+                params["first_air_date_year" if e["media"] == "tv" else "year"] = e["year"]
+            res = api.get("/search/" + e["media"], **params).get("results") or []
+            want = {_norm(e["title"]), _norm(e.get("original_title"))} - {""}
+            for r in res[:5]:
+                names = {_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title"))}
+                y = _year(r)
+                if names & want and (not e.get("year") or not y or abs(y - e["year"]) <= 1):
+                    hit = r
+                    break
+            if hit:
+                break
+        if not hit:
+            print("hplayer: recommendations: the LLM's %r (%s) is not on TMDB, dropped" % (e["title"], e.get("year")))
+            continue
+        key = "%s:%d" % (e["media"], hit["id"])
+        if key in have_ids or key in hidden or key in taken:
+            continue
+        if (hit.get("vote_count") or 0) >= MIN_RATING_VOTES and (hit.get("vote_average") or 0) < MIN_RATING:
+            continue
+        taken.add(key)
+        out.append({"key": key, "media": e["media"], "id": hit["id"], "raw": hit, "base": 0.0, "score": 0.0,
+                    "because": {}, "genres": hit.get("genre_ids") or [], "why": e["why"], "source": "llm"})
+    return out
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
@@ -368,7 +409,8 @@ def present(c):
             "backdrop": IMG + "w1280" + r["backdrop_path"] if r.get("backdrop_path") else None,
             "thumb": IMG + "w780" + r["backdrop_path"] if r.get("backdrop_path") else
                      (IMG + "w342" + r["poster_path"] if r.get("poster_path") else None),
-            "because": because, "why": c.get("why") or "", "score": round(c["score"], 4)}
+            "because": because, "why": c.get("why") or "", "source": c.get("source") or "engine",
+            "score": round(c["score"], 4)}
 
 
 # ------------------------------------------------------------------ engine
@@ -450,7 +492,7 @@ class Recs:
                 self.data["genres"] = names
         return {int(k): v for k, v in names.items()}
 
-    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None):
+    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None):
         """The LLM picks the row from the shortlist and says why; the engine's row fills any gap.
         Returns (row, info) where info says what happened (shown in the admin)."""
         key = llm.load_key(self.state_dir) if chat_fn is None else "test"
@@ -458,24 +500,30 @@ class Recs:
             return engine_row, None
         t0 = time.time()
         try:
-            picks, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
-                                      media_quota(seeds), lang=LANG, chat_fn=chat_fn)
+            picks, own, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
+                                           media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn)
         except Exception as e:      # network, quota, bad answer: the engine's row is fine too
             print("hplayer: recommendations: LLM failed, using the engine's row:", e)
             return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}
         by_key = {c["key"]: c for c in cands}
-        row = []
-        for p in picks[:ROW]:
-            c = dict(by_key[p["key"]], why=p["why"])
-            row.append(c)
+        try:
+            extras = verify_extras(api, own, seeds, hidden, have or set(), {p["key"] for p in picks})
+        except Exception as e:     # TMDB trouble while checking: just no extras this time
+            print("hplayer: recommendations: could not check the LLM's own titles:", e)
+            extras = []
+        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW - len(extras)]]
+        for i, x in enumerate(extras):             # spread its own titles through the row: 2nd, 5th, 8th...
+            row.insert(min(len(row), 1 + i * 3), x)
         for c in engine_row:                        # fewer picks than slots: top up from the engine
             if len(row) >= ROW:
                 break
             if c["key"] not in {r["key"] for r in row}:
                 row.append(c)
-        info = {"model": llm.MODEL, "picked": len(picks), "seconds": round(time.time() - t0, 1),
+        info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
+                "seconds": round(time.time() - t0, 1),
                 "cost": usage.get("cost"), "at": time.time()}
-        print("hplayer: recommendations: LLM picked %d in %.0f s (%s)" % (len(picks), info["seconds"], llm.MODEL))
+        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested) in %.0f s (%s)"
+              % (len(picks), len(extras), len(own), info["seconds"], llm.MODEL))
         return row, info
 
     def compute(self, items, progress, is_watched=None, api=None, chat_fn=None):
@@ -509,7 +557,7 @@ class Recs:
         cands = score(seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
-        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn)
+        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have)
         live = {s["key"] for s in seeds}      # renamed or deleted titles drop out of the caches
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
