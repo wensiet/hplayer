@@ -456,7 +456,9 @@ class Recs:
     def status(self):
         with self.lock:
             return {"items": self.data["items"], "computed": self.data["computed"], "error": self.data.get("error"),
-                    "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm")}
+                    "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
+                    "running": self._running, "hidden": len(self.data.get("hidden") or {}),
+                    "watched": len(self.data.get("watched") or {})}
 
     def import_history(self, entries):
         """Replace the imported watch history (see parse_history)."""

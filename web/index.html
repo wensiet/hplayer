@@ -306,6 +306,8 @@
   function paintHero() {
     var el = $("hero"), n = heroCount();
     if (!el || !n) return;
+    // the TV browser drops focus on innerHTML: remember it, and never move the page on a repaint
+    var had = document.activeElement === el, sc = scrollParent(el), top = sc ? sc.scrollTop : 0;
     var r = recItems[heroIdx % n], dots = "";
     for (var i = 0; i < n; i++) dots += i === heroIdx % n ? "<b>●</b>" : "●";
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
@@ -314,6 +316,8 @@
       '<div class="k">' + (r.source === "llm" ? "✦ AI pick" : "Recommended for you") + "</div>" +
       "<h1>" + esc(r.title) + '</h1><div class="m">' + esc(meta) + "</div>" +
       (r.why ? '<div class="w">' + esc(r.why) + "</div>" : "") + '</div><div class="dots">' + dots + "</div>";
+    if (had && document.activeElement !== el) el.focus();
+    if (sc && sc.scrollTop !== top) sc.scrollTop = top;
   }
   function heroStep(d) {
     var n = heroCount();
@@ -424,9 +428,18 @@
       }
       html += "</div>";
     }
-    $("homeScroll").innerHTML = html;
+    var sc = $("homeScroll"), top = sc.scrollTop;
+    var sig = html + (heroN ? "\n|" + recItems.slice(0, heroN).map(function (r) { return r.key + r.why; }).join("|") : "");
+    if (sig === homeSig) {                   // nothing changed: keep the DOM, the remote focus and the scroll
+      if (heroN) { paintHero(); startHero(); }
+      restoreFocus("home");
+      return;
+    }
+    homeSig = sig;
+    sc.innerHTML = html;
     if (heroN) { heroIdx = heroIdx % heroN; paintHero(); startHero(); }
     restoreFocus("home");
+    if (top) keepTop(sc, top);
   }
 
   // ---------------------------------------------------------------- show page
@@ -457,16 +470,28 @@
   }
 
   // ---------------------------------------------------------------- spatial navigation
-  var lastFocus = {};
+  var lastFocus = {}, homeSig = "";
   function focusables() {
     var root = $(view);
     return root ? root.querySelectorAll(".f") : [];
   }
+  function scrollParent(el) {
+    var sc = el && el.parentNode;
+    while (sc && sc.className !== "scroll") sc = sc.parentNode;
+    return sc || null;
+  }
+  // Rebuilding the list can clamp the scroll to the top; put the viewer back unless the element that
+  // got the focus is out of view from there (then the focus wins).
+  function keepTop(sc, top) {
+    var el = document.activeElement;
+    if (!el || el === document.body || el === document.documentElement) { sc.scrollTop = top; return; }
+    var r = el.getBoundingClientRect(), H = window.innerHeight;
+    if (r.top >= top + 120 && r.bottom <= top + H - 80) sc.scrollTop = top;
+  }
   function focusEl(el) {
     if (!el) return;
     el.focus();
-    var sc = el.parentNode;
-    while (sc && sc.className !== "scroll") sc = sc.parentNode;
+    var sc = scrollParent(el);
     if (sc) {
       var r = el.getBoundingClientRect(), H = window.innerHeight;
       if (r.top < 120) sc.scrollTop += r.top - 120;
@@ -480,7 +505,10 @@
     var all = focusables(), want = lastFocus[key];
     for (var i = 0; i < all.length; i++) {
       if (want && (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
-          all[i].getAttribute("data-rec") === want || (want === "hero" && all[i].getAttribute("data-hero")))) { focusEl(all[i]); return true; }
+          all[i].getAttribute("data-rec") === want || (want === "hero" && all[i].getAttribute("data-hero")))) {
+        if (all[i] !== document.activeElement) focusEl(all[i]);   // already there: do not scroll
+        return true;
+      }
     }
     if (!want && all.length && key === "home") { focusEl(all[0]); return true; }
     return false;

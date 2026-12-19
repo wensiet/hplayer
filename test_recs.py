@@ -126,6 +126,8 @@ class RecsTest(unittest.TestCase):
         self.assertNotIn(target["key"], [i["key"] for i in r.status()["items"]])
         self.assertFalse(r.watched(target["key"]))                      # already gone: nothing to mark
         self.assertNotIn(target["key"], r.data["hidden"])               # liked, not "not interested"
+        self.assertEqual(r.status()["watched"], 1)                      # shown in the admin panel
+        self.assertFalse(r.status()["running"])
         seen = {}
 
         def fake_chat(key, system, user):

@@ -51,7 +51,7 @@ Recomputed at most once a day, in the background, when the TV opens the home scr
 
 ## Access
 
-The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute and history import are for the Mac only, like the rest of the management API.
+The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute (`POST /api/recs/refresh`, also the **Recompute now** button in the admin panel) and history import are for the Mac only, like the rest of the management API. The admin panel shows the last result (when, how many, the AI pick's time and cost, or the error) and the counts of hidden / already watched titles.
 
 ## Rejected
 
@@ -61,5 +61,5 @@ The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`
 
 ## On the TV home screen
 
-- **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats.
+- **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats. A slide change keeps the remote focus on the carousel and does not move the page: the older TV browser drops focus on `innerHTML`, and the next arrow press jumped back to the top.
 - **Details page:** overview, the reason, and one row of buttons: Back · Already watched · Not interested. The page closes back to the home screen, and the card is gone from both the row and the carousel at once.

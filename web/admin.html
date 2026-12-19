@@ -193,6 +193,15 @@
       </div>
 
       <div class="panel">
+        <div class="hd"><h3>Recommendations</h3><div class="sp"></div><span class="hintbox" id="recsState">…</span></div>
+        <div class="bd">
+          <div class="hintbox" id="recsInfo">…</div>
+          <div class="ctl" style="margin-top:12px"><button class="acc" id="recsRun">Recompute now</button></div>
+          <div class="hintbox" style="margin-top:10px;font-size:12px">Runs in the background: about 20 s with the AI pick, up to a minute on the first run. The row on the TV changes when it is done.</div>
+        </div>
+      </div>
+
+      <div class="panel">
         <div class="hd"><h3>Upload</h3></div>
         <div class="bd">
           <div class="drop" id="drop"><b>Drop an MP4 here</b><br>or click to choose.<br><span style="font-size:12px">Together with a .json / .jpg / .srt of the same name, if you like</span></div>
@@ -715,14 +724,67 @@ $("tvLaunch").onclick = async () => {
   b.disabled = false; b.textContent = "Open the player on the TV";
 };
 
+// ------------------------------------------------------------------ recommendations (recs.py)
+let recs = null, recsPoll = null;
+function secs(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 90) return `${sec} s`;
+  if (sec < 5400) return `${Math.round(sec / 60)} min`;
+  return `${(sec / 3600).toFixed(1)} h`;
+}
+function renderRecs() {
+  const d = recs;
+  if (!d) return;
+  const has = !!d.has_key, running = !!d.running;
+  $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : "idle";
+  const bits = [];
+  if (d.computed) bits.push(`${d.items.length} titles, computed ${secs(Date.now() / 1000 - d.computed)} ago`);
+  else bits.push("not computed yet");
+  if (!has) bits.push("put a TMDB key in state/tmdb_key.txt and restart the server");
+  if (d.hidden) bits.push(`${d.hidden} not interested`);
+  if (d.watched) bits.push(`${d.watched} already watched`);
+  const llm = d.llm;
+  if (llm && llm.error) bits.push(`AI pick failed: ${llm.error}`);
+  else if (llm && llm.model) bits.push(`AI pick: ${llm.picked} picks + ${llm.own} of its own, ${llm.seconds} s` +
+    (llm.cost != null ? `, $${llm.cost.toFixed(3)}` : ""));
+  let html = esc(bits.join(" · "));
+  if (d.error) html += `<div class="warn">⚠ ${esc(d.error)}</div>`;
+  $("recsInfo").innerHTML = html;
+  const b = $("recsRun");
+  b.disabled = running || !has;
+  b.textContent = running ? "Recomputing…" : "Recompute now";
+}
+async function loadRecs() {
+  try { recs = await api("/api/recs"); } catch { recs = null; }
+  renderRecs();
+}
+function pollRecs() {
+  clearTimeout(recsPoll);
+  recsPoll = setTimeout(async () => {
+    await loadRecs();
+    if (!recs) return;
+    if (recs.running) return pollRecs();
+    toast(recs.error ? "Recommendations: " + recs.error : `Recommendations updated: ${recs.items.length} titles`, !!recs.error);
+  }, 1500);
+}
+$("recsRun").onclick = async () => {
+  const b = $("recsRun"); b.disabled = true; b.textContent = "Starting…";
+  try {
+    recs = await api("/api/recs/refresh", {});   // starts in the background, returns the status
+    renderRecs();
+    if (recs.running) { toast("Recomputing recommendations…"); pollRecs(); }
+    else if (recs.error) toast("Recommendations: " + recs.error, true);
+  } catch (e) { toast("Failed: " + e.message, true); renderRecs(); }
+};
+
 (async () => {
   try {
     const info = await api("/api/info");
     window.__lanUrl = (info.urls[0] || "").replace(/^http:\/\//, "");
     $("urls").innerHTML = "TV: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
   } catch {}
-  await load(); pollTv(); loadDownloads();
-  setInterval(() => { if (!uploading && !editing) load(); }, 15000);
+  await load(); pollTv(); loadDownloads(); loadRecs();
+  setInterval(() => { if (!uploading && !editing) { load(); loadRecs(); } }, 15000);
   window.addEventListener("focus", loadDownloads);
 })();
 </script>
