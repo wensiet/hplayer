@@ -17,13 +17,15 @@ class ClientOk(unittest.TestCase):
         lan = "192.168.0.50"
         for method, path in (("GET", "/"), ("GET", "/api/library"), ("GET", "/media/Show/a.mp4"),
                              ("GET", "/file/a.jpg"), ("GET", "/subs/a.srt"), ("GET", "/api/remote/poll"),
-                             ("POST", "/api/progress"), ("POST", "/api/remote/status")):
+                             ("POST", "/api/progress"), ("POST", "/api/remote/status"),
+                             ("GET", "/api/recs"), ("POST", "/api/recs/hide")):
             self.assertTrue(server.client_ok(lan, method, path), path)
         for method, path in (("GET", "/admin"), ("GET", "/api/downloads"), ("GET", "/api/info"),
                              ("GET", "/api/remote/status"), ("GET", "/static/admin.html"),
                              ("POST", "/api/grab"), ("POST", "/api/delete"), ("POST", "/api/upload"),
                              ("POST", "/api/import"), ("POST", "/api/series/add"), ("POST", "/api/tv/open"),
-                             ("POST", "/api/library"), ("POST", "/media/a.mp4")):
+                             ("POST", "/api/library"), ("POST", "/media/a.mp4"),
+                             ("POST", "/api/recs/refresh"), ("POST", "/api/recs/history")):
             self.assertFalse(server.client_ok(lan, method, path), path)
 
 

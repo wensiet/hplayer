@@ -20,6 +20,11 @@ Format: the **decision** in one line, then *why*. The reason matters more than t
 
 Do not record: implementation details that are visible in the code anyway, debugging history, temporary plans.
 
+## Git
+
+- **Do not push to `main` directly.** Every change goes in its own branch (`feat/...`, `fix/...`) and is merged through a Pull Request: the project has two maintainers, and the other one should see changes before they land.
+- One PR, one topic. Decisions for `docs/` go in the same PR as the code.
+
 ## Code rules
 
 - Python standard library only. Do not add dependencies, `requirements.txt` or bundlers.
@@ -40,4 +45,4 @@ Do not record: implementation details that are visible in the code anyway, debug
 
 ## Verification
 
-Tests: `python3 test_hplayer.py` (access rules, TV discovery; add a case when you touch those). After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.
+Tests: `python3 test_hplayer.py` (access rules, TV discovery; add a case when you touch those) and `python3 test_recs.py` (recommendation engine on a fake TMDB / LLM). After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.

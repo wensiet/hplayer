@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import grab
 import playlist
+import recs
 import series
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -645,9 +646,9 @@ class Remote:
 REMOTE = Remote()
 
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
-TV_GET = ("/", "/index.html", "/tv", "/api/library", "/api/remote/poll")
+TV_GET = ("/", "/index.html", "/tv", "/api/library", "/api/remote/poll", "/api/recs")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
-TV_POST = ("/api/progress", "/api/remote/status")
+TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide")   # "Not interested" on the TV
 
 
 def client_ok(addr, method, path):
@@ -910,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
+            if path == "/api/recs":
+                return self._json(recs_status())
             if path == "/api/remote/poll":
                 return self._json(REMOTE.poll())
             if path == "/api/remote/status":
@@ -1082,6 +1085,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err(409, "already in the library: %s" % e)
                 except FileNotFoundError as e:
                     return self._err(404, "no such file: %s" % e)
+            if path == "/api/recs/hide":
+                RECS.hide(str(data["key"]))
+                return self._json({"ok": True})
+            if path == "/api/recs/history":       # {text}: watch history copied from a site, see recs.parse_history
+                n = RECS.import_history(recs.parse_history(str(data.get("text") or "")))
+                return self._json({"ok": True, "imported": n})
+            if path == "/api/recs/refresh":
+                return self._json(recs_status(force=True))
             if path == "/api/tv/play":
                 item_id = str(data.get("id", ""))
                 if not self._resolve(item_id) and not SERIES.find(item_id):
@@ -1367,6 +1378,16 @@ def retention_loop():
         except Exception as e:   # never let it kill the server
             print("hplayer: retention failed:", e)
         time.sleep(3600)
+
+
+RECS = recs.Recs(STATE_DIR)
+
+
+def recs_status(force=False):
+    """The cached row; recomputed in the background when a day old (or forced) and a key is set."""
+    if (force or RECS.stale()) and recs.load_key(STATE_DIR):
+        RECS.refresh_async(library_items(), load_progress(), series.is_watched)
+    return RECS.status()
 
 
 GRABS = grab.Grabber(GRAB_DIR, INPUTS)

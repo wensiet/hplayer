@@ -1,0 +1,584 @@
+"""Recommendations: what to watch next, from what was watched here and TMDB's open catalogue.
+
+How it works (see docs/recommendations.md for the why):
+
+  1. Seeds. Every series / film watched here (library progress) or elsewhere (imported history, see
+     parse_history) gets a weight: engagement (log of episodes watched, or completion of a film)
+     x recency (0.3 + 0.7 * 0.5^(days/90): fresh counts more, but taste from a year ago still counts).
+     Started and abandoned is a negative seed.
+  2. Match. Each seed is looked up on TMDB by title (+ year), ru-RU; the match is cached.
+  3. Candidates. For every seed: TMDB "recommendations" (people who watched it also watched,
+     coef 1.0) and "similar" (genres / keywords, coef 0.5).
+  4. Score. sum over seeds of weight x coef / (1 + rank in that seed's list), times a genre-profile
+     bonus and a Bayesian quality factor; hidden ("not interested") titles and their look-alikes lose.
+  5. Diversity. Re-rank with MMR (good *and* unlike what is already picked), at most 3 per seed.
+  6. Cold start. With fewer than 3 seeds, this week's TMDB trending in the viewer's genres fills in.
+
+Recomputed at most once a day in the background; the result is cached in state/recs.json.
+Only titles (and years) of what was watched are sent to TMDB. Standard library only.
+"""
+
+import json
+import math
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import llm
+
+API = "https://api.themoviedb.org/3"
+IMG = "https://image.tmdb.org/t/p/"
+# Content language: TMDB titles/overviews and the LLM's reasons. Not the interface (that is English):
+# the library and the imported history are in Russian, and TMDB matches them best in that language.
+LANG = os.environ.get("HPLAYER_RECS_LANG", "ru-RU")
+HALF_LIFE_DAYS = 90
+RECENCY_FLOOR = 0.3      # old taste never fades below this share
+REFRESH = 24 * 3600
+LIST_TTL = 7 * 24 * 3600 # TMDB neighbour lists change slowly: reuse them for a week
+EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 22 episodes watched
+ROW = 12                 # recommendations shown
+SHORTLIST = 40           # candidates handed to the LLM (llm.py) to pick the row from
+EXTRAS = 4               # titles of its own the LLM may add (each checked on TMDB)
+PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
+COEF = {"recommendations": 1.0, "similar": 0.5}
+# TMDB "similar" (keyword overlap) is mostly noise in practice (Terminator -> Pokemon 2000), so it is
+# only a fallback for titles with no "recommendations" (co-watching) at all.
+QUALITY_M, QUALITY_C = 200, 6.5   # Bayesian rating: votes needed to trust it, prior mean
+MIN_RATING, MIN_RATING_VOTES = 6.5, 200   # viewers clearly did not like it: never suggest
+
+
+class NoKey(Exception):
+    pass
+
+
+def load_key(state_dir):
+    """TMDB key: env TMDB_API_KEY or state/tmdb_key.txt. A v4 read token (eyJ...) or a v3 api key."""
+    k = os.environ.get("TMDB_API_KEY", "").strip()
+    if not k:
+        try:
+            with open(os.path.join(state_dir, "tmdb_key.txt"), encoding="utf-8") as f:
+                k = f.read().strip()
+        except OSError:
+            k = ""
+    return k or None
+
+
+class TMDB:
+    def __init__(self, key):
+        if not key:
+            raise NoKey("no TMDB key")
+        self.key = key
+        self.calls = 0
+
+    def get(self, path, **params):
+        params.setdefault("language", LANG)
+        headers = {"Accept": "application/json"}
+        if self.key.startswith("eyJ"):
+            headers["Authorization"] = "Bearer " + self.key
+        else:
+            params["api_key"] = self.key
+        url = API + path + "?" + urllib.parse.urlencode(params)
+        self.calls += 1
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    raise NoKey("TMDB rejected the key")
+                if e.code == 429 and attempt < 2:      # rate limited: back off a little
+                    time.sleep(2 + attempt * 3)
+                    continue
+                raise
+        return {}
+
+
+# ------------------------------------------------------------------ seeds
+
+def _norm(s):
+    return re.sub(r"[^\w]+", " ", (s or "").lower().replace("ё", "е")).strip()
+
+
+def recency(days):
+    return RECENCY_FLOOR + (1 - RECENCY_FLOOR) * 0.5 ** (max(0.0, days) / HALF_LIFE_DAYS)
+
+
+HIST_LINE = re.compile(r"^(вчера|сегодня|\d{2}-\d{2}-\d{4})\s+(.+?)\s+\((\d{4})([^)]*)\)\s*(.*)$", re.I)
+HIST_EP = re.compile(r"(\d+)\s+сезон\s+(\d+)(?:-(\d+))?\s+серия", re.I)
+
+
+def parse_history(text, now=None):
+    """Watch history copied from a site's "history" page, one title per line:
+        18-12-2026    Наследники (2018-2023, проект завершен)    1 сезон 4 серия (Субтитры)
+        вчера    Рик и Морти (2013 - ...)    8 сезон 6 серия (Сыендук)
+        07-12-2026    Голодные игры (2012)    Дубляж
+    Other lines (headers, "смотреть ещё 4 серии") are skipped. Alternative titles after " / " are
+    dropped. Returns [{title, year, media, season, episode, at}]."""
+    now = now or time.time()
+    out = []
+    for line in (text or "").splitlines():
+        m = HIST_LINE.match(line.strip())
+        if not m:
+            continue
+        when, title, year, years_rest, info = m.groups()
+        if when.lower() == "вчера":
+            at = now - 86400
+        elif when.lower() == "сегодня":
+            at = now
+        else:
+            at = time.mktime(time.strptime(when, "%d-%m-%Y")) + 12 * 3600
+        ep = HIST_EP.search(info)
+        media = "tv" if ep or "-" in years_rest or "проект завершен" in years_rest else "movie"
+        out.append({"title": title.split(" / ")[0].strip(), "year": int(year), "media": media,
+                    "season": int(ep.group(1)) if ep else None,
+                    "episode": int(ep.group(3) or ep.group(2)) if ep else None, "at": at})
+    return out
+
+
+def seeds_from(items, progress, now=None, is_watched=None, history=None):
+    """[{key, title, year, media, weight, last}] from library items with progress, plus imported history."""
+    now = now or time.time()
+    groups = {}
+    for it in items:
+        if it.get("series"):
+            key, title, media = "tv:" + _norm(it["series"]), it["series"], "tv"
+        else:
+            key, title, media = "movie:" + _norm(it.get("title")), it.get("title"), "movie"
+        g = groups.setdefault(key, {"key": key, "title": title, "year": it.get("year"), "media": media,
+                                    "episodes": 0, "watched": 0.0, "last": 0, "started": False})
+        g["episodes"] += 1
+        p = progress.get(it["id"]) or {}
+        if not p.get("duration"):
+            continue
+        g["started"] = True
+        g["last"] = max(g["last"], p.get("updated") or 0)
+        done = is_watched(p) if is_watched else p.get("position", 0) >= 0.9 * p["duration"]
+        g["watched"] += 1.0 if done else min(1.0, (p.get("position") or 0) / p["duration"])
+    out = []
+    for g in groups.values():
+        if not g["started"]:
+            continue
+        days = (now - g["last"]) / 86400.0
+        decay = recency(days)
+        if g["watched"] < 0.2 and days > 3:            # started, dropped, never came back
+            weight = -0.5 * decay
+        elif g["media"] == "tv":
+            weight = math.log2(1 + g["watched"]) * decay
+        else:
+            weight = (0.3 + 0.7 * min(1.0, g["watched"])) * decay
+        if weight:
+            out.append({"key": g["key"], "title": g["title"], "year": g["year"], "media": g["media"],
+                        "weight": round(weight, 4), "last": g["last"]})
+    seen = {s["key"]: s for s in out}
+    for h in history or []:
+        days = (now - h["at"]) / 86400.0
+        if h["media"] == "tv":
+            n = (max(1, h.get("season") or 1) - 1) * EPISODES_PER_SEASON + (h.get("episode") or 0)
+            weight = -0.3 * recency(days) if n <= 1 and days > 30 else math.log2(1 + n) * recency(days)
+        else:
+            weight = recency(days)
+        key = h["media"] + ":" + _norm(h["title"])
+        s = {"key": key, "title": h["title"], "year": h.get("year"), "media": h["media"],
+             "weight": round(weight, 4), "last": h["at"]}
+        old = seen.get(key)
+        if old is None:
+            seen[key] = s
+            out.append(s)
+        elif weight > old["weight"]:              # watched both here and elsewhere: the stronger signal
+            old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"])
+    out.sort(key=lambda s: -abs(s["weight"]))
+    return out
+
+
+# ------------------------------------------------------------------ matching
+
+def match(api, seed, cache):
+    """TMDB id for a seed, cached by its key. Prefers the seed's media type and year."""
+    if seed["key"] in cache:
+        return cache[seed["key"]]
+    media = seed["media"]
+    params = {"query": seed["title"]}
+    if seed.get("year"):
+        params["first_air_date_year" if media == "tv" else "year"] = seed["year"]
+    res = api.get("/search/" + media, **params).get("results") or []
+    if not res and seed.get("year"):
+        res = api.get("/search/" + media, query=seed["title"]).get("results") or []
+    m = None
+    if res:
+        want = _norm(seed["title"])
+        exact = [r for r in res if want in (_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title")))]
+        best = max(exact or res[:3], key=lambda r: r.get("popularity") or 0)
+        m = {"id": best["id"], "media": media, "title": best.get("name") or best.get("title"),
+             "genres": best.get("genre_ids") or []}
+    cache[seed["key"]] = m
+    return m
+
+
+# ------------------------------------------------------------------ scoring
+
+def _year(r):
+    d = r.get("first_air_date") or r.get("release_date") or ""
+    return int(d[:4]) if d[:4].isdigit() else None
+
+
+def _quality(r):
+    v, R = r.get("vote_count") or 0, r.get("vote_average") or 0
+    bayes = (v / (v + QUALITY_M)) * R + (QUALITY_M / (v + QUALITY_M)) * QUALITY_C
+    return bayes / QUALITY_C
+
+
+def _cos(a, b):
+    num = sum(a.get(k, 0) * b.get(k, 0) for k in a)
+    da = math.sqrt(sum(x * x for x in a.values()))
+    db = math.sqrt(sum(x * x for x in b.values()))
+    return num / (da * db) if da and db else 0.0
+
+
+def _jaccard(a, b):
+    a, b = set(a), set(b)
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def score(seeds, lists, hidden, have_ids, trending=None):
+    """seeds: [{key, title, weight, match}], lists: {seed key: {"recommendations": [...], "similar": [...]}}.
+    Returns candidates sorted by score: [{key, media, id, raw, score, because: {seed title: part}, genres}]."""
+    profile = {}
+    for s in seeds:
+        for g in (s.get("match") or {}).get("genres") or []:
+            profile[g] = profile.get(g, 0) + s["weight"]
+    cands = {}
+
+    def add(r, media, part, reason):
+        key = "%s:%d" % (media, r["id"])
+        c = cands.setdefault(key, {"key": key, "media": media, "id": r["id"], "raw": r, "base": 0.0,
+                                   "because": {}, "genres": r.get("genre_ids") or []})
+        c["base"] += part
+        if reason and part > 0:
+            c["because"][reason] = c["because"].get(reason, 0) + part
+
+    for s in seeds:
+        m = s.get("match")
+        if not m:
+            continue
+        for kind, coef in COEF.items():
+            for rank, r in enumerate((lists.get(s["key"]) or {}).get(kind) or []):
+                add(r, m["media"], s["weight"] * coef / (1 + rank), s["title"])
+    for rank, r in enumerate(trending or []):            # cold start filler
+        media = r.get("media_type")
+        if media in ("tv", "movie"):
+            add(r, media, 0.3 / (1 + rank), None)
+
+    hidden_genres = [h.get("genres") or [] for h in hidden.values()]
+    out = []
+    for c in cands.values():
+        if c["key"] in hidden or c["key"] in have_ids or c["base"] <= 0:
+            continue
+        r = c["raw"]
+        if (r.get("vote_count") or 0) >= MIN_RATING_VOTES and (r.get("vote_average") or 0) < MIN_RATING:
+            continue
+        gvec = {g: 1.0 for g in c["genres"]}
+        sim = _cos(profile, gvec) if profile and all(v > 0 for v in profile.values()) else 0.0
+        s = c["base"] * (1 + 0.5 * max(0.0, sim)) * _quality(c["raw"])
+        for hg in hidden_genres:                          # look-alikes of "not interested" sink a bit
+            s *= 1 - 0.3 * _jaccard(c["genres"], hg)
+        c["score"] = s
+        out.append(c)
+    out.sort(key=lambda c: -c["score"])
+    return out
+
+
+def seed_caps(seeds, n=ROW, floor=PER_SEED):
+    """How many cards each seed may fill: its share of the positive interest, at least `floor`.
+    One series watched a lot should fill most of the row, not just 3 cards."""
+    pos = {s["title"]: s["weight"] for s in seeds if s["weight"] > 0}
+    total = sum(pos.values()) or 1.0
+    return {t: max(floor, int(round(n * w / total))) for t, w in pos.items()}
+
+
+def media_quota(seeds, n=ROW):
+    """How many of the n cards are films. A series watched for 100 episodes outweighs any single film,
+    so by weight alone films vanish from the row; use the mean of the films' share by count and by
+    weight (80 films and 44 series watched -> about 5 films of 12)."""
+    pos = [s for s in seeds if s["weight"] > 0]
+    if not pos:
+        return n // 2
+    films = [s for s in pos if s["media"] == "movie"]
+    by_count = len(films) / len(pos)
+    by_weight = sum(s["weight"] for s in films) / (sum(s["weight"] for s in pos) or 1)
+    return int(round(n * (by_count + by_weight) / 2))
+
+
+def balanced(cands, seeds, n=ROW, caps=None):
+    """Films and series picked separately (each with MMR), then merged by score."""
+    k = media_quota(seeds, n)
+    films = diversify([c for c in cands if c["media"] == "movie"], n=k, caps=caps)
+    shows = diversify([c for c in cands if c["media"] != "movie"], n=n - len(films), caps=caps)
+    if len(shows) < n - len(films):        # not enough series: let films fill the rest
+        films = diversify([c for c in cands if c["media"] == "movie"], n=n - len(shows), caps=caps)
+    return sorted(films + shows, key=lambda c: -c["score"])
+
+
+def diversify(cands, n=ROW, per_seed=PER_SEED, lam=0.7, caps=None):
+    """MMR: each pick is good and unlike the picks before it; per seed at most caps[seed] (or per_seed)."""
+    caps = caps or {}
+    if not cands:
+        return []
+    top = cands[0]["score"] or 1.0
+    picked, used = [], {}
+    pool = list(cands[:n * 5])
+    while pool and len(picked) < n:
+        best, best_v = None, None
+        for c in pool:
+            seed = max(c["because"], key=c["because"].get) if c["because"] else None
+            if seed and used.get(seed, 0) >= caps.get(seed, per_seed):
+                continue
+            sim = max((_jaccard(c["genres"], p["genres"]) for p in picked), default=0.0)
+            v = lam * c["score"] / top - (1 - lam) * sim
+            if best_v is None or v > best_v:
+                best, best_v = c, v
+        if best is None:
+            break
+        pool.remove(best)
+        picked.append(best)
+        seed = max(best["because"], key=best["because"].get) if best["because"] else None
+        if seed:
+            used[seed] = used.get(seed, 0) + 1
+    return picked
+
+
+KEEP = ("id", "name", "title", "original_name", "original_title", "genre_ids", "vote_average", "vote_count",
+        "first_air_date", "release_date", "overview", "poster_path", "backdrop_path", "popularity", "media_type")
+
+
+def _trim(results, n=20):
+    return [{k: r.get(k) for k in KEEP if r.get(k) is not None} for r in results[:n]]
+
+
+def verify_extras(api, extras, seeds, hidden, have_ids, taken):
+    """The LLM's own suggestions, checked: each must exist on TMDB under that title (or original title)
+    with the year within one, not be watched, hidden, already in the row, or poorly rated.
+    Returns candidates like score() makes, marked source="llm"."""
+    watched = {_norm(s["title"]) for s in seeds}
+    out = []
+    for e in extras:
+        if _norm(e["title"]) in watched or (e.get("original_title") and _norm(e["original_title"]) in watched):
+            continue
+        hit = None
+        for q in [e["title"], e.get("original_title")]:
+            if not q:
+                continue
+            params = {"query": q}
+            if e.get("year"):
+                params["first_air_date_year" if e["media"] == "tv" else "year"] = e["year"]
+            res = api.get("/search/" + e["media"], **params).get("results") or []
+            want = {_norm(e["title"]), _norm(e.get("original_title"))} - {""}
+            for r in res[:5]:
+                names = {_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title"))}
+                y = _year(r)
+                if names & want and (not e.get("year") or not y or abs(y - e["year"]) <= 1):
+                    hit = r
+                    break
+            if hit:
+                break
+        if not hit:
+            print("hplayer: recommendations: the LLM's %r (%s) is not on TMDB, dropped" % (e["title"], e.get("year")))
+            continue
+        key = "%s:%d" % (e["media"], hit["id"])
+        if key in have_ids or key in hidden or key in taken:
+            continue
+        if (hit.get("vote_count") or 0) >= MIN_RATING_VOTES and (hit.get("vote_average") or 0) < MIN_RATING:
+            continue
+        taken.add(key)
+        out.append({"key": key, "media": e["media"], "id": hit["id"], "raw": hit, "base": 0.0, "score": 0.0,
+                    "because": {}, "genres": hit.get("genre_ids") or [], "why": e["why"], "source": "llm"})
+    return out
+
+
+def present(c):
+    r = c["raw"]
+    because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
+    return {"key": c["key"], "media": c["media"], "tmdb": c["id"],
+            "title": r.get("name") or r.get("title"), "original_title": r.get("original_name") or r.get("original_title"),
+            "year": _year(r), "overview": r.get("overview") or "", "rating": round(r.get("vote_average") or 0, 1),
+            "votes": r.get("vote_count") or 0, "genres": c["genres"],
+            "poster": IMG + "w342" + r["poster_path"] if r.get("poster_path") else None,
+            "backdrop": IMG + "w1280" + r["backdrop_path"] if r.get("backdrop_path") else None,
+            "thumb": IMG + "w780" + r["backdrop_path"] if r.get("backdrop_path") else
+                     (IMG + "w342" + r["poster_path"] if r.get("poster_path") else None),
+            "because": because, "why": c.get("why") or "", "source": c.get("source") or "engine",
+            "score": round(c["score"], 4)}
+
+
+# ------------------------------------------------------------------ engine
+
+class Recs:
+    def __init__(self, state_dir):
+        self.state_dir = state_dir
+        self.path = os.path.join(state_dir, "recs.json")
+        self.lock = threading.Lock()
+        self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
+                     "genres": {}, "llm": None}
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.data.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        self._running = False
+
+    def _save(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    def status(self):
+        with self.lock:
+            return {"items": self.data["items"], "computed": self.data["computed"], "error": self.data.get("error"),
+                    "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm")}
+
+    def import_history(self, entries):
+        """Replace the imported watch history (see parse_history)."""
+        with self.lock:
+            self.data["history"] = entries
+            self.data["computed"] = 0              # recompute on the next request
+            self._save()
+        return len(entries)
+
+    def hide(self, key):
+        with self.lock:
+            it = next((i for i in self.data["items"] if i["key"] == key), None)
+            self.data["hidden"][key] = {"title": it["title"] if it else None, "genres": it["genres"] if it else [],
+                                        "at": time.time()}
+            self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
+            self._save()
+
+    def stale(self):
+        return time.time() - self.data["computed"] > REFRESH
+
+    def refresh_async(self, items, progress, is_watched=None):
+        with self.lock:
+            if self._running:
+                return False
+            self._running = True
+        threading.Thread(target=self._refresh, args=(items, progress, is_watched), daemon=True, name="recs").start()
+        return True
+
+    def _refresh(self, items, progress, is_watched):
+        try:
+            self.compute(items, progress, is_watched)
+        except NoKey as e:
+            with self.lock:
+                self.data["error"] = str(e)
+        except Exception as e:     # network trouble etc.: keep the old row, try again next time
+            with self.lock:
+                self.data["error"] = "TMDB: %s" % e
+            print("hplayer: recommendations failed:", e)
+        finally:
+            with self.lock:
+                self._running = False
+
+    def _genre_names(self, api):
+        with self.lock:
+            names = dict(self.data.get("genres") or {})
+        if not names:
+            for media in ("tv", "movie"):
+                for g in api.get("/genre/%s/list" % media).get("genres") or []:
+                    names[str(g["id"])] = g["name"]
+            with self.lock:
+                self.data["genres"] = names
+        return {int(k): v for k, v in names.items()}
+
+    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None):
+        """The LLM picks the row from the shortlist and says why; the engine's row fills any gap.
+        Returns (row, info) where info says what happened (shown in the admin)."""
+        key = llm.load_key(self.state_dir) if chat_fn is None else "test"
+        if not key or not cands:
+            return engine_row, None
+        t0 = time.time()
+        try:
+            picks, own, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
+                                           media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn)
+        except Exception as e:      # network, quota, bad answer: the engine's row is fine too
+            print("hplayer: recommendations: LLM failed, using the engine's row:", e)
+            return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}
+        by_key = {c["key"]: c for c in cands}
+        try:
+            extras = verify_extras(api, own, seeds, hidden, have or set(), {p["key"] for p in picks})
+        except Exception as e:     # TMDB trouble while checking: just no extras this time
+            print("hplayer: recommendations: could not check the LLM's own titles:", e)
+            extras = []
+        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW - len(extras)]]
+        for i, x in enumerate(extras):             # spread its own titles through the row: 2nd, 5th, 8th...
+            row.insert(min(len(row), 1 + i * 3), x)
+        for c in engine_row:                        # fewer picks than slots: top up from the engine
+            if len(row) >= ROW:
+                break
+            if c["key"] not in {r["key"] for r in row}:
+                row.append(c)
+        info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
+                "seconds": round(time.time() - t0, 1),
+                "cost": usage.get("cost"), "at": time.time()}
+        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested) in %.0f s (%s)"
+              % (len(picks), len(extras), len(own), info["seconds"], llm.MODEL))
+        return row, info
+
+    def compute(self, items, progress, is_watched=None, api=None, chat_fn=None):
+        api = api or TMDB(load_key(self.state_dir))
+        with self.lock:
+            matches = dict(self.data["matches"])
+            hidden = dict(self.data["hidden"])
+            history = list(self.data.get("history") or [])
+            cache = dict(self.data.get("lists") or {})
+        seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
+        for s in seeds:
+            s["match"] = match(api, s, matches)
+        lists = {}
+        for s in seeds:
+            m = s["match"]
+            if not m:       # negative seeds too: what they lead to gets pushed down
+                continue
+            ck = "%s:%d" % (m["media"], m["id"])
+            got = cache.get(ck)
+            if not got or time.time() - got.get("at", 0) > LIST_TTL:
+                got = {"at": time.time(),
+                       "recommendations": _trim(api.get("/%s/%d/recommendations" % (m["media"], m["id"])).get("results") or [])}
+                if not got["recommendations"]:
+                    got["similar"] = _trim(api.get("/%s/%d/similar" % (m["media"], m["id"])).get("results") or [])
+                cache[ck] = got
+            lists[s["key"]] = got
+        trending = None
+        if len([s for s in seeds if s["weight"] > 0]) < 3:
+            trending = api.get("/trending/all/week").get("results") or []
+        have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds if s.get("match")}
+        cands = score(seeds, lists, hidden, have, trending)
+        engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
+        shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
+        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have)
+        live = {s["key"] for s in seeds}      # renamed or deleted titles drop out of the caches
+        matches = {k: v for k, v in matches.items() if k in live}
+        live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
+        cache = {k: v for k, v in cache.items() if k in live_ids}
+        with self.lock:
+            self.data.update(items=[present(c) for c in picked], matches=matches, lists=cache,
+                             computed=time.time(), error=None, llm=llm_info)
+            self._save()
+        print("hplayer: recommendations: %d from %d seeds, %d TMDB calls" % (len(picked), len(seeds), api.calls))
+        return self.data["items"]
+
+
+if __name__ == "__main__":
+    # python3 recs.py import history.txt   -- import a watch history copied from a site (see parse_history)
+    import sys
+    root = os.path.dirname(os.path.abspath(__file__))
+    if len(sys.argv) == 3 and sys.argv[1] == "import":
+        with open(sys.argv[2], encoding="utf-8") as f:
+            entries = parse_history(f.read())
+        n = Recs(os.path.join(root, "state")).import_history(entries)
+        print("imported %d titles (%d series, %d films); restart not needed, recomputed on next request"
+              % (n, sum(e["media"] == "tv" for e in entries), sum(e["media"] == "movie" for e in entries)))
+    else:
+        print("usage: python3 recs.py import <history.txt>")
