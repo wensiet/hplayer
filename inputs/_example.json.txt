@@ -1,14 +1,14 @@
-Пример метадаты. Для файла  inputs/Breaking.Bad.S01E01.mp4  положи рядом  inputs/Breaking.Bad.S01E01.json:
+Example metadata. For the file  inputs/Breaking.Bad.S01E01.mp4  put  inputs/Breaking.Bad.S01E01.json  next to it:
 
 {
-  "title": "Пилот",
-  "series": "Во все тяжкие",
+  "title": "Pilot",
+  "series": "Breaking Bad",
   "season": 1,
   "episode": 1,
   "year": 2008,
-  "description": "Учитель химии узнаёт, что смертельно болен."
+  "description": "A chemistry teacher learns he is terminally ill."
 }
 
-Все поля необязательные. Без JSON название/сезон/эпизод угадываются из имени файла (S01E02, 1x02)
-или из имени папки (inputs/Во все тяжкие/S01E02.mp4). Фильм — это просто запись без "series".
-Рядом можно положить постер (.jpg/.png/.webp) и субтитры (.srt/.vtt) с тем же именем.
+All fields are optional. Without the JSON the title/season/episode are guessed from the file name (S01E02, 1x02)
+or from the folder name (inputs/Breaking Bad/S01E02.mp4). A film is simply an entry without "series".
+A poster (.jpg/.png/.webp) and subtitles (.srt/.vtt) with the same name can sit next to it.

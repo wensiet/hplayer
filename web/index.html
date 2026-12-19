@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -109,7 +109,7 @@
     <div class="s" id="osdSub"></div>
     <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div></div>
     <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span id="dur">0:00</span></div>
-    <div class="hint">OK — пауза · ◀ ▶ — 10 сек · ▲ ▼ — 1 мин · CH ▲▼ — серии · Зелёная — озвучка · Жёлтая — субтитры · Назад — выход</div>
+    <div class="hint">OK — pause · ◀ ▶ — 10 s · ▲ ▼ — 1 min · CH ▲▼ — episodes · Green — audio · Yellow — subtitles · Back — exit</div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -184,7 +184,7 @@
 
   function load(cb) {
     xhr("GET", "/api/library", null, function (err, data) {
-      if (err) { toast("Сервер недоступен (" + err + ")"); if (cb) cb(); return; }
+      if (err) { toast("Server unavailable (" + err + ")"); if (cb) cb(); return; }
       items = data.items; byId = {};
       for (var i = 0; i < items.length; i++) byId[items[i].id] = items[i];
       if (cb) cb();
@@ -257,10 +257,10 @@
 
   function renderHome() {
     show("home");
-    var g = groups(), html = '<header><div class="brand">hplayer</div><div class="brand-sub">' + items.length + " видео</div></header>";
+    var g = groups(), html = '<header><div class="brand">hplayer</div><div class="brand-sub">' + items.length + " videos</div></header>";
     if (!items.length) {
-      html += '<div class="empty">Пусто. Закинь MP4 в папку <b>inputs</b> на Маке или загрузи через <b>/admin</b>, потом нажми OK, чтобы обновить.</div>';
-      html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Обновить</div></div></div></div>';
+      html += '<div class="empty">Empty. Drop an MP4 into the <b>inputs</b> folder on the Mac or upload it via <b>/admin</b>, then press OK to refresh.</div>';
+      html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Refresh</div></div></div></div>';
     }
     // continue watching: in progress, most recently updated
     var cont = [];
@@ -271,7 +271,7 @@
     // also: next unwatched episode of a show whose last-watched ep is finished
     cont.sort(function (a, b) { return b.progress.updated - a.progress.updated; });
     if (cont.length) {
-      html += "<h2>Продолжить</h2><div class=\"row\">";
+      html += "<h2>Continue</h2><div class=\"row\">";
       for (i = 0; i < Math.min(cont.length, 8); i++) {
         var c = cont[i];
         html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") + fmt(c.progress.position) + " / " + fmt(c.progress.duration) });
@@ -279,22 +279,22 @@
       html += "</div>";
     }
     if (g.order.length) {
-      html += "<h2>Сериалы</h2><div class=\"row\">";
+      html += "<h2>Series</h2><div class=\"row\">";
       for (i = 0; i < g.order.length; i++) {
         var eps = g.shows[g.order[i]], left = 0, poster = null;
         for (var j = 0; j < eps.length; j++) { if (!watched(eps[j])) left++; if (!poster && eps[j].poster) poster = eps[j]; }
         var rs = resumeOf(eps);
         html += card(poster || eps[0], { show: g.order[i], title: g.order[i], badge: left ? left : "✓",
-          sub: rs ? (rs.after ? "дальше " + epLabel(rs.it) : epLabel(rs.it) + " · " + fmt(rs.at)) :
-            eps.length + " эп." + (left && left < eps.length ? " · осталось " + left : left === 0 ? " · всё просмотрено" : "") });
+          sub: rs ? (rs.after ? "next " + epLabel(rs.it) : epLabel(rs.it) + " · " + fmt(rs.at)) :
+            eps.length + " ep." + (left && left < eps.length ? " · " + left + " left" : left === 0 ? " · all watched" : "") });
       }
       html += "</div>";
     }
     if (g.movies.length) {
-      html += "<h2>Фильмы и видео</h2><div class=\"row\">";
+      html += "<h2>Films and videos</h2><div class=\"row\">";
       for (i = 0; i < g.movies.length; i++) {
         var m = g.movies[i];
-        html += card(m, { sub: [m.year, watched(m) ? "просмотрено" : ""].filter(Boolean).join(" · ") });
+        html += card(m, { sub: [m.year, watched(m) ? "watched" : ""].filter(Boolean).join(" · ") });
       }
       html += "</div>";
     }
@@ -308,17 +308,17 @@
     if (!eps) return go("#");
     show("show");
     var rs = resumeOf(eps);
-    var html = '<div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " эпизодов" +
-      (rs ? " · " + (rs.after ? "дальше " + epLabel(rs.it) : "остановились на " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Назад — к списку</div>";
+    var html = '<div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
+      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>";
     var season = -1;
     for (var i = 0; i < eps.length; i++) {
       var e = eps[i];
-      if (e.season !== season) { season = e.season; html += "<h2>" + (season != null ? "Сезон " + season : "Без сезона") + "</h2>"; }
+      if (e.season !== season) { season = e.season; html += "<h2>" + (season != null ? "Season " + season : "No season") + "</h2>"; }
       var f = frac(e);
       html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
         '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:#f2b84b;font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
-        (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "остановились на " + fmt(rs.at) : "дальше эта") + "</div>" : "") +
-        (watched(e) ? '<div class="w">✓ просмотрено</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
+        (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "stopped at " + fmt(rs.at) : "this one next") + "</div>" : "") +
+        (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
     $("showScroll").innerHTML = html;
     // focus: where we stopped, else remembered, else first unwatched
@@ -431,7 +431,7 @@
     var a = audioIndex(it);
     if (a == null) a = defaultAudio(it);
     var tr = it.audio_tracks[a];
-    return "Озвучка " + (a + 1) + "/" + it.audio_tracks.length + " · " + (tr.name || tr.lang || "?");
+    return "Audio " + (a + 1) + "/" + it.audio_tracks.length + " · " + (tr.name || tr.lang || "?");
   }
   function subLine(it) {
     return (it.series ? it.series + " · " + epLabel(it) : it.year || "") + (it.audio_tracks ? " · " + audioLabel(it) : "") + (it.description ? " — " + it.description : "");
@@ -442,7 +442,7 @@
     return a == null ? defaultAudio(playing) : a;
   }
   function cycleAudio() {
-    if (!playing || !playing.audio_tracks) return center("Одна дорожка");
+    if (!playing || !playing.audio_tracks) return center("One track only");
     setAudio((currentAudio() + 1) % playing.audio_tracks.length);
   }
   function setAudio(idx) {
@@ -459,11 +459,11 @@
 
   function openPlayer(it, at) {
     if (it.download && !it.download.streamable) {
-      toast("Ещё качается, а индекс (moov) в конце файла: смотреть можно будет после загрузки");
+      toast("Still downloading and the index (moov) is at the end of the file: it can be watched once the download is done");
       if (view === "player") return;
       return history.back();
     }
-    if (it.download && it.download.remote) toast("Качаю серию, через несколько секунд начнётся…");
+    if (it.download && it.download.remote) toast("Downloading the episode, it will start in a few seconds…");
     show("player");
     playing = it;
     if (it.series) currentShow = it.series;
@@ -474,7 +474,7 @@
     while (v.firstChild) v.removeChild(v.firstChild);
     if (it.subtitles) {
       var tr = document.createElement("track");
-      tr.kind = "subtitles"; tr.src = it.subtitles; tr.srclang = "ru"; tr.label = "Субтитры"; tr["default"] = true;
+      tr.kind = "subtitles"; tr.src = it.subtitles; tr.srclang = "ru"; tr.label = "Subtitles"; tr["default"] = true;
       v.appendChild(tr);
     }
     var p = it.progress;
@@ -506,7 +506,7 @@
     var code = v.error ? v.error.code : 0, msg = v.error && v.error.message ? v.error.message : "";
     lastError = { code: code, message: msg, id: playing ? playing.id : null, t: v.currentTime, at: Date.now() };
     xhr("POST", "/api/remote/status", statusPayload());
-    toast((code === 4 ? "ТВ не смог открыть видео" : "Ошибка воспроизведения") + " (" + code + (msg ? ": " + msg : "") + ")");
+    toast((code === 4 ? "The TV could not open the video" : "Playback error") + " (" + code + (msg ? ": " + msg : "") + ")");
   });
   // "next episode" card with a countdown: when the credits start (once per play) and at the very end
   var creditsShown = false;
@@ -518,12 +518,12 @@
     $("nextTitle").innerHTML = esc(epLabel(n) + " · " + n.title);
     $("next").className = "next on";
     if (sec == null) {
-      $("nextHead").innerHTML = 'Следующая серия <span class="k">OK — включить · Назад — скрыть</span>';
+      $("nextHead").innerHTML = 'Next episode <span class="k">OK — play · Back — hide</span>';
       nextTimer = true;
       return true;
     }
     clearInterval(nextTimer);
-    $("nextHead").innerHTML = 'Следующая серия через <span id="nextSec">' + sec + '</span>… <span class="k">OK — сейчас · Назад — остаться</span>';
+    $("nextHead").innerHTML = 'Next episode in <span id="nextSec">' + sec + '</span>… <span class="k">OK — now · Back — stay</span>';
     nextTimer = setInterval(function () {
       if (v.paused && !v.ended) return;   // paused on the credits: wait
       sec--; $("nextSec").innerHTML = sec;
@@ -549,15 +549,15 @@
   function gotoEpisode(dir) {
     if (view !== "player" || !playing) return;
     var n = dir > 0 ? nextEpisode(playing) : prevEpisode(playing);
-    if (!n) return toast(dir > 0 ? "Это последняя серия" : "Это первая серия");
+    if (!n) return toast(dir > 0 ? "This is the last episode" : "This is the first episode");
     saveProgress();
     hideNext();
-    toast((dir > 0 ? "⏭ " : "⏮ ") + epLabel(n) + " · " + n.title + (n.download && n.download.remote ? " · качаю…" : ""));
+    toast((dir > 0 ? "⏭ " : "⏮ ") + epLabel(n) + " · " + n.title + (n.download && n.download.remote ? " · downloading…" : ""));
     location.replace("#play/" + encodeURIComponent(n.id));
   }
   function updateNextBtn() {
     var n = nextEpisode(playing);
-    $("nextBtn").innerHTML = n ? "⏭ Следующая: " + esc(epLabel(n)) : "";
+    $("nextBtn").innerHTML = n ? "⏭ Next: " + esc(epLabel(n)) : "";
     $("nextBtn").className = "nextbtn" + (n ? "" : " off");
   }
   $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
@@ -609,7 +609,7 @@
     if (br) {
       $("buf").style.left = (br.start / d * 100) + "%";
       $("buf").style.width = ((br.end - br.start) / d * 100) + "%";
-      $("bufInfo").innerHTML = "буфер +" + fmt(br.end - v.currentTime);
+      $("bufInfo").innerHTML = "buffer +" + fmt(br.end - v.currentTime);
     } else { $("buf").style.width = "0"; $("bufInfo").innerHTML = ""; }
     $("cur").innerHTML = fmt(t);
     $("dur").innerHTML = fmt(d);
@@ -667,7 +667,7 @@
       else if (k === K.CHDOWN || k === K.PREV) gotoEpisode(-1);
       else if (k === K.YELLOW || k === K.RED) {
         subsOn = !subsOn; applySubs();
-        center(playing && playing.subtitles ? (subsOn ? "Субтитры: вкл" : "Субтитры: выкл") : "Нет субтитров");
+        center(playing && playing.subtitles ? (subsOn ? "Subtitles: on" : "Subtitles: off") : "No subtitles");
       }
       else handled = false;
     } else {
@@ -696,7 +696,7 @@
     if (!c) return;
     if (c.cmd === "play") {
       var go2 = function () {
-        if (!byId[c.id]) return toast("Нет такого видео: " + c.id);
+        if (!byId[c.id]) return toast("No such video: " + c.id);
         location.hash = "#play/" + encodeURIComponent(c.id) + (c.t != null ? "@" + c.t : "");
       };
       return byId[c.id] ? go2() : load(go2);
@@ -719,7 +719,7 @@
     xhr("POST", "/api/remote/status", statusPayload(), function (err, data) {
       if (err || !data || !data.lag || view !== "player" || Date.now() - lagToldAt < 60000) return;
       lagToldAt = Date.now();
-      toast("CDN тормозит. Открой на Маке страницу фильма и нажми Play: подставлю свежую ссылку");
+      toast("The CDN is slow. Open the film's page on the Mac and press Play: a fresh link will be used");
     });
   }
   function statusPayload() {

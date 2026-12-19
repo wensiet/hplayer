@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "hplayer grab",
   "version": "1.0",
-  "description": "Ловит MP4, который играет плеер на странице, и отправляет его качаться в hplayer.",
+  "description": "Catches the MP4 a player on the page is playing and sends it to hplayer to download.",
   "permissions": ["webRequest", "storage", "tabs", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },

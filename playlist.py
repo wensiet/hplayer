@@ -78,11 +78,11 @@ def fetch(embed, page=None):
     {"kind": "series", "seasons": [{"season": 1, "episodes": [{"episode": 1, "title": .., "voices": [{"title", "data"}]}]}]}
     {"kind": "film", "voices": [{"title", "data"}]}"""
     if not is_embed(embed):
-        raise ValueError("это не страница плеера")
+        raise ValueError("this is not a player page")
     html = _get(embed, referer=page)
     m = re.search(r'"file"\s*:\s*"(#2[^"]+)"', html)
     if not m:
-        raise ValueError("в плеере нет плейлиста (страница протухла? открой фильм заново)")
+        raise ValueError("no playlist in the player (page expired? open the film again)")
     tree = decode_file(m.group(1))
     if isinstance(tree, dict):
         tree = [tree]
@@ -113,7 +113,7 @@ def resolve(embed, data):
     r = json.loads(_get("%s://%s%s" % (o.scheme, o.netloc, LOAD_PATH), referer=embed, data=body))
     f = r.get("file") or ""
     if not f.startswith("http"):
-        raise ValueError("плеер не дал ссылку")
+        raise ValueError("the player gave no link")
     return f.rsplit("/", 1)[0]
 
 
@@ -124,4 +124,4 @@ def mp4_url(embed, data, quality, size_of):
         u = "%s/%d.mp4" % (base, q)
         if size_of(u):
             return u, q
-    raise ValueError("на CDN нет MP4 для этой серии")
+    raise ValueError("no MP4 on the CDN for this episode")

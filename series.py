@@ -61,7 +61,7 @@ class Series:
     def add(self, embed, page, name, voice, quality, poster=None, description=None):
         pl = playlist.fetch(embed, page)
         if pl["kind"] != "series":
-            raise ValueError("это фильм, а не сериал")
+            raise ValueError("this is a film, not a series")
         name = grab.series_folder(name)
         with self.lock:
             sub = next((s for s in self.subs if s["name"] == name), None)
@@ -137,7 +137,7 @@ class Series:
         try:
             pl = playlist.fetch(sub["embed"], sub.get("page"))
         except (OSError, ValueError) as e:
-            self.note[sub["id"]] = "плейлист не читается (%s)" % str(e)[:60]
+            self.note[sub["id"]] = "the playlist cannot be read (%s)" % str(e)[:60]
             return
         with self.lock:
             sub["seasons"], sub["fetched"] = pl["seasons"], time.time()
@@ -161,7 +161,7 @@ class Series:
             for e in se["episodes"]:
                 v = next((v for v in e["voices"] if v["title"] == sub.get("voice")), None) or (e["voices"] or [None])[0]
                 if v:
-                    out.append((se["season"], e["episode"], e.get("title") or "Серия %d" % e["episode"], v))
+                    out.append((se["season"], e["episode"], e.get("title") or "Episode %d" % e["episode"], v))
         return out
 
     def _ep_id(self, sub, s, e):
@@ -224,8 +224,8 @@ class Series:
             try:
                 url, _q = self.grabs._fresh_url(src)
             except (OSError, ValueError) as err:
-                self.note[sub["id"]] = "ссылка на плеер протухла: открой страницу сериала в Chrome"
-                raise ValueError("не получилось взять ссылку (%s). Открой страницу сериала в Chrome." % str(err)[:80])
+                self.note[sub["id"]] = "the player link expired: open the series page in Chrome"
+                raise ValueError("could not get a link (%s). Open the series page in Chrome." % str(err)[:80])
             meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description")}
             with self.grabs.lock:   # it was queued: it starts right now instead
                 self.grabs.queue = [q for q in self.grabs.queue
@@ -236,9 +236,9 @@ class Series:
             if os.path.lexists(dest):
                 return dest
             if job.status in ("error", "cancelled"):
-                raise ValueError(job.error or "загрузка отменена")
+                raise ValueError(job.error or "download cancelled")
             time.sleep(0.3)
-        raise ValueError("CDN долго не отдаёт начало серии, попробуй ещё раз через минуту")
+        raise ValueError("the CDN is slow to give the start of the episode, try again in a minute")
 
 
     # -- retention
@@ -266,16 +266,16 @@ class Series:
             watched = is_watched(p)
             touched = max(p.get("updated") or 0, mtime)
             if watched and now - (p.get("updated") or 0) > KEEP_WATCHED_DAYS * 86400:
-                gone.append((path, iid, size, "просмотрено больше %g дн. назад" % KEEP_WATCHED_DAYS))
+                gone.append((path, iid, size, "watched more than %g days ago" % KEEP_WATCHED_DAYS))
             elif now - touched > KEEP_IDLE_DAYS * 86400:
-                gone.append((path, iid, size, "не трогали %g дн." % KEEP_IDLE_DAYS))
+                gone.append((path, iid, size, "untouched for %g days" % KEEP_IDLE_DAYS))
             elif watched:
                 candidates.append((p.get("updated") or 0, path, iid, size))
         free = shutil.disk_usage(self.inputs).free - sum(g[2] for g in gone)
         for _t, path, iid, size in sorted(candidates):       # low on disk: oldest watched first
             if free >= MIN_FREE_GB * 1024 ** 3:
                 break
-            gone.append((path, iid, size, "мало места на диске"))
+            gone.append((path, iid, size, "low disk space"))
             free += size
         if not dry_run:
             for path, iid, size, why in gone:
