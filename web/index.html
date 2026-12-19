@@ -616,6 +616,7 @@
     audioSel[playing.id] = idx;
     var wasPaused = v.paused;
     resumeAt = v.currentTime;
+    resetStall();
     v.src = mediaUrl(playing); v.load();
     if (!wasPaused) { var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {}); }
     center(audioLabel(playing));
@@ -645,6 +646,7 @@
     var p = it.progress;
     creditsShown = false;
     resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration) ? p.position - 3 : null);
+    resetStall();
     v.src = mediaUrl(it);
     v.load();
     var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {});
@@ -665,6 +667,31 @@
   v.addEventListener("play", function () { showOsd(); });
   v.addEventListener("timeupdate", updateOsd);
   v.addEventListener("progress", updateOsd);
+  // stall watchdog: after a server restart (or a Wi-Fi blip) the TV browser can get stuck on one
+  // second, an open request piling up in the server's send buffer, and never recover by itself.
+  // After 8 s without the position moving, reopen the stream from where it is, up to 3 times.
+  var lastPos = -1, lastMove = Date.now(), recovers = 0, recoverFrom = 0;
+  function resetStall() { lastPos = -1; lastMove = Date.now(); recovers = 0; recoverFrom = 0; }
+  v.addEventListener("timeupdate", function () {
+    if (Math.abs(v.currentTime - lastPos) > 0.02) {
+      lastPos = v.currentTime;
+      lastMove = Date.now();
+      if (recovers && v.currentTime > recoverFrom + 20) recovers = 0;   // it plays on: forget the tries
+    }
+  });
+  setInterval(function () {
+    if (view !== "player" || !playing || v.paused || v.ended || v.seeking) return;
+    if (Date.now() - lastMove < 8000 || recovers >= 3) return;
+    var at = v.currentTime;
+    if (!isFinite(at) || at < 1) return;                  // still starting: not a stall yet
+    recovers++; recoverFrom = at; lastMove = Date.now();
+    resumeAt = at;
+    toast("Reconnecting…");
+    $("spin").className = "spin on";
+    v.src = mediaUrl(playing);
+    v.load();
+    var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {});
+  }, 2000);
   var lastError = null;
   v.addEventListener("error", function () {
     if (view !== "player") return;
