@@ -181,7 +181,8 @@ class TV:
     A connector sets `kind`, `name`, `ssdp_st` and `port` and implements claims(), _register(),
     open_url() and browser_in_front(). The address, the pairing key, the pinned certificate and the
     MACs for Wake-on-LAN (state/tv.json) are handled here, the same way for every brand.
-    What only some TVs can do is named in `features`: "button" (button() presses remote keys),
+    What only some TVs can do is named in `features`: "button" (button() presses remote keys,
+    click_page() clicks the pointer on the page),
     "apps" (watch_apps() yields the app in front whenever it changes, close_app() closes one).
     To add a brand: subclass and list it in KINDS."""
 
@@ -414,6 +415,30 @@ class LG(TV):
             for n in names:
                 ws.send_text("type:button\nname:%s\n\n" % n)
                 time.sleep(0.15)
+        finally:
+            ws.close()
+
+    def click_page(self):
+        """Click the Magic Remote pointer on the page (near the bottom-right corner).
+        Unlike OK this always reaches the page: when the browser reloads a tab that is already open,
+        keyboard focus stays on the browser's own bar and OK goes there (seen live), but a click lands
+        on the page, gives it focus and counts as a user action. Same caution as button()."""
+        u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
+        ws = WS(u.hostname, u.port or (3001 if u.scheme == "wss" else 3000), u.path,
+                timeout=self.timeout, secure=u.scheme == "wss")
+        try:
+            if ws.fingerprint and self.conf.get("cert_sha256") and ws.fingerprint != self.conf["cert_sha256"]:
+                raise RuntimeError("TV certificate changed on the input socket")
+            # Moves are relative and the pointer stays where it was, so first pin it into the
+            # bottom-right corner (it stops at the edges), then step back onto the page. Just moving
+            # "up-right" piled up over several calls and parked it on the browser's top bar.
+            for _ in range(10):
+                ws.send_text("type:move\ndx:400\ndy:400\ndown:0\n\n")
+                time.sleep(0.03)
+            ws.send_text("type:move\ndx:-160\ndy:-160\ndown:0\n\n")
+            time.sleep(0.3)
+            ws.send_text("type:click\n\n")
+            time.sleep(0.2)
         finally:
             ws.close()
 
