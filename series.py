@@ -85,9 +85,12 @@ class Series:
         return sub
 
     def remove(self, sid):
+        """Forget a series. Returns its folder name (None if unknown); files are the caller's business."""
         with self.lock:
+            sub = next((s for s in self.subs if s["id"] == sid), None)
             self.subs = [s for s in self.subs if s["id"] != sid]
             self._save()
+        return grab.series_folder(sub["name"]) if sub else None
 
     def refresh_embed(self, embed, page=None):
         """The player page was opened again: keep its newer link and re-read the playlist (new episodes)."""

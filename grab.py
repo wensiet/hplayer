@@ -632,6 +632,17 @@ class Grabber:
         print("hplayer: grab finished:", job.name)
         self.wake.set()   # next episode in the queue
 
+    def drop_series(self, folder):
+        """A series is removed: forget its queued episodes and cancel its downloads in progress."""
+        prefix = folder + os.sep
+        with self.lock:
+            self.queue = [q for q in self.queue if series_folder(q["series"]) != folder]
+            self._save_queue()
+            keys = [k for k, j in self.jobs.items() if j.name.startswith(prefix) and j.status not in ("done", "cancelled")]
+        for k in keys:
+            self.cancel(k)
+        return len(keys)
+
     def cancel(self, key, delete=True):
         job = self.jobs.get(key)
         if not job:

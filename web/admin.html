@@ -87,6 +87,9 @@
   .season-h { display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 44px; border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 14px; }
   .season-h small { color: var(--dim); font-weight: 400; }
   table.nested { margin-left: 24px; width: calc(100% - 24px); }
+  .subfoot { padding: 6px 0 14px 46px; }
+  .delsub { color: var(--dim); font-size: 12px; text-decoration: none; opacity: .7; }
+  .delsub:hover { color: var(--bad); opacity: 1; text-decoration: underline; }
   .laglink { color: inherit; font-weight: 600; text-decoration: underline; }
   tr.remote { opacity: .5; }
   tr.remote:hover { opacity: .85; }
@@ -261,7 +264,7 @@ let toastT;
 function toast(msg, bad) { const t = $("toast"); t.textContent = msg; t.className = "toast on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "toast", 3500); }
 
 // ------------------------------------------------------------------ library
-let items = [], selected = new Set(), tvStatus = null;
+let items = [], selected = new Set(), tvStatus = null, subs = [];   // subs: series added from the extension
 
 async function loadDisk() {
   try {
@@ -278,6 +281,7 @@ async function loadDisk() {
 
 async function load() {
   loadDisk();
+  try { subs = (await api("/api/grabs")).series || []; } catch { subs = []; }
   items = (await api("/api/library")).items;
   for (const id of [...selected]) if (!items.some((i) => i.id === id)) selected.delete(id);
   const series = [...new Set(items.map((i) => i.series).filter(Boolean))];
@@ -414,6 +418,8 @@ function render() {
       if (seasons.size > 1) html += `<div class="season-h fold" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Сезон " + n : "Без сезона"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ сейчас на ТВ" : ""}</small></div>`;
       if (eOpen) html += `<table class="nested">${eps.map((i) => row(i, i === next)).join("")}</table>`;
     }
+    // tucked away at the bottom of an opened series: removing it should not be one stray click away
+    if (subOf(k)) html += `<div class="subfoot"><a href="#" class="delsub" data-delsub="${esc(subOf(k).id)}">Удалить сериал…</a></div>`;
   }
   $("lib").innerHTML = html || `<div class="empty">Ничего не найдено.</div>`;
   $("lib").querySelectorAll("[data-ind]").forEach((x) => (x.indeterminate = true));
@@ -427,6 +433,8 @@ $("lib").addEventListener("click", async (e) => {
     return render();
   }
   if (e.target.matches(".entry.fold input[disabled]")) return;
+  const del = e.target.closest("[data-delsub]");
+  if (del) { e.preventDefault(); return deleteSeries(del.dataset.delsub); }
   const cont = e.target.closest("[data-cont]"); if (cont) return playOnTv(cont.dataset.cont);
   const fold = e.target.closest("[data-fold]"); if (fold) return toggleFold(fold.dataset.fold);
   const tr = e.target.closest("[data-id]"); if (!tr) return;
@@ -458,6 +466,16 @@ $("bApply").onclick = async () => {
   }
   toast(`Обновлено: ${sel.length}`); await load();
 };
+const subOf = (name) => subs.find((s) => s.name === name);
+async function deleteSeries(sid) {
+  const sub = subs.find((s) => s.id === sid);
+  if (!sub) return;
+  const local = items.filter((i) => i.series === sub.name && !(i.download && i.download.remote)).length;
+  if (!confirm(`Удалить сериал «${sub.name}» из библиотеки?` + (local ? `\nСкачанные серии (${local}) тоже удалятся с диска.` : ""))) return;
+  try { await api("/api/series/remove", { id: sid, files: true }); toast("Сериал удалён"); }
+  catch (e) { toast("Не удалось: " + e.message, true); }
+  await load();
+}
 $("bDelete").onclick = async () => {
   if (!confirm(`Удалить ${selected.size} видео с диска (вместе с .json/постером/сабами)?`)) return;
   for (const id of selected) await api("/api/delete", { id });

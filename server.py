@@ -949,8 +949,23 @@ class Handler(BaseHTTPRequestHandler):
                                  data.get("description"))
                 return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
             if path == "/api/series/remove":
-                SERIES.remove(str(data["id"]))
-                return self._json({"ok": True})
+                folder = SERIES.remove(str(data["id"]))
+                if not folder:
+                    return self._err(404)
+                cancelled = GRABS.drop_series(folder)
+                removed = []
+                full = os.path.join(INPUTS, folder) if data.get("files") else None
+                if full and os.path.isdir(full) and not os.path.islink(full) and within(os.path.realpath(full), INPUTS) and os.path.realpath(full) != os.path.realpath(INPUTS):   # downloaded episodes, their .json, folder poster
+                    for root, _dirs, files in os.walk(full):
+                        for f in files:
+                            path_ = os.path.join(root, f)
+                            os.remove(path_)
+                            removed.append(os.path.relpath(path_, INPUTS))
+                            clear_progress(os.path.relpath(path_, INPUTS).replace(os.sep, "/"))
+                    prune_empty_dirs(full)
+                    if os.path.isdir(full) and not os.listdir(full):
+                        os.rmdir(full)
+                return self._json({"ok": True, "cancelled": cancelled, "removed": removed})
             if path == "/api/grab/cancel":
                 GRABS.cancel(str(data["key"]))
                 return self._json({"ok": True})
