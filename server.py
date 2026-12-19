@@ -660,23 +660,35 @@ def client_ok(addr, method, path):
     return path in TV_GET or path.startswith(TV_GET_PREFIX)
 
 def tv_open(path):
-    """Open this server's TV page in the TV's browser via the webOS API (tv.py)."""
+    """Open this server's TV page in the TV's browser (tv.py: LG or Samsung)."""
     import tv
     if not path.startswith("/"):
         path = "/" + path
     url = "http://%s:%d%s" % (local_ips()[0], PORT, path)
-    t = tv.TV()
+    t = tv.find()
     try:
         power = t.power_on()      # off or screen off: wake it first, then open the page
         if not t.ws:
             t.connect(pair_wait=30)
-        t.open_url(url)
+        opened = t.open_url(url)
     finally:
         t.close()
-    return {"ok": True, "url": url, "tv": t.host, "power": power}
+    m = re.match(r"/(?:\?[^#]*)?#play/([^@]+)", path)
+    if not opened and m:   # the TV only brought its browser up: start the video once our page is there
+        threading.Thread(target=play_when_online, args=(unquote(m.group(1)),), daemon=True).start()
+    return {"ok": True, "url": url, "tv": t.host, "power": power, "opened": opened}
 
 
-BROWSER_APP = "com.webos.app.browser"
+def play_when_online(item_id, wait=30):
+    asked = time.time()
+    while time.time() - asked < wait:
+        tv = REMOTE.status()["tv"]
+        if tv and tv["at"] > asked:
+            time.sleep(2)   # the page ignores the command it finds on its first poll
+            return REMOTE.push({"cmd": "play", "id": item_id})
+        time.sleep(0.5)
+
+
 FS_KEY = os.environ.get("HPLAYER_FS_KEY", "ENTER")   # the LG browser counts only OK as a user action; the page
                                                       # swallows OK while not fullscreen (see web/index.html)
 
@@ -686,6 +698,8 @@ def tv_fullscreen(since, wait=30):
     press. Once the freshly opened page reports in, press a key for the viewer (via the webOS input
     socket that counts as a real key press) unless the page is fullscreen already."""
     import tv
+    if "button" not in tv.find().features:   # this TV has no way to press a key for the viewer
+        return
     deadline = time.time() + wait
     while time.time() < deadline:
         time.sleep(1)
@@ -694,14 +708,13 @@ def tv_fullscreen(since, wait=30):
             continue
         if st.get("fs"):
             return
-        t = tv.TV()
+        t = tv.find()
         try:
             t.connect(pair_wait=5)
             # Never press blind: on webOS's own screens OK accepts whatever dialog is up (a firmware
             # update prompt got accepted that way once). Only when the browser is in front.
-            app = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
-            if app != BROWSER_APP:
-                print("hplayer: not pressing %s for fullscreen: %s is on screen, not the browser" % (FS_KEY, app))
+            if not t.browser_in_front():
+                print("hplayer: not pressing %s for fullscreen: the browser is not on screen" % FS_KEY)
                 continue
             t.button(FS_KEY)
         except Exception as e:
@@ -720,10 +733,10 @@ def tv_play(item_id):
     if page_live:
         import tv
         try:
-            t = tv.TV()
+            t = tv.find()
             try:
                 t.connect(pair_wait=5)
-                page_live = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId") == BROWSER_APP
+                page_live = t.browser_in_front()
             finally:
                 t.close()
         except Exception as e:   # TV API unreachable: trust the page
@@ -740,10 +753,10 @@ def tv_keep_front(url, wait=25):
     deadline = time.time() + wait
     while time.time() < deadline:
         time.sleep(4)
-        t = tv.TV()
+        t = tv.find()
         try:
             t.connect(pair_wait=5)
-            if t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId") == BROWSER_APP:
+            if t.browser_in_front():
                 return
             print("hplayer: TV put its home screen over the player, opening it again")
             t.open_url(url)
@@ -777,10 +790,10 @@ def resume_path():
 
 def tv_button_fire(app):
     import tv
-    t = tv.TV()
+    t = tv.find()
     try:
         t.connect(pair_wait=5)
-        t.request("ssap://system.launcher/close", {"id": app})
+        t.close_app(app)
     except Exception:
         pass
     finally:
@@ -795,20 +808,20 @@ def tv_button_loop():
     if not TV_BUTTON_APP:
         return
     import tv
-    if not tv.load_conf().get("client_key"):
-        return
+    if not tv.load_conf().get("key") or "apps" not in tv.find().features:
+        return   # not paired, or a TV that does not say which app is in front
     last_fired = 0.0
     while True:
         t = None
         try:
-            if not tv.reachable(tv.load_conf().get("ip") or "", timeout=2):
+            t = tv.find(timeout=5)
+            if not t.reachable(timeout=2):
+                t = None
                 time.sleep(10)
                 continue
-            t = tv.TV(timeout=5)
             t.connect(pair_wait=5)
             # the TV pushes an event when the app in front changes: nothing is sent while idle
-            for ev in t.subscribe("ssap://com.webos.applicationManager/getForegroundAppInfo"):
-                app = ev.get("appId")
+            for app in t.watch_apps():
                 if app == TV_BUTTON_APP and time.time() - last_fired > 10:
                     last_fired = time.time()
                     print("hplayer: %s opened on the TV: switching to hplayer" % app)
@@ -905,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/tv":
                 import tv
                 c = tv.load_conf()
-                return self._json({"ip": c.get("ip"), "paired": bool(c.get("client_key"))})
+                return self._json({"ip": c.get("ip"), "kind": c.get("kind"), "paired": bool(c.get("key"))})
             if path == "/api/storage":
                 return self._json(SERIES.storage(load_progress(), retention_protect()))
             if path == "/api/info":

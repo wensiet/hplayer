@@ -40,4 +40,4 @@ Do not record: implementation details that are visible in the code anyway, debug
 
 ## Verification
 
-There are no tests. After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.
+Tests: `python3 test_hplayer.py` (access rules, TV discovery; add a case when you touch those). After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.

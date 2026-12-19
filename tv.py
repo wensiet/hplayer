@@ -1,52 +1,58 @@
 #!/usr/bin/env python3
-"""Minimal LG webOS TV control (SSAP over WebSocket), stdlib only.
+"""Control the TV from the Mac, stdlib only.
 
-    python3 tv.py discover          find the TV on the LAN (SSDP)
-    python3 tv.py pair              pair (accept the prompt on the TV); key saved to state/tv.json
+One interface (class TV), one connector per brand:
+
+    LG       webOS: SSAP over WebSocket, port 3001
+    Samsung  Tizen: the "remote control" channel over WebSocket, port 8002
+
+    python3 tv.py discover          find TVs on the LAN (SSDP)
+    python3 tv.py pair [ip]         pair (accept the prompt on the TV); key saved to state/tv.json
     python3 tv.py open <url>        open a URL in the TV browser
-    python3 tv.py toast <text>      show a notification on the TV
-    python3 tv.py button <NAME>...  press remote buttons (HOME, BACK, ENTER, UP, INFO, ...)
     python3 tv.py on                turn the TV on (Wake-on-LAN) or light its screen
-    python3 tv.py info              software / system info
-    python3 tv.py screenshot [file] capture the TV screen (default state/tv.jpg)
+    python3 tv.py info              what the TV says about itself
+    python3 tv.py button <NAME>...  press remote buttons (HOME, BACK, ENTER, UP, INFO, ...) (LG)
+    python3 tv.py toast <text>      show a notification on the TV (LG)
+    python3 tv.py screenshot [file] capture the TV screen (LG, default state/tv.jpg)
 """
 
 import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import ssl
 import struct
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CONF = os.path.join(ROOT, "state", "tv.json")
-
-PERMISSIONS = [
-    "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE", "TEST_OPEN", "TEST_PROTECTED",
-    "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_JOYSTICK", "CONTROL_INPUT_MEDIA_RECORDING",
-    "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_INPUT_TV", "CONTROL_POWER", "READ_APP_STATUS",
-    "READ_CURRENT_CHANNEL", "READ_INPUT_DEVICE_LIST", "READ_NETWORK_STATE", "READ_RUNNING_APPS",
-    "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST", "READ_POWER_STATE", "READ_COUNTRY_INFO",
-    "READ_INSTALLED_APPS", "CONTROL_MOUSE_AND_KEYBOARD", "CONTROL_INPUT_TEXT",
-]
+CONF = os.path.join(ROOT, "state", "tv.json")   # {kind, ip, key, cert_sha256, macs} of the paired TV
 
 
 def load_conf():
     try:
         with open(CONF, encoding="utf-8") as f:
-            return json.load(f)
+            conf = json.load(f)
     except (OSError, ValueError):
         return {}
+    if "client_key" in conf:   # a file from before there were connectors: an LG
+        conf["key"] = conf.pop("client_key")
+    if conf.get("ip"):
+        conf.setdefault("kind", "lg")
+    return conf
 
 
 def save_conf(conf):
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF, "w", encoding="utf-8") as f:
-        json.dump(conf, f, indent=2)
+    tmp = CONF + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(conf, f, indent=2)   # holds the pairing key: readable by the owner only
+    os.replace(tmp, CONF)
 
 
 def wol(macs, ip=None):
@@ -69,7 +75,7 @@ def wol(macs, ip=None):
         s.close()
 
 
-def reachable(host, port=3001, timeout=1.0):
+def reachable(host, port, timeout=1.0):
     try:
         socket.create_connection((host, port), timeout=timeout).close()
         return True
@@ -77,46 +83,20 @@ def reachable(host, port=3001, timeout=1.0):
         return False
 
 
-def discover(timeout=3.0):
-    msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
-           "ST: urn:lge-com:service:webos-second-screen:1\r\n\r\n").encode()
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-    s.settimeout(0.5)
-    found = []
-    try:
-        for _ in range(2):
-            s.sendto(msg, ("239.255.255.250", 1900))
-        end = time.time() + timeout
-        while time.time() < end:
-            try:
-                data, addr = s.recvfrom(4096)
-            except socket.timeout:
-                continue
-            if b"webos-second-screen" in data and addr[0] not in found:
-                found.append(addr[0])
-    finally:
-        s.close()
-    return found
-
-
 class WS:
-    """Just enough of a WebSocket client for SSAP (text frames, client masking)."""
+    """Just enough of a WebSocket client (text frames, client masking) for both TVs."""
 
-    def __init__(self, host, secure=True, timeout=10, port=None, path="/"):
-        port = port or (3001 if secure else 3000)
-        raw = socket.create_connection((host, port), timeout=timeout)
+    def __init__(self, host, port, path="/", timeout=10, secure=True):
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.fingerprint = None
         if secure:
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
-            # The TV only has a self-signed cert, so CA verification is impossible.
-            # Instead we pin its certificate fingerprint on first use (see TV.connect).
+            # TVs only have a self-signed cert, so CA verification is impossible.
+            # Instead its fingerprint is pinned on first use (see TV.connect).
             ctx.verify_mode = ssl.CERT_NONE
-            raw = ctx.wrap_socket(raw, server_hostname=host)
-            self.fingerprint = hashlib.sha256(raw.getpeercert(binary_form=True) or b"").hexdigest()
-        else:
-            self.fingerprint = None
-        self.sock = raw
+            self.sock = ctx.wrap_socket(self.sock, server_hostname=host)
+            self.fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True) or b"").hexdigest()
         key = base64.b64encode(os.urandom(16)).decode()
         req = ("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n") % (path, host, port, key)
@@ -140,9 +120,14 @@ class WS:
         out, self.buf = self.buf[:n], self.buf[n:]
         return out
 
-    def send(self, text):
-        data = text.encode()
-        hdr = bytearray([0x81])
+    def send(self, obj):
+        self.send_text(json.dumps(obj))
+
+    def send_text(self, text):
+        self._frame(0x1, text.encode())
+
+    def _frame(self, op, data):
+        hdr = bytearray([0x80 | op])
         n = len(data)
         if n < 126:
             hdr.append(0x80 | n)
@@ -154,9 +139,13 @@ class WS:
         hdr += mask
         self.sock.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
-    def recv(self):
+    def recv(self, deadline=None):
+        """The next JSON message. socket.timeout after `deadline`: a TV that only pings never trips
+        the socket's own timeout."""
         msg = b""
         while True:
+            if deadline and time.time() > deadline:
+                raise socket.timeout("no answer from the TV")
             b1, b2 = self._recv_exact(2)
             op, n = b1 & 0x0F, b2 & 0x7F
             if n == 126:
@@ -169,12 +158,12 @@ class WS:
                 payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
             if op == 0x8:
                 raise ConnectionError("closed by TV")
-            if op == 0x9:  # ping -> pong
-                self.sock.sendall(bytes([0x8A, 0x80]) + os.urandom(4))
+            if op == 0x9:  # ping -> pong with the same payload (a Samsung TV hangs up on any other)
+                self._frame(0xA, payload)
                 continue
             msg += payload
             if b1 & 0x80:
-                return msg.decode(errors="replace")
+                return json.loads(msg.decode(errors="replace"))
 
     def close(self):
         try:
@@ -183,75 +172,91 @@ class WS:
             pass
 
 
+# --------------------------------------------------------------------------- the interface
+
 class TV:
-    def __init__(self, host=None, timeout=10):
-        self.conf = load_conf()
-        self.host = host or self.conf.get("ip")
-        if not self.host:
-            ips = discover()
-            if not ips:
-                raise RuntimeError("TV not found on the network")
-            self.host = ips[0]
-        self.timeout = timeout
-        self.ws = None
-        self.n = 0
+    """What hplayer needs from a TV: connect() (pairing on first use), power_on(), open_url(),
+    browser_in_front(), close().
+
+    A connector sets `kind`, `name`, `ssdp_st` and `port` and implements claims(), _register(),
+    open_url() and browser_in_front(). The address, the pairing key, the pinned certificate and the
+    MACs for Wake-on-LAN (state/tv.json) are handled here, the same way for every brand.
+    What only some TVs can do is named in `features`: "button" (button() presses remote keys),
+    "apps" (watch_apps() yields the app in front whenever it changes, close_app() closes one).
+    To add a brand: subclass and list it in KINDS."""
+
+    kind = name = ssdp_st = ""
+    port = 0
+    features = ()
+    wake_hint = ""   # where the TV's "wake over the network" switch is
+
+    @staticmethod
+    def claims(reply):
+        """Is this (lowercased) SSDP reply from one of our TVs?"""
+        raise NotImplementedError
+
+    def __init__(self, host, timeout=10):
+        self.host, self.timeout, self.ws = host, timeout, None
+        conf = load_conf()
+        self.conf = conf if conf.get("ip") == host and conf.get("kind") == self.kind else {}
+        self.key = self.conf.get("key")
+
+    @property
+    def path(self):
+        return "/"
+
+    def reachable(self, timeout=1.0):
+        return reachable(self.host, self.port, timeout)
 
     def connect(self, pair_wait=60):
-        self.ws = WS(self.host, secure=True, timeout=self.timeout)
-        pinned = self.conf.get("cert_sha256") if self.conf.get("ip") == self.host else None
+        self.ws = WS(self.host, self.port, self.path, timeout=self.timeout)
+        pinned = self.conf.get("cert_sha256")
         if pinned and pinned != self.ws.fingerprint:
-            self.ws.close()
+            self.close()
             raise RuntimeError("TV certificate changed (pinned %s..., got %s...). If the TV was reset, "
                                "delete state/tv.json and pair again." % (pinned[:12], self.ws.fingerprint[:12]))
-        payload = {"forcePairing": False, "pairingType": "PROMPT",
-                   "manifest": {"manifestVersion": 1, "appVersion": "1.0", "permissions": PERMISSIONS}}
-        key = self.conf.get("client_key") if self.conf.get("ip") == self.host else None
-        if key:
-            payload["client-key"] = key
-        self.ws.send(json.dumps({"type": "register", "id": "reg0", "payload": payload}))
-        self.ws.sock.settimeout(pair_wait)
-        while True:
-            msg = json.loads(self.ws.recv())
-            if msg.get("type") == "registered":
-                new_key = msg.get("payload", {}).get("client-key")
-                if new_key and (new_key != key or self.conf.get("ip") != self.host):
-                    self.conf.update(ip=self.host, client_key=new_key, cert_sha256=self.ws.fingerprint)
-                    save_conf(self.conf)
-                self.ws.sock.settimeout(self.timeout)
-                self._remember_macs()
-                return self
-            if msg.get("type") == "error":
-                raise RuntimeError("register: %s" % msg.get("error"))
-            # "response" with pairingType PROMPT -> waiting for the user to accept on the TV
-
-    def _remember_macs(self):
-        """MAC addresses for Wake-on-LAN, learned while the TV is on."""
-        if self.conf.get("macs"):
-            return
+        self.ws.sock.settimeout(pair_wait)   # a new device: the user has to accept a prompt on the TV
         try:
-            info = self.request("ssap://com.webos.service.connectionmanager/getinfo")
-        except (RuntimeError, OSError, ValueError):
-            return
-        macs = [m for m in ((info.get(k) or {}).get("macAddress") for k in ("wifiInfo", "wiredInfo")) if m]
-        if macs:
-            self.conf["macs"] = macs
+            key = self._register() or self.key
+        except socket.timeout:
+            self.close()
+            raise RuntimeError("no answer from the TV: accept the prompt on its screen and try again")
+        self.ws.sock.settimeout(self.timeout)
+        if key != self.key or not self.conf:
+            self.key = key
+            self.conf.update(kind=self.kind, ip=self.host, key=key, cert_sha256=self.ws.fingerprint)
             save_conf(self.conf)
+        if not self.conf.get("macs"):   # for Wake-on-LAN: can only be learned while the TV is on
+            try:
+                macs = [m for m in self._macs() if m]
+            except (RuntimeError, OSError, ValueError):
+                macs = []
+            if macs:
+                self.conf["macs"] = macs
+                save_conf(self.conf)
+        return self
+
+    def _register(self):
+        """Introduce ourselves with self.key (None: not paired yet). Returns the key the TV gave us."""
+        raise NotImplementedError
+
+    def _macs(self):
+        return []
+
+    def _screen(self):
+        """Called on a TV that answers: "on", "screen" (the screen was dark, lit now) or "standby"
+        (answers, but has to be woken like a TV that is off)."""
+        return "on"
 
     def power_on(self, wait=30):
         """Make sure the TV is on with the screen lit: wake it over the LAN if it is off, light the
         screen if it is in 'screen off' mode. Returns what was done: "on", "woke" or "screen"."""
-        if reachable(self.host):
+        if self.reachable():
             self.connect(pair_wait=5)
-            try:
-                state = self.request("ssap://com.webos.service.tvpower/power/getPowerState").get("state")
-            except RuntimeError:
-                state = "Active"
-            if state in ("Screen Off", "Screen Saver"):
-                self.request("ssap://com.webos.service.tvpower/power/turnOnScreen", {"standbyMode": "active"})
-                return "screen"
-            if state == "Active":
-                return "on"
-            self.close()   # "Active Standby" etc.: wake it like a TV that is off
+            state = self._screen()
+            if state != "standby":
+                return state
+            self.close()
         macs = self.conf.get("macs")
         if not macs:
             raise RuntimeError("TV is off and its MAC address is unknown: turn it on once with the remote "
@@ -259,19 +264,92 @@ class TV:
         deadline = time.time() + wait
         while time.time() < deadline:
             wol(macs, self.host)
-            if reachable(self.host, timeout=2):
-                time.sleep(3)   # the SSAP service is up a moment after the port opens
+            if self.reachable(timeout=2):
+                time.sleep(3)   # the TV's service is up a moment after the port opens
                 self.connect(pair_wait=5)
                 return "woke"
-        raise RuntimeError("TV did not wake up in %d s. Is 'Turn on via Wi-Fi' enabled on the TV? "
-                           "(Settings > General > Devices > TV Management / External Devices)" % wait)
+        raise RuntimeError("TV did not wake up in %d s. Is waking over the network enabled on the TV? %s"
+                           % (wait, self.wake_hint))
+
+    def open_url(self, url):
+        """Show `url` in the TV's browser. False: the browser is up, but it could not be given the URL."""
+        raise NotImplementedError
+
+    def browser_in_front(self):
+        """Is the TV's browser what the viewer sees right now?"""
+        raise NotImplementedError
+
+    def info(self):
+        raise NotImplementedError
+
+    def _unsupported(self, *_args):
+        raise RuntimeError("a %s TV can't do this" % self.name)
+
+    button = watch_apps = close_app = toast = screenshot = _unsupported
+
+    def close(self):
+        if self.ws:
+            self.ws.close()
+
+
+# --------------------------------------------------------------------------- LG (webOS)
+
+LG_PERMISSIONS = [
+    "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE", "TEST_OPEN", "TEST_PROTECTED",
+    "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_JOYSTICK", "CONTROL_INPUT_MEDIA_RECORDING",
+    "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_INPUT_TV", "CONTROL_POWER", "READ_APP_STATUS",
+    "READ_CURRENT_CHANNEL", "READ_INPUT_DEVICE_LIST", "READ_NETWORK_STATE", "READ_RUNNING_APPS",
+    "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST", "READ_POWER_STATE", "READ_COUNTRY_INFO",
+    "READ_INSTALLED_APPS", "CONTROL_MOUSE_AND_KEYBOARD", "CONTROL_INPUT_TEXT",
+]
+LG_BROWSER = "com.webos.app.browser"
+
+
+class LG(TV):
+    kind, name, port = "lg", "LG", 3001
+    ssdp_st = "urn:lge-com:service:webos-second-screen:1"
+    features = ("button", "apps")
+    wake_hint = ("'Turn on via Wi-Fi': Settings > General > Devices > TV Management "
+                 "(older webOS: Settings > General > External Devices)")
+
+    @staticmethod
+    def claims(reply):
+        return "webos-second-screen" in reply
+
+    def _register(self):
+        payload = {"forcePairing": False, "pairingType": "PROMPT",
+                   "manifest": {"manifestVersion": 1, "appVersion": "1.0", "permissions": LG_PERMISSIONS}}
+        if self.key:
+            payload["client-key"] = self.key
+        self.ws.send({"type": "register", "id": "reg0", "payload": payload})
+        while True:
+            msg = self.ws.recv()
+            if msg.get("type") == "registered":
+                return msg.get("payload", {}).get("client-key")
+            if msg.get("type") == "error":
+                raise RuntimeError("register: %s" % msg.get("error"))
+            # "response" with pairingType PROMPT -> waiting for the user to accept on the TV
+
+    n = 0
+
+    def request(self, uri, payload=None):
+        self.n += 1
+        rid = "r%d" % self.n
+        self.ws.send({"type": "request", "id": rid, "uri": uri, "payload": payload or {}})
+        while True:
+            msg = self.ws.recv()
+            if msg.get("id") != rid:
+                continue
+            if msg.get("type") == "error":
+                raise RuntimeError("%s: %s" % (uri, msg.get("error")))
+            return msg.get("payload", {})
 
     def subscribe(self, uri, payload=None):
         """Yield every payload the TV pushes for a subscription (e.g. foreground app changes). Blocks
         between events with no traffic at all; ends with ConnectionError when the TV goes away."""
         self.n += 1
         rid = "s%d" % self.n
-        self.ws.send(json.dumps({"type": "subscribe", "id": rid, "uri": uri, "payload": payload or {}}))
+        self.ws.send({"type": "subscribe", "id": rid, "uri": uri, "payload": payload or {}})
         sock = self.ws.sock
         sock.settimeout(None)
         # a TV switched off just vanishes: let the OS probe the idle connection (one tiny packet per
@@ -284,43 +362,63 @@ class TV:
                 except OSError:
                     pass
         while True:
-            msg = json.loads(self.ws.recv())
+            msg = self.ws.recv()
             if msg.get("id") != rid:
                 continue
             if msg.get("type") == "error":
                 raise RuntimeError("%s: %s" % (uri, msg.get("error")))
             yield msg.get("payload", {})
 
-    def request(self, uri, payload=None):
-        self.n += 1
-        rid = "r%d" % self.n
-        self.ws.send(json.dumps({"type": "request", "id": rid, "uri": uri, "payload": payload or {}}))
-        while True:
-            msg = json.loads(self.ws.recv())
-            if msg.get("id") != rid:
-                continue
-            if msg.get("type") == "error":
-                raise RuntimeError("%s: %s" % (uri, msg.get("error")))
-            return msg.get("payload", {})
+    def _macs(self):
+        info = self.request("ssap://com.webos.service.connectionmanager/getinfo")
+        return [(info.get(k) or {}).get("macAddress") for k in ("wifiInfo", "wiredInfo")]
+
+    def _screen(self):
+        try:
+            state = self.request("ssap://com.webos.service.tvpower/power/getPowerState").get("state")
+        except RuntimeError:
+            state = "Active"
+        if state in ("Screen Off", "Screen Saver"):
+            self.request("ssap://com.webos.service.tvpower/power/turnOnScreen", {"standbyMode": "active"})
+            return "screen"
+        return "on" if state == "Active" else "standby"   # "Active Standby" etc.
 
     def open_url(self, url):
-        return self.request("ssap://system.launcher/open", {"target": url})
+        self.request("ssap://system.launcher/open", {"target": url})
+        return True
+
+    def foreground_app(self):
+        return self.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
+
+    def browser_in_front(self):
+        return self.foreground_app() == LG_BROWSER
+
+    def watch_apps(self):
+        for event in self.subscribe("ssap://com.webos.applicationManager/getForegroundAppInfo"):
+            yield event.get("appId")
+
+    def close_app(self, app):
+        return self.request("ssap://system.launcher/close", {"id": app})
 
     def button(self, *names):
         """Press remote buttons (HOME, BACK, ENTER, UP, INFO, RED, ...) through the pointer input socket.
         To a web page these are real key presses, i.e. user actions (fullscreen is allowed).
         Careful: they go to whatever is on screen. On webOS's own screens ENTER accepts dialogs
-        (a firmware update prompt, for one), so check getForegroundAppInfo before pressing."""
+        (a firmware update prompt, for one), so check browser_in_front() before pressing."""
         u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
-        ws = WS(u.hostname, secure=u.scheme == "wss", timeout=self.timeout, port=u.port, path=u.path)
+        ws = WS(u.hostname, u.port or (3001 if u.scheme == "wss" else 3000), u.path,
+                timeout=self.timeout, secure=u.scheme == "wss")
         try:
             if ws.fingerprint and self.conf.get("cert_sha256") and ws.fingerprint != self.conf["cert_sha256"]:
                 raise RuntimeError("TV certificate changed on the input socket")
             for n in names:
-                ws.send("type:button\nname:%s\n\n" % n)
+                ws.send_text("type:button\nname:%s\n\n" % n)
                 time.sleep(0.15)
         finally:
             ws.close()
+
+    def info(self):
+        return self.request("ssap://com.webos.service.update/getCurrentSWInformation")
 
     def toast(self, text):
         return self.request("ssap://system.notifications/createToast", {"message": text})
@@ -351,9 +449,121 @@ class TV:
             f.write(body)
         return dest
 
-    def close(self):
-        if self.ws:
-            self.ws.close()
+
+# --------------------------------------------------------------------------- Samsung (Tizen)
+
+SAMSUNG_BROWSERS = ("org.tizen.browser", "3202010022079")   # built into older TVs / the "Browser" app of newer ones
+
+
+class Samsung(TV):
+    kind, name, port = "samsung", "Samsung", 8002
+    ssdp_st = "urn:dial-multiscreen-org:service:dial:1"   # DIAL: other brands answer it too, see claims()
+    wake_hint = "'Power On with Mobile' in the TV's network settings"
+
+    @staticmethod
+    def claims(reply):
+        return "dial-multiscreen" in reply and bool(re.search(r"^server:.*samsung", reply, re.M))
+
+    @property
+    def path(self):
+        # the token goes into the URL; without one the TV asks the user to allow "hplayer"
+        q = {"name": base64.b64encode(b"hplayer").decode()}
+        if self.key:
+            q["token"] = self.key
+        return "/api/v2/channels/samsung.remote.control?" + urllib.parse.urlencode(q)
+
+    def _register(self):
+        while True:   # the TV speaks first
+            msg = self.ws.recv()
+            event = msg.get("event")
+            if event == "ms.channel.connect":
+                return (msg.get("data") or {}).get("token")
+            if event in ("ms.channel.unauthorized", "ms.channel.timeOut"):
+                raise RuntimeError("the TV refused the connection (%s): allow \"hplayer\" in its "
+                                   "Device Connection Manager and try again" % event)
+
+    def _rest(self, path, method="GET"):
+        """The TV's plain-HTTP API (no pairing needed): parsed JSON, or None on 404."""
+        req = urllib.request.Request("http://%s:8001/api/v2/%s" % (self.host, path),
+                                     data=b"" if method == "POST" else None, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    def _macs(self):
+        return [self.info().get("wifiMac")]
+
+    def open_url(self, url):
+        """Older TVs take the URL with the launch message. Newer ones (seen on a 2023 CU7 series) ignore
+        that message and can only bring their browser up, on its home page or the page it was left
+        on: returns False then, and the hplayer page has to be the browser's home page."""
+        self.ws.send({"method": "ms.channel.emit", "params": {"event": "ed.apps.launch", "to": "host", "data": {
+            "appId": SAMSUNG_BROWSERS[0], "action_type": "NATIVE_LAUNCH", "metaTag": url}}})
+        try:
+            deadline = time.time() + 3
+            while True:
+                msg = self.ws.recv(deadline)
+                if msg.get("event") == "ed.apps.launch":
+                    return True
+                if msg.get("event") == "ms.error":
+                    break
+        except socket.timeout:
+            pass
+        for app in SAMSUNG_BROWSERS:
+            if self._rest("applications/" + app, "POST") is not None:
+                return False
+        raise RuntimeError("no browser app on the TV")
+
+    def browser_in_front(self):
+        return any((self._rest("applications/" + app) or {}).get("visible") for app in SAMSUNG_BROWSERS)
+
+    def info(self):
+        return (self._rest("") or {}).get("device", {})
+
+
+# --------------------------------------------------------------------------- finding the TV
+
+KINDS = {c.kind: c for c in (LG, Samsung)}
+
+
+def discover(timeout=3.0):
+    """[(kind, ip)] of the TVs on the LAN: an SSDP search for every connector's service."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    s.settimeout(0.5)
+    found = []
+    try:
+        for cls in list(KINDS.values()) * 2:
+            s.sendto(("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+                      "ST: %s\r\n\r\n" % cls.ssdp_st).encode(), ("239.255.255.250", 1900))
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                data, addr = s.recvfrom(4096)
+            except socket.timeout:
+                continue
+            reply = data.decode("latin-1").lower()
+            for cls in KINDS.values():
+                if cls.claims(reply) and (cls.kind, addr[0]) not in found:
+                    found.append((cls.kind, addr[0]))
+    finally:
+        s.close()
+    return found
+
+
+def find(host=None, timeout=10):
+    """The TV to talk to: the paired one, else the first one on the network (or the one at `host`)."""
+    conf = load_conf()
+    if conf.get("ip") and host in (None, conf["ip"]):
+        return KINDS[conf["kind"]](conf["ip"], timeout)
+    hit = next(((kind, ip) for kind, ip in discover() if host in (None, ip)), None)
+    if not hit:
+        raise RuntimeError("TV not found on the network")
+    return KINDS[hit[0]](hit[1], timeout)
 
 
 def main(argv):
@@ -362,39 +572,44 @@ def main(argv):
         return 0
     cmd = argv[0]
     if cmd == "discover":
-        ips = discover()
-        print("\n".join(ips) if ips else "not found")
-        return 0 if ips else 1
-    if cmd == "on":
-        tv = TV()
+        tvs = discover()
+        print("\n".join("%s %s" % (KINDS[kind].name, ip) for kind, ip in tvs) if tvs else "not found")
+        return 0 if tvs else 1
+    if cmd not in ("pair", "open", "on", "info", "button", "toast", "screenshot"):
+        print("unknown command")
+        return 1
+    try:
+        tv = find(argv[1] if cmd == "pair" and len(argv) > 1 else None)
+        if cmd == "on":
+            try:
+                print({"on": "already on", "woke": "woke up", "screen": "screen turned on"}[tv.power_on()])
+            finally:
+                tv.close()
+            return 0
+        print("TV: %s %s%s" % (tv.name, tv.host, "" if tv.key else "  (look at the TV and accept the prompt)"))
+        if cmd == "open":
+            tv.power_on()          # off: wake it first
+        else:
+            tv.connect()
         try:
-            print({"on": "already on", "woke": "woke up", "screen": "screen turned on"}[tv.power_on()])
+            if cmd == "pair":
+                print("paired, key saved to", os.path.relpath(CONF, ROOT))
+            elif cmd == "open":
+                print("opened" if tv.open_url(argv[1]) else "the TV browser is up, but this TV does not take a URL: "
+                      "make %s its home page (once, with the TV remote)" % argv[1])
+            elif cmd == "info":
+                print(json.dumps(tv.info(), indent=2, ensure_ascii=False))
+            elif cmd == "button":
+                tv.button(*[a.upper() for a in argv[1:]])
+            elif cmd == "toast":
+                print(tv.toast(" ".join(argv[1:])))
+            elif cmd == "screenshot":
+                print(tv.screenshot(argv[1] if len(argv) > 1 else os.path.join(ROOT, "state", "tv.jpg")))
         finally:
             tv.close()
-        return 0
-    tv = TV()
-    print("TV: %s%s" % (tv.host, "" if tv.conf.get("client_key") else "  (look at the TV and accept the prompt)"))
-    if cmd == "open":
-        tv.power_on()          # off: wake it first
-    else:
-        tv.connect()
-    try:
-        if cmd == "pair":
-            print("paired, key saved to", os.path.relpath(CONF, ROOT))
-        elif cmd == "open":
-            print(tv.open_url(argv[1]))
-        elif cmd == "button":
-            tv.button(*[a.upper() for a in argv[1:]])
-        elif cmd == "toast":
-            print(tv.toast(" ".join(argv[1:])))
-        elif cmd == "screenshot":
-            print(tv.screenshot(argv[1] if len(argv) > 1 else os.path.join(ROOT, "state", "tv.jpg")))
-        elif cmd == "info":
-            print(json.dumps(tv.request("ssap://com.webos.service.update/getCurrentSWInformation"), indent=2))
-        else:
-            print("unknown command"); return 1
-    finally:
-        tv.close()
+    except (OSError, RuntimeError) as e:
+        print("error:", e)
+        return 1
     return 0
 
 

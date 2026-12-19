@@ -7,7 +7,7 @@
 #   ./hplayer status     is it running + URLs
 #   ./hplayer logs       follow the background log
 #   ./hplayer admin      open the admin page in the Mac browser
-#   ./hplayer tv         open the player in the TV browser (webOS API; pair once: ./hplayer tv pair)
+#   ./hplayer tv         open the player in the TV browser (LG or Samsung; pair once: ./hplayer tv pair)
 #   ./hplayer tv on      turn the TV on (Wake-on-LAN) or light its screen
 # Env: HPLAYER_PORT (default 8080), HPLAYER_INPUTS (default ./inputs)
 set -euo pipefail
