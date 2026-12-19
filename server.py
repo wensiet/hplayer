@@ -662,7 +662,8 @@ def tv_open(path):
 
 
 BROWSER_APP = "com.webos.app.browser"
-FS_KEY = os.environ.get("HPLAYER_FS_KEY", "BLUE")   # a remote key the TV page ignores; it only makes fullscreen allowed
+FS_KEY = os.environ.get("HPLAYER_FS_KEY", "ENTER")   # the LG browser counts only OK as a user action; the page
+                                                      # swallows OK while not fullscreen (see web/index.html)
 
 
 def tv_fullscreen(since, wait=20):

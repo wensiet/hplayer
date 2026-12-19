@@ -385,8 +385,13 @@
   // ---------------------------------------------------------------- fullscreen (hides the LG browser bar)
   // Browsers only allow it in response to a user action, so the first remote key / click turns it on.
   function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  // The input that turns fullscreen on does nothing else (on webOS OK also becomes a click): the
+  // server presses OK for the viewer right after opening the page, and that must not open anything.
+  var fsAskedAt = 0;
+  function fsJustAsked() { return Date.now() - fsAskedAt < 800; }
   function goFullscreen() {
     if (isFullscreen()) return;
+    fsAskedAt = Date.now();
     var el = document.documentElement;
     try {
       var r = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null;
@@ -397,6 +402,7 @@
   document.addEventListener("click", goFullscreen, true);
 
   document.addEventListener("click", function (e) {
+    if (fsJustAsked()) return;   // see goFullscreen
     var el = e.target;
     while (el && el !== document && !(el.className && /(^| )f( |$)/.test(el.className))) el = el.parentNode;
     if (el && el !== document) activate(el);
@@ -641,6 +647,7 @@
 
   document.addEventListener("keydown", function (e) {
     var k = e.keyCode, handled = true;
+    if (k === K.OK && fsJustAsked()) { e.preventDefault(); return; }   // see goFullscreen
     if (k === K.BACK || k === K.BKSP || k === K.ESC) {
       if (view === "player" && nextTimer) hideNext(); else back();
     } else if (view === "player") {
