@@ -1,0 +1,65 @@
+"""python3 test_hplayer.py"""
+import json
+import os
+import tempfile
+import unittest
+
+import server
+import tv
+
+
+class ClientOk(unittest.TestCase):
+    def test_loopback_manages(self):
+        for method, path in (("GET", "/admin"), ("POST", "/api/delete"), ("POST", "/api/grab")):
+            self.assertTrue(server.client_ok("127.0.0.1", method, path))
+
+    def test_lan_only_watches(self):
+        lan = "192.168.0.50"
+        for method, path in (("GET", "/"), ("GET", "/api/library"), ("GET", "/media/Show/a.mp4"),
+                             ("GET", "/file/a.jpg"), ("GET", "/subs/a.srt"), ("GET", "/api/remote/poll"),
+                             ("POST", "/api/progress"), ("POST", "/api/remote/status")):
+            self.assertTrue(server.client_ok(lan, method, path), path)
+        for method, path in (("GET", "/admin"), ("GET", "/api/downloads"), ("GET", "/api/info"),
+                             ("GET", "/api/remote/status"), ("GET", "/static/admin.html"),
+                             ("POST", "/api/grab"), ("POST", "/api/delete"), ("POST", "/api/upload"),
+                             ("POST", "/api/import"), ("POST", "/api/series/add"), ("POST", "/api/tv/open"),
+                             ("POST", "/api/library"), ("POST", "/media/a.mp4")):
+            self.assertFalse(server.client_ok(lan, method, path), path)
+
+
+class Discovery(unittest.TestCase):
+    """SSDP replies as the TVs send them (lowercased, as discover() passes them on)."""
+    SAMSUNG = ("http/1.1 200 ok\r\nlocation: http://192.168.1.20:7678/nservice/\r\n"
+               "server: samsung-linux/4.1, upnp/1.0, samsung_upnp_sdk/1.0\r\n"
+               "st: urn:dial-multiscreen-org:service:dial:1\r\n\r\n")
+    LG = ("http/1.1 200 ok\r\nserver: webos/4.1.0 upnp/1.0\r\n"
+          "st: urn:lge-com:service:webos-second-screen:1\r\n\r\n")
+    OTHER_DIAL = ("http/1.1 200 ok\r\nserver: linux/3.8.13, upnp/1.0, portable sdk for upnp devices/1.6.18\r\n"
+                  "st: urn:dial-multiscreen-org:service:dial:1\r\n\r\n")
+
+    def test_each_tv_is_claimed_by_its_connector_only(self):
+        kinds = lambda reply: [k for k, cls in tv.KINDS.items() if cls.claims(reply)]
+        self.assertEqual(kinds(self.SAMSUNG), ["samsung"])
+        self.assertEqual(kinds(self.LG), ["lg"])
+        self.assertEqual(kinds(self.OTHER_DIAL), [])   # a Chromecast answers DIAL too
+
+    def test_connectors_implement_the_interface(self):
+        for cls in tv.KINDS.values():
+            for name in ("claims", "_register", "open_url", "browser_in_front", "info"):
+                self.assertIsNot(getattr(cls, name), getattr(tv.TV, name), "%s.%s" % (cls.__name__, name))
+            self.assertTrue(cls.kind and cls.name and cls.ssdp_st and cls.port)
+
+    def test_tv_json_from_before_connectors_is_a_paired_lg(self):
+        with tempfile.TemporaryDirectory() as d:
+            conf, tv.CONF = tv.CONF, os.path.join(d, "tv.json")
+            try:
+                with open(tv.CONF, "w") as f:
+                    json.dump({"ip": "192.168.1.30", "client_key": "k", "cert_sha256": "c", "macs": ["aa:bb:cc:dd:ee:ff"]}, f)
+                t = tv.find()
+                self.assertEqual((type(t), t.host, t.key, t.conf["macs"]), (tv.LG, "192.168.1.30", "k", ["aa:bb:cc:dd:ee:ff"]))
+            finally:
+                tv.CONF = conf
+
+
+if __name__ == "__main__":
+    unittest.main()

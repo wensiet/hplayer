@@ -3,7 +3,7 @@
 A home player for the TV: the Mac serves MP4 over HTTP, the TV downloads ahead and buffers (unlike AirPlay, nothing is real-time).
 Python standard library only, nothing to install.
 
-Requirements: macOS, Python 3.9+, an LG webOS TV on the same network (for `./hplayer tv`). Chrome is only needed for the extension.
+Requirements: macOS, Python 3.9+, an LG webOS or Samsung Tizen TV on the same network (for `./hplayer tv`). Chrome or Firefox is only needed for the extension.
 
 ## Installation (instructions for Claude Code / another agent)
 
@@ -22,7 +22,7 @@ What an agent needs to know (details in [AGENTS.md](AGENTS.md), decisions in [do
 - `state/` and `inputs/` stay out of git: they hold the TV key, progress, downloads and the videos themselves. Do not commit anything from there.
 - Stop only your own: `./hplayer stop`. Do not touch other servers' processes.
 - The code has no dependencies, and that is a deliberate decision. Do not add `requirements.txt` or third-party packages.
-- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (playlists of Playerjs players), `series.py` (series with lazy download), `tv.py` (LG control over SSAP), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
+- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (playlists of Playerjs players), `series.py` (series with lazy download), `tv.py` (TV control: one interface, LG and Samsung connectors), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
 
 ## Running
 
@@ -31,7 +31,7 @@ Nothing gets installed, everything lives in this folder:
     ./hplayer             # in the terminal, Ctrl+C to stop
     ./hplayer start|stop|restart|status|logs
     ./hplayer admin       # open the admin page on the Mac
-    ./hplayer tv          # open the player in the TV browser (LG webOS API)
+    ./hplayer tv          # open the player in the TV browser (LG or Samsung)
     ./hplayer tv pair     # once: pair the TV (confirm with the remote), key in state/tv.json
     ./hplayer tv on       # turn on the TV over the network (Wake-on-LAN) or turn a switched-off screen back on
     python3 tv.py button HOME   # press a remote button (HOME, BACK, ENTER, UP, BLUE, ...)
@@ -47,6 +47,12 @@ If the TV has changed its IP, delete `state/tv.json`.
 **The Rakuten TV button on the remote opens hplayer** at the episode where you stopped (while the server is running). Another app: `HPLAYER_TV_BUTTON_APP=<id>`, to turn it off: `HPLAYER_TV_BUTTON_APP=`.
 
 **Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). The TV's MAC address is remembered on the first connection, while the TV is on.
+
+## Samsung TVs, Firefox, settings
+
+- **Settings file.** Put `KEY=value` lines into `state/env` (for example `HPLAYER_PORT=8090`) and every `./hplayer` command uses them.
+- **Samsung.** `./hplayer tv pair` works the same way: allow "hplayer" on the TV screen. Newer Samsung TVs cannot be told which page to open, `./hplayer tv` only brings their browser up. Open `http://<Mac IP>:<port>` in the TV browser once and make it the browser's home page.
+- **Firefox and its forks (Zen and others).** The same `ext/` folder: `about:debugging` → "This Firefox" → "Load Temporary Add-on" → `ext/manifest.json`. A temporary add-on is gone after the browser restarts. Set `HPLAYER_BROWSER=<app name>` (for example `Zen`) in `state/env`, so that an expired series link is refreshed in the browser that has the extension. The admin page and the extension work only on the Mac that runs the server.
 
 ## Files
 

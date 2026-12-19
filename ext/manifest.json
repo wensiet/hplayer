@@ -1,10 +1,14 @@
 {
   "manifest_version": 3,
   "name": "hplayer grab",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Catches the MP4 a player on the page is playing and sends it to hplayer to download.",
   "permissions": ["webRequest", "storage", "tabs", "scripting"],
   "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "content_security_policy": { "extension_pages": "script-src 'self'" },
+  "browser_specific_settings": {
+    "gecko": { "id": "hplayer-grab@hplayer", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } }
+  },
   "action": { "default_popup": "popup.html", "default_title": "hplayer" }
 }

@@ -2,7 +2,7 @@
 
 ## What it is
 
-A home player: the Mac serves video, an LG TV (webOS) watches it in its browser. There is one user, sometimes the family. The network is a home network.
+A home player: the Mac serves video, a TV (LG webOS or Samsung Tizen) watches it in its browser. There is one user, sometimes the family. The network is a home network.
 
 ## What problem it solves
 

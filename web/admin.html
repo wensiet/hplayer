@@ -307,7 +307,7 @@ function warnsOf(it) {
   if (it.meta_error) warns.push("broken JSON: " + it.meta_error);
   const d = it.download;
   if (d && d.remote) { if (d.note) warns.push(d.note); }
-  else if (d && d.status === "expired") warns.push("download paused: the link expired, open the film in Chrome and press Play, it resumes by itself");
+  else if (d && d.status === "expired") warns.push("download paused: the link expired, open the film in the browser and press Play, it resumes by itself");
   else if (d && d.status === "error") warns.push("download stopped: " + (d.error || "error"));
   else if (d && d.note) warns.push(d.note);
   else if (d && !d.streamable) warns.push("downloading, moov at the end: it can be watched only once the download is done");

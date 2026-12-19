@@ -32,15 +32,28 @@ Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a p
 
 ## TV
 
-- LG is controlled via SSAP over WebSocket (TLS, port 3001). The pairing key and the certificate fingerprint are stored in `state/tv.json`.
+- **One interface, one connector per brand (`tv.py`).** `class TV` is what hplayer needs from a TV: `connect()` (pairing on first use), `power_on()`, `open_url()`, `browser_in_front()`, `close()`. What only some TVs can do is named in `features` (`button`: press remote keys, `apps`: tell and close the app in front), and the server asks for the feature, never for the brand. `LG` (webOS: SSAP over WebSocket, TLS, port 3001) and `Samsung` (Tizen: the remote-control channel over WebSocket, TLS, port 8002) implement it; the base class keeps the address, the pairing key, the pinned certificate and the Wake-on-LAN MACs in `state/tv.json` and wakes the TV the same way for both. Why: the server and the CLI must not care which TV is in the house, and a new brand is one subclass listed in `KINDS`.
+- **`open_url()` returns whether the TV really went to the URL.** A 2023 Samsung (CU7 series, firmware 22.43) ignores the launch message that carries a URL, has no web-app launch and does not list its browser in DIAL; all it can do is bring its browser up (REST, port 8001). The connector tries the URL first, then falls back to that and returns `False`. The server then starts the video through the poll channel once the TV page reports in. So on such a TV the hplayer page has to be the browser's home page. Not done: typing the URL with simulated remote keys, it depends on what the browser has on screen.
+- **A ping is answered with its own payload.** A Samsung TV hangs up about 20 s after a pong that does not echo the ping. LG does not care.
 - MAC addresses for Wake-on-LAN are taken from the TV itself (`connectionmanager/getinfo`) on the first connection and stored in `state/tv.json`. When the TV is off, neither SSDP nor SSAP responds, so the MAC can no longer be learned at that point.
 - The TV is found via SSDP, so the terminal needs the "Local Network" permission in macOS.
 - The TV page is written in ES5 (`var`, no arrow functions) and without libraries: the webOS browser is old.
 - **We watch the TV with a subscription, not polling.** To intercept the Rakuten button, the server subscribes to `getForegroundAppInfo` once, and the TV itself sends an event when the app changes. There is no traffic when idle. A switched-off TV is detected through TCP keepalive (the OS sends a tiny packet every 30 s, and the server does not wake up for it), then the server waits for the TV to reappear on the network and checks for that every 10 s. Measured: the server together with a running episode download uses ~0.5% of one core, and the energy impact as estimated by macOS is 0.3 (a browser with an open tab is usually 5–30). Why: the server runs all the time on a laptop, so it has to be invisible to the battery.
 - Mac→TV commands are delivered through polling (poll) from the TV page, not through push: it is simpler and works in any browser.
 
+## Extension: one code base for Chrome and Firefox
+
+- **`ext/` loads in both browsers as it is, there is no second copy and no build step.** The WebExtensions API is already the common interface. The differences fit in the manifest and one function:
+  - `background` lists both `service_worker` (Chrome) and `scripts` (Firefox has no extension service workers); each browser ignores the other key.
+  - `content_security_policy` is set explicitly: Firefox's default for Manifest V3 adds `upgrade-insecure-requests`, which turns every request to `http://localhost` into https and breaks the link to hplayer.
+  - `browser_specific_settings.gecko.id`: without a fixed id `storage.sync` does not work in a temporarily loaded Firefox add-on.
+  - `initiatorOf()` in `background.js`: Chrome names the requesting site in `initiator`, Firefox in `originUrl`. The CDN needs it as the Referer.
+  - The popup asks for access to sites when it is missing: Firefox treats host permissions as optional.
+- **The browser that refreshes an expired player link is a setting (`HPLAYER_BROWSER`, default `Google Chrome`).** The server opens the page with `open -a <app>`; it has to be the browser that has the extension, and its app name cannot be learned from a request.
+
 ## Process
 
+- **`state/env` holds this machine's settings** (`KEY=value` lines: port, browser), `./hplayer` loads it on every command. Why: a port given only to `start` made `status`, `stop` and `tv` look at the wrong one.
 - `./hplayer` — a single bash script: start/stop/status/logs. The PID and the log live in `state/`.
 - `caffeinate -i` keeps the Mac awake while the server is running.
 - Auto-deletion runs once an hour in a background thread. An error in it never brings the server down.
@@ -48,6 +61,7 @@ Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a p
 ## Security
 
 - **No login, but with an Origin check.** The server is meant for a home network, there are no accounts (see product.md). But any page open in the browser can send a POST to `localhost:8080`. So a POST is accepted only without `Origin` (curl, the old TV browser), with the server's own `Origin`, or from the extension (`chrome-extension://`). GET requests change nothing.
+- **Managing is for the Mac only (`client_ok` in `server.py`).** A loopback client gets the whole API. Any other address gets only what the TV page needs: the page itself, `/api/library`, `/media`, `/file`, `/subs`, `/api/progress` and the remote poll/status. Why: there is no login, so without this any device on the home network could delete the library, move videos out of `~/Downloads`, or make the server fetch an arbitrary URL (a loopback-only service included) and read the answer back through `/media`. The price: the admin page and the extension work only on the Mac that runs the server.
 - **An allowlist of names in `Host`** protects against DNS rebinding (a foreign domain that points to our IP). IP addresses, `localhost`, `*.local`, single-word names and names from `HPLAYER_HOSTS` (comma-separated) are accepted. Everything else gets a 403, including GET.
 - **The extension ID is not pinned.** An unpacked extension's ID depends on the folder path and is different for everyone, so any `chrome-extension://` is accepted. This is acceptable: an installed extension can make requests to localhost anyway.
 - **There is no token**, deliberately. The TV browser is opened from a bookmark, and typing a token with the remote is inconvenient. If access from outside the home is ever needed, a token is needed.
