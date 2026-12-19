@@ -283,7 +283,9 @@ class TV:
 
     def button(self, *names):
         """Press remote buttons (HOME, BACK, ENTER, UP, INFO, RED, ...) through the pointer input socket.
-        To a web page these are real key presses, i.e. user actions (fullscreen is allowed)."""
+        To a web page these are real key presses, i.e. user actions (fullscreen is allowed).
+        Careful: they go to whatever is on screen. On webOS's own screens ENTER accepts dialogs
+        (a firmware update prompt, for one), so check getForegroundAppInfo before pressing."""
         u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
         ws = WS(u.hostname, secure=u.scheme == "wss", timeout=self.timeout, port=u.port, path=u.path)
         try:

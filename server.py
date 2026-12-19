@@ -682,6 +682,12 @@ def tv_fullscreen(since, wait=30):
         t = tv.TV()
         try:
             t.connect(pair_wait=5)
+            # Never press blind: on webOS's own screens OK accepts whatever dialog is up (a firmware
+            # update prompt got accepted that way once). Only when the browser is in front.
+            app = t.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
+            if app != BROWSER_APP:
+                print("hplayer: not pressing %s for fullscreen: %s is on screen, not the browser" % (FS_KEY, app))
+                continue
             t.button(FS_KEY)
         except Exception as e:
             print("hplayer: fullscreen key press failed:", e)
