@@ -3,7 +3,9 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
+import grab
 import server
 import tv
 
@@ -61,6 +63,39 @@ class Discovery(unittest.TestCase):
                 self.assertEqual((type(t), t.host, t.key, t.conf["macs"]), (tv.LG, "192.168.1.30", "k", ["aa:bb:cc:dd:ee:ff"]))
             finally:
                 tv.CONF = conf
+
+
+class GrabOneFile(unittest.TestCase):
+    """The CDN can answer the same link with another encode; a chunk of it must not go into the file."""
+    class Resp:
+        def __init__(self, total, data):
+            self.status = 206
+            self.headers = {"Content-Range": "bytes 0-%d/%d" % (len(data) - 1, total)}
+            self.data = data
+        def read(self, n=-1):
+            b, self.data = self.data[:n], self.data[n:]
+            return b
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            pass
+
+    def job(self, total):
+        return grab.Job(mock.Mock(dir="/tmp", inputs="/tmp"), {"key": "k", "url": "u", "name": "a.mp4", "total": total})
+
+    def test_other_size_is_rejected(self):
+        job = self.job(100)
+        with mock.patch.object(grab, "_request", return_value=self.Resp(200, b"0123456789")):
+            with self.assertRaises(grab.WrongFile):
+                job._fetch(0, 9, attempts=1)
+
+    def test_same_size_and_first_chunk_of_a_new_download_are_accepted(self):
+        job = self.job(10)
+        with mock.patch.object(grab, "_request", return_value=self.Resp(10, b"0123456789")):
+            self.assertEqual(job._fetch(0, 9, attempts=1), (b"0123456789", 10))
+        fresh = self.job(None)
+        with mock.patch.object(grab, "_request", return_value=self.Resp(10, b"0123456789")):
+            self.assertEqual(fresh._fetch(0, 9, attempts=1), (b"0123456789", 10))
 
 
 if __name__ == "__main__":
