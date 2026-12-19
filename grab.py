@@ -33,6 +33,8 @@ import playlist
 CHUNK = 4 * 1024 * 1024
 WORKERS = 4
 CHUNK_DEADLINE = 90          # a chunk that trickles in slower than this is retried later
+LAG_STREAK = 3               # failures in a row = "the CDN lags": try a fresh link, tell the user
+LAG_RETRY = 120              # at most one automatic fresh link per this many seconds
 WAIT = object()              # _pick: nothing to fetch right now, but not finished
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -162,6 +164,9 @@ class Job:
         self.error = st.get("error")
         self.created = st.get("created") or time.time()
         self.source = st.get("source")               # {embed, page, data, quality, voice, season, episode}
+        self.page = st.get("page")                   # the site page the video was grabbed from
+        self.lag_since = None                        # CDN keeps failing since then (None: fine)
+        self._lag_try = 0.0
         self._resolved_at = 0.0
         n = self.nchunks
         bits = st.get("done") or ""
@@ -205,13 +210,40 @@ class Job:
         return {"key": self.key, "url": self.url, "referer": self.referer, "meta": self.meta,
                 "name": self.name, "total": self.total, "ready": self.ready, "linked": self.linked,
                 "status": self.status, "error": self.error, "created": self.created, "source": self.source,
-                "done": "".join("1" if b == 1 else "0" for b in self.done)}
+                "page": self.page, "done": "".join("1" if b == 1 else "0" for b in self.done)}
 
     def info(self):
         return {"key": self.key, "id": self.name.replace(os.sep, "/"), "title": self.meta.get("title") or self.name,
                 "status": self.status, "error": self.error, "have": self.have(), "total": self.total,
                 "speed": round(self.speed), "streamable": self.linked, "created": self.created,
-                "note": self.note, "series": bool(self.source)}
+                "note": self.note, "series": bool(self.source),
+                "lag": self.lag_since is not None and self.status == "downloading", "page": self.page_url}
+
+    @property
+    def page_url(self):
+        return self.page or (self.source or {}).get("page")
+
+    def lagging(self):
+        """The CDN keeps failing: for a series episode ask the player for a fresh link right away
+        (often another CDN node). The UIs show the page link so the user can refresh it by hand."""
+        now = time.time()
+        with self.cond:
+            if self.lag_since is None:
+                self.lag_since = now
+            if not self.source or now - self._lag_try < LAG_RETRY:
+                return
+            self._lag_try = now
+        threading.Thread(target=self.mgr.swap_link, args=(self,), daemon=True).start()
+
+    def new_url(self, url):
+        """Swap in a fresh link while downloading: stuck chunks are retried now, not after the pause."""
+        with self.cond:
+            changed = url != self.url
+            self.url = url
+            self.retry_at = {}
+            self.streak = 0
+            self.cond.notify_all()
+        return changed
 
     def save(self, force=False):
         if self.status == "cancelled":
@@ -293,6 +325,7 @@ class Job:
                 break
             self.note = "CDN не отвечает (%s), попытка %d/%d" % (str(err)[:60], attempt + 2, attempts)
             print("hplayer: grab %s: %s" % (self.key, self.note))
+            self.lagging()
             time.sleep(delay)
             delay = min(delay * 2, 30)
         raise OSError("не качается: %s" % err)
@@ -316,6 +349,7 @@ class Job:
             self.total = total
             self.done = bytearray(self.nchunks)
             self.done[0] = 1
+            self.lag_since = None
         self.save(force=True)
         self._check_ready()
 
@@ -369,6 +403,8 @@ class Job:
                         self.note = ("CDN ещё не отдаёт часть файла (так бывает в начале, пока он прогревает кэш), "
                                      "пробую дальше: кусок %d МБ, попытка %d" % (start >> 20, self.fails[i]))
                         print("hplayer: grab %s: %s" % (self.key, self.note))
+                        if self.streak >= LAG_STREAK:
+                            self.lagging()
                         if stuck:
                             raise OSError("CDN не отдаёт файл: %s" % e)
                         continue
@@ -380,6 +416,7 @@ class Job:
                     with self.cond:
                         self.done[i] = 1
                         self.streak = 0
+                        self.lag_since = None
                         self.fails.pop(i, None)
                         self.retry_at.pop(i, None)
                         if not self.fails:
@@ -511,7 +548,7 @@ class Grabber:
             raise ValueError("bad name: %r" % name)
         return name
 
-    def add(self, url, referer, meta, poster=None, source=None):
+    def add(self, url, referer, meta, poster=None, source=None, page=None):
         mp4, audio = normalize(url)
         key = key_for(mp4)
         if audio is not None and "audio" not in meta:
@@ -519,13 +556,14 @@ class Grabber:
         with self.lock:
             job = self.jobs.get(key)
             if job and job.status not in ("done", "cancelled"):
-                job.url, job.referer = mp4, referer or job.referer
+                job.new_url(mp4)
+                job.referer, job.page = referer or job.referer, page or job.page
                 if job.status in ("expired", "error"):
                     job.start()
                 return job, False
             meta = {k: v for k, v in meta.items() if v not in (None, "")}
             job = Job(self, {"key": key, "url": mp4, "referer": referer, "meta": meta,
-                             "name": self._unique_name(meta), "source": source})
+                             "name": self._unique_name(meta), "source": source, "page": page})
             self.jobs[key] = job
         if poster and isinstance(poster, str) and os.path.exists(poster):   # a file: copy it
             with open(poster, "rb") as f:
@@ -548,7 +586,9 @@ class Grabber:
         job = self.jobs.get(key)
         if not job or job.status in ("done", "cancelled"):
             return None
-        job.url, job.referer = mp4, referer or job.referer
+        if job.new_url(mp4):
+            print("hplayer: grab %s: fresh link from the browser" % job.key)
+        job.referer = referer or job.referer
         if job.status in ("expired", "error"):
             job.start()
         job.save(force=True)
@@ -706,6 +746,21 @@ class Grabber:
                             src["data"] = v["data"]
                             return playlist.mp4_url(src["embed"], v["data"], src["quality"], size)
             raise first
+
+    def swap_link(self, job):
+        """CDN lags on a series episode: a fresh link from the player, no Chrome involved."""
+        try:
+            url, _ = self._fresh_url_once(job.source)
+        except (OSError, ValueError) as e:
+            print("hplayer: grab %s: no fresh link from the player (%s)" % (job.key, e))
+            return
+        if job.new_url(url):
+            print("hplayer: grab %s: CDN lags, switched to a fresh link from the player" % job.key)
+            job.save(force=True)
+
+    def by_id(self, item_id):
+        """The job behind a library id ("Show/Show.S01E02.mp4"), if any."""
+        return next((j for j in self.jobs.values() if j.name.replace(os.sep, "/") == item_id), None)
 
     def reresolve(self, job):
         if time.time() - job._resolved_at < 60:

@@ -87,6 +87,7 @@
   .season-h { display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 44px; border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 14px; }
   .season-h small { color: var(--dim); font-weight: 400; }
   table.nested { margin-left: 24px; width: calc(100% - 24px); }
+  .laglink { color: inherit; font-weight: 600; text-decoration: underline; }
   tr.remote { opacity: .5; }
   tr.remote:hover { opacity: .85; }
   table { width: 100%; border-collapse: collapse; }
@@ -308,6 +309,12 @@ function warnsOf(it) {
   else if (d && !d.streamable) warns.push("качается, moov в конце: можно будет смотреть только после загрузки");
   return warns;
 }
+// CDN lags: a link to the site page; opening it and pressing Play hands the server a fresh link
+function lagLink(it) {
+  const d = it.download;
+  if (!d || !d.lag || !/^https?:\/\//.test(d.page || "")) return "";
+  return ` <a class="laglink" href="${esc(d.page)}" target="_blank" rel="noopener">CDN тормозит: открой страницу и нажми Play ↗</a>`;
+}
 // where a series stands: the episode watched last; if finished, the one after it
 function resumeOf(g) {
   let last = null;
@@ -331,7 +338,7 @@ function row(it, current) {
     <td class="th"><div class="thumb" style="${it.poster ? `background-image:url('${esc(it.poster)}')` : ""}">${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}</div></td>
     <td class="ep">${esc(ep(it))}</td>
     <td><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
-        <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length ? `<div class="warn">⚠ ${esc(warns.join(" · "))}</div>` : ""}</td>
+        <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</td>
     <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "просмотрено" : fmt(p.position)}</div>` : ""}</td>
     <td class="sz">${d && d.remote ? "" : size(it.size)}</td>
     <td class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</td>
@@ -353,7 +360,7 @@ function filmEntry(it) {
     <div class="ebody"><div class="etitle">${esc(it.title)}${it.subtitles ? ' <small>· CC</small>' : ""}${pillOf(d)}</div>
       <div class="emeta">${esc(bits.join(" · "))}${playingNow ? " · ▶ сейчас на ТВ" : ""}</div>
       ${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
-      ${warns.length ? `<div class="warn">⚠ ${esc(warns.join(" · "))}</div>` : ""}</div>
+      ${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</div>
     <div class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ На ТВ</button>${d && d.remote ? "" : ' <button data-edit>Изменить</button>'}</div>
   </div>`;
 }

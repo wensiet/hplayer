@@ -687,7 +687,15 @@
     else if (c.cmd === "audio") { if (c.t != null && c.t !== "") setAudio(+c.t); else cycleAudio(); }
     showOsd();
   }
-  function reportStatus() { xhr("POST", "/api/remote/status", statusPayload()); }
+  // the server says the CDN lags on what is playing: tell the viewer how to help, once a minute at most
+  var lagToldAt = 0;
+  function reportStatus() {
+    xhr("POST", "/api/remote/status", statusPayload(), function (err, data) {
+      if (err || !data || !data.lag || view !== "player" || Date.now() - lagToldAt < 60000) return;
+      lagToldAt = Date.now();
+      toast("CDN тормозит. Открой на Маке страницу фильма и нажми Play: подставлю свежую ссылку");
+    });
+  }
   function statusPayload() {
     var br = view === "player" ? bufferedAhead() : null;
     return {

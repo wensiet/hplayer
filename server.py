@@ -903,7 +903,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"seq": REMOTE.push(data)})
             if path == "/api/remote/status":
                 REMOTE.set_status(data, self.client_address[0])
-                return self._json({"ok": True})
+                job = GRABS.by_id(str(data.get("id") or "")) if data.get("view") == "player" else None
+                lag = job.info() if job else None
+                return self._json({"ok": True, "lag": {"page": lag["page"], "note": lag["note"]}
+                                   if lag and lag["lag"] else None})
             if path == "/api/import":
                 try:
                     return self._json(import_download(str(data.get("name", "")), str(data.get("folder", ""))))
@@ -967,7 +970,9 @@ class Handler(BaseHTTPRequestHandler):
                 meta[k] = _int_or_none(meta[k])
                 if meta[k] is None:
                     del meta[k]
-        job, created = GRABS.add(str(data["url"]), data.get("referer"), meta, self._poster(data))
+        page = str(data.get("page") or "")
+        page = page if page.startswith(("http://", "https://")) else None
+        job, created = GRABS.add(str(data["url"]), data.get("referer"), meta, self._poster(data), page=page)
         return self._json({"ok": True, "created": created, "job": job.info()})
 
     @staticmethod

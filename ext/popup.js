@@ -120,7 +120,7 @@ async function startGrab() {
     audio: v.audio,
   };
   try {
-    const r = await api("/api/grab", { url: q.url, referer: v.referer, meta, poster: await posterDataUrl(page.image) });
+    const r = await api("/api/grab", { url: q.url, referer: v.referer, page: tab.url, meta, poster: await posterDataUrl(page.image) });
     $("msg").textContent = r.created ? "Качается. Смотреть можно, как только появится в библиотеке (через пару секунд)." : "Уже качается, ссылку обновил.";
     loadJobs();
   } catch (e) {
