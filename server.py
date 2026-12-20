@@ -1128,14 +1128,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
-            if path == "/api/browser/page":   # Mac only: what browser_page() gets for a URL (writing a source module)
-                u = (parse_qs(urlparse(self.path).query).get("url") or [""])[0]
-                if not u.startswith(("http://", "https://")):
-                    return self._err(400, "url=")
-                try:
-                    return self._json(browser_page(u))
-                except OSError as e:
-                    return self._err(504, str(e))
             if path == "/api/sources":          # for the browser extension: how to spot the players sources know
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
