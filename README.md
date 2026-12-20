@@ -1,9 +1,45 @@
+<p align="center">
+  <img src="docs/assets/social-preview.png" alt="hplayer: a home cinema for your smart TV" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/dependencies-none-f2b84b" alt="No dependencies">
+  <img src="https://img.shields.io/badge/server-macOS-555?logo=apple&logoColor=white" alt="macOS">
+  <img src="https://img.shields.io/badge/TV-LG%20webOS%20%C2%B7%20Samsung%20Tizen-a50034" alt="LG webOS, Samsung Tizen">
+  <img src="https://img.shields.io/badge/extension-Chrome%20%C2%B7%20Firefox-4285f4" alt="Chrome, Firefox">
+</p>
+
 # hplayer
 
 A home player for the TV: the Mac serves MP4 over HTTP, the TV downloads ahead and buffers (unlike AirPlay, nothing is real-time).
 Python standard library only, nothing to install.
 
 Requirements: macOS, Python 3.9+, an LG webOS or Samsung Tizen TV on the same network (for `./hplayer tv`). Chrome or Firefox is only needed for the extension.
+
+## What it does
+
+- **Plays on the TV's own browser.** No app store, no casting: the TV opens a page served by your Mac and buffers ahead, so Wi-Fi hiccups do not stop the picture.
+- **Made for the remote.** Arrow-key navigation, ±10 s / ±1 min seeking, audio tracks and subtitles on the colour keys, "next episode" when the credits start, fullscreen by itself.
+- **Watch while it downloads.** The browser extension hands over the video a site's player is playing; the server downloads it in parallel chunks from where the TV is reading, so playback starts in seconds and seeking forward works. Series show up whole and download lazily, episode by episode.
+- **Fixes TV-hostile files on the fly.** Huge `moov` boxes and many audio tracks are rewritten into a virtual file the TV can open; nothing on disk changes.
+- **Turns the TV on for you.** Wake-on-LAN, screen-on, fullscreen, and a spare remote button that opens hplayer where you left off.
+- **Recommends what to watch next.** A rule-based engine over TMDB, your watch history and ratings; optionally an LLM picks the row, explains each choice and adds finds of its own.
+- **Cleans up after itself.** Watched episodes are removed after a while; whatever you watched still shapes the recommendations.
+
+## How it works
+
+```mermaid
+flowchart LR
+  ext["Browser extension<br/>(catches the video link)"] --> srv
+  subgraph mac["Your Mac"]
+    srv["hplayer server<br/>Python stdlib"] --- lib[("inputs/<br/>library")]
+  end
+  srv -- "HTTP + Range" --> tv["TV browser<br/>LG webOS · Samsung Tizen"]
+  srv -- "webOS / Tizen API<br/>wake, open, keys" --> tv
+  cdn["Site CDN"] -- "parallel chunks" --> srv
+  srv -. "titles only" .-> tmdb["TMDB<br/>+ optional LLM"]
+```
 
 ## Installation (instructions for Claude Code / another agent)
 

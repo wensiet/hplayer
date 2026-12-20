@@ -58,3 +58,8 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 - **Only episodes downloaded by the extension are deleted.** They can be downloaded again, so deleting them is safe.
 - Watched ones are deleted after 2 days, untouched ones after 30. If there is less than 20 GB of free space, the oldest watched ones go first. Everything is configured with the `HPLAYER_KEEP_*` and `HPLAYER_MIN_FREE_GB` variables.
 - **Never deleted**: whatever is playing on the TV right now, and the episode after it.
+
+## Look
+
+- **One accent colour, amber `#f2b84b` on graphite `#0f1114`,** on the TV page, the admin page, the icon and the banner. Why: a dark screen with one warm accent reads well from the couch, and the same colours everywhere make it feel like one product.
+- **The icon is a dark TV with a glowing amber play button** (generated with Meshy, nano-banana-pro, the user's pick of three). It is used for the extension (16–128 px), the tab icon of the TV and admin pages, the Samsung app and the README banner. Why this one: it stays readable at 16 px; the "cosy TV on a wooden stand" option turned into mush that small.

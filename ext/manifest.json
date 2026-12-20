@@ -10,5 +10,7 @@
   "browser_specific_settings": {
     "gecko": { "id": "hplayer-grab@hplayer", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } }
   },
-  "action": { "default_popup": "popup.html", "default_title": "hplayer" }
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": { "default_popup": "popup.html", "default_title": "hplayer",
+              "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" } }
 }

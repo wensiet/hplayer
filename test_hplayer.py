@@ -21,7 +21,7 @@ class ClientOk(unittest.TestCase):
         for method, path in (("GET", "/"), ("GET", "/api/library"), ("GET", "/media/Show/a.mp4"),
                              ("GET", "/file/a.jpg"), ("GET", "/subs/a.srt"), ("GET", "/api/remote/poll"),
                              ("POST", "/api/progress"), ("POST", "/api/remote/status"),
-                             ("GET", "/api/recs"), ("POST", "/api/recs/hide")):
+                             ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("GET", "/favicon.png")):
             self.assertTrue(server.client_ok(lan, method, path), path)
         for method, path in (("GET", "/admin"), ("GET", "/api/downloads"), ("GET", "/api/info"),
                              ("GET", "/api/remote/status"), ("GET", "/static/admin.html"),
