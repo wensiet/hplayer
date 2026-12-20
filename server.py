@@ -1051,6 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
                 full = self._resolve(str(data["id"]))
                 if not full:
                     return self._err(404)
+                remember_watched([str(data["id"])])
                 job = GRABS.job_for(os.path.realpath(full))
                 if job:
                     GRABS.cancel(job.key)   # removes the link and the partial file
@@ -1130,6 +1131,9 @@ class Handler(BaseHTTPRequestHandler):
                                  data.get("description"))
                 return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
             if path == "/api/series/remove":
+                sub = next((s for s in SERIES.subs if s["id"] == str(data["id"])), None)
+                if sub:
+                    remember_watched([i["id"] for i in library_items() if i.get("series") == sub["name"]])
                 folder = SERIES.remove(str(data["id"]))
                 if not folder:
                     return self._err(404)
@@ -1383,6 +1387,40 @@ def retention_loop():
 
 
 RECS = recs.Recs(STATE_DIR)
+
+
+def remember_watched(ids):
+    """Before deleting: put what was watched of these titles into the recommendations' history, so a
+    deleted film or series is still known as watched (not suggested again, still shapes the taste).
+    A whole series counts: all its episodes in the library at this moment."""
+    items, prog = library_items(), load_progress()
+    by_id = {i["id"]: i for i in items}
+    groups = {}
+    for iid in ids:
+        it = by_id.get(iid)
+        if it:
+            groups[it.get("series") or ("\0" + it["title"])] = it
+    entries = []
+    for key, it in groups.items():
+        if it.get("series"):
+            eps = [i for i in items if i.get("series") == it["series"]]
+            n, last = 0.0, 0
+            for e in eps:
+                p = prog.get(e["id"]) or {}
+                if p.get("duration"):
+                    n += 1.0 if series.is_watched(p) else min(1.0, (p.get("position") or 0) / p["duration"])
+                    last = max(last, p.get("updated") or 0)
+            if n >= 0.2:
+                entries.append({"title": it["series"], "year": it.get("year"), "media": "tv",
+                                "episodes": int(round(n)) or 1, "at": last})
+        else:
+            p = prog.get(it["id"]) or {}
+            if p.get("duration") and (series.is_watched(p) or (p.get("position") or 0) >= 0.5 * p["duration"]):
+                entries.append({"title": it["title"], "year": it.get("year"), "media": "movie",
+                                "episodes": None, "at": p.get("updated") or time.time()})
+    if entries:
+        RECS.remember(entries)
+        print("hplayer: kept as watched for recommendations: %s" % ", ".join(e["title"] for e in entries))
 
 
 def recs_status(force=False):

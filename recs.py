@@ -231,7 +231,8 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
         if h.get("rating") is not None:   # a stated opinion does not fade, and its date is when it was typed in
             weight = rating_weight(h["rating"])
         elif h["media"] == "tv":
-            n = (max(1, h.get("season") or 1) - 1) * EPISODES_PER_SEASON + (h.get("episode") or 0)
+            n = h["episodes"] if h.get("episodes") is not None else \
+                (max(1, h.get("season") or 1) - 1) * EPISODES_PER_SEASON + (h.get("episode") or 0)
             weight = -0.3 * recency(days) if n <= 1 and days > 30 else math.log2(1 + n) * recency(days)
         else:
             weight = recency(days)
@@ -537,6 +538,28 @@ class Recs:
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
                     "watched": len(self.data.get("watched") or {})}
 
+    def remember(self, entries):
+        """What was watched here, kept before its files and progress are deleted, so the taste stays:
+        [{title, year, media, episodes (series), at}]. Stored apart from the imported history ("kept"),
+        which an import replaces whole; for the same title the bigger count wins."""
+        def n(e):
+            if e.get("episodes") is not None:
+                return e["episodes"]
+            return (max(1, e.get("season") or 1) - 1) * EPISODES_PER_SEASON + (e.get("episode") or 0)
+        with self.lock:
+            hist = self.data.setdefault("kept", [])
+            index = {h["media"] + ":" + _norm(h["title"]): h for h in hist}
+            for e in entries:
+                old = index.get(e["media"] + ":" + _norm(e["title"]))
+                if old is None:
+                    hist.append(e)
+                    index[e["media"] + ":" + _norm(e["title"])] = e
+                elif e["media"] == "movie" or n(e) >= n(old):
+                    old.update(episodes=max(n(e), n(old)) if e["media"] == "tv" else None,
+                               at=max(old.get("at") or 0, e["at"]), year=old.get("year") or e.get("year"))
+            self._save()
+        return len(entries)
+
     def import_history(self, entries):
         """Replace the imported watch history (see parse_history)."""
         with self.lock:
@@ -644,7 +667,7 @@ class Recs:
             self._load()
             matches = dict(self.data["matches"])
             hidden = dict(self.data["hidden"])
-            history = list(self.data.get("history") or [])
+            history = list(self.data.get("history") or []) + list(self.data.get("kept") or [])
             marked = dict(self.data.get("watched") or {})
             cache = dict(self.data.get("lists") or {})
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
