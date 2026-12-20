@@ -48,6 +48,13 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 - **We watch the TV with a subscription, not polling.** To intercept the Rakuten button, the server subscribes to `getForegroundAppInfo` once, and the TV itself sends an event when the app changes. There is no traffic when idle. A switched-off TV is detected through TCP keepalive (the OS sends a tiny packet every 30 s, and the server does not wake up for it), then the server waits for the TV to reappear on the network and checks for that every 10 s. Measured: the server together with a running episode download uses ~0.5% of one core, and the energy impact as estimated by macOS is 0.3 (a browser with an open tab is usually 5–30). Why: the server runs all the time on a laptop, so it has to be invisible to the battery.
 - Mac→TV commands are delivered through polling (poll) from the TV page, not through push: it is simpler and works in any browser.
 
+## Mac app (`mac-app/`)
+
+- **The admin page in a `WKWebView`, not a native rewrite.** One Swift file adds what a browser tab cannot: a Dock icon, a menu bar item, notifications, opening at login, starting the server. Why: the admin page also has to stay a web page (any browser on the Mac), and a native copy would have to be written twice for every change.
+- **Built with `swiftc` from the Command Line Tools by `build.sh`, ad hoc signed, no Xcode project.** Why: same idea as "no dependencies": one command on any Mac with the developer tools, nothing to install or keep in sync. The "Python standard library only" rule is about the server; the app is an optional extra, like `tv-app/`.
+- **The app knows the repository path it was built from (`HPlayerRoot` in Info.plist).** It reads the port from `state/env` and runs `./hplayer start` from there. Why: the app has no settings screen, and the folder is where the server lives anyway.
+- **The app only talks to the server's own API.** It gets no endpoints or rules of its own. Links to other sites open in the default browser.
+
 ## Extension: one code base for Chrome and Firefox
 
 - **`ext/` loads in both browsers as it is, there is no second copy and no build step.** The WebExtensions API is already the common interface. The differences fit in the manifest and one function:

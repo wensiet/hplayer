@@ -93,6 +93,10 @@ If the TV has changed its IP, delete `state/tv.json`.
 - **Samsung.** `./hplayer tv pair` works the same way: allow "hplayer" on the TV screen. Newer Samsung TVs cannot be told which page to open, `./hplayer tv` only brings their browser up. Open `http://<Mac IP>:<port>` in the TV browser once and make it the browser's home page. Or install the wrapper app from [tv-app/](tv-app/README.md): then `./hplayer tv` opens the player itself, with no browser bar and no pointer.
 - **Firefox and its forks (Zen and others).** The same `ext/` folder: `about:debugging` → "This Firefox" → "Load Temporary Add-on" → `ext/manifest.json`. A temporary add-on is gone after the browser restarts. Set `HPLAYER_BROWSER=<app name>` (for example `Zen`) in `state/env`, so that an expired series link is refreshed in the browser that has the extension. The admin page and the extension work only on the Mac that runs the server.
 
+## Mac app
+
+`mac-app/build.sh install` builds `hplayer.app` into `~/Applications` with the Swift compiler from the Command Line Tools (`xcode-select --install`; Xcode is not needed). It is the admin page in its own window, plus a menu bar icon: whether the server runs, what plays on the TV (pause, next episode), download progress, "Open at login". A notification pops up when a download finishes. If the server is not running, the app starts it. Build it from the folder you run hplayer from: the app remembers that path.
+
 ## Files
 
     inputs/Show.S01E02.mp4    video (mp4/m4v/mov/webm), subfolders are fine
