@@ -35,6 +35,11 @@ WORKERS = 4
 CHUNK_DEADLINE = 90          # a chunk that trickles in slower than this is retried later
 LAG_STREAK = 3               # failures in a row = "the CDN lags": try a fresh link, tell the user
 LAG_RETRY = 120              # at most one automatic fresh link per this many seconds
+# A CDN node can be slow without failing. The site's player asks for a fresh link every time and
+# their balancer hands out a free node, while we kept downloading from the node we got hours ago.
+SLOW_BPS = float(os.environ.get("HPLAYER_SLOW_MBPS", "3")) * 1e6   # below this a series download is "slow"
+SPEED_CHECK = 30             # seconds between speed checks
+SWITCH_FACTOR = 1.5          # after a switch, back to the old link if the new one is this much slower
 WAIT = object()              # _pick: nothing to fetch right now, but not finished
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -541,6 +546,9 @@ class Grabber:
                 job.total, job.done, job.ready = None, bytearray(), None
             self.jobs[job.key] = job
             job.start()
+            if job.source:      # links from hours ago point at whatever node was free then: ask again
+                threading.Thread(target=self.swap_link, args=(job,), daemon=True).start()
+        threading.Thread(target=self._speed_loop, daemon=True, name="grab-speed").start()
         if self.jobs:
             print("hplayer: resuming %d download(s) from the browser extension" % len(self.jobs))
         try:
@@ -798,6 +806,58 @@ class Grabber:
         if job.new_url(url):
             print("hplayer: grab %s: CDN lags, switched to a fresh link from the player" % job.key)
             job.save(force=True)
+
+    def _speed_loop(self):
+        """Every SPEED_CHECK s, per series download: the real speed (all workers) over the last window.
+        Slower than SLOW_BPS: switch to a fresh link from the player (try_faster). The window after a
+        switch is an A/B test: if the fresh link did worse, switch back. One-off probes were useless
+        here: the same link measured 0 and 0.8 MB/s a minute apart."""
+        last = {}
+        while True:
+            time.sleep(SPEED_CHECK)
+            now = time.time()
+            for job in list(self.jobs.values()):
+                if job.status != "downloading" or not job.source or not job.total:
+                    last.pop(job.key, None)
+                    continue
+                have = job.have()
+                prev = last.get(job.key)
+                last[job.key] = (now, have)
+                if not prev or have >= job.total:
+                    continue
+                bps = (have - prev[1]) / max(now - prev[0], 1)
+                ab = getattr(job, "_ab", None)
+                if ab:                                         # judging a switch made one window ago
+                    job._ab = None
+                    if bps * SWITCH_FACTOR < ab["bps"] and job.url == ab["new"]:
+                        job.new_url(ab["old"])
+                        job.save(force=True)
+                        print("hplayer: grab %s: fresh link was slower (%.1f vs %.1f MB/s), back to the old one"
+                              % (job.key, bps / 1e6, ab["bps"] / 1e6))
+                    else:
+                        print("hplayer: grab %s: fresh link: %.1f MB/s (was %.1f), keeping it"
+                              % (job.key, bps / 1e6, ab["bps"] / 1e6))
+                    continue
+                if bps < SLOW_BPS and now - getattr(job, "_speed_try", 0) > LAG_RETRY:
+                    job._speed_try = now
+                    threading.Thread(target=self.try_faster, args=(job, bps), daemon=True).start()
+
+    def try_faster(self, job, bps):
+        """Switch a slow download to a fresh link from the player; _speed_loop judges it next window."""
+        try:
+            url, _ = self._fresh_url_once(job.source)
+        except (OSError, ValueError) as e:
+            print("hplayer: grab %s: slow (%.1f MB/s), no fresh link from the player (%s)" % (job.key, bps / 1e6, str(e)[:80]))
+            return
+        if url == job.url:
+            return
+        if remote_size(url, job.referer) != job.total:   # another encode: never mix it into this file
+            return
+        old = job.url
+        if job.new_url(url):
+            job._ab = {"old": old, "new": url, "bps": bps}
+            job.save(force=True)
+            print("hplayer: grab %s: slow CDN node (%.1f MB/s): trying a fresh link from the player" % (job.key, bps / 1e6))
 
     def by_id(self, item_id):
         """The job behind a library id ("Show/Show.S01E02.mp4"), if any."""
