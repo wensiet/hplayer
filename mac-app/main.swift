@@ -52,7 +52,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
     var jobs: [[String: Any]] = []
     var queued = 0
     var seen: [String: String] = [:]   // download key -> last status, to notice "done"
-    var started = false                // tried ./hplayer start once
+    var lastStart: Date?               // when the app last ran ./hplayer start
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -200,22 +200,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         }
     }
 
+    // The server is down: start it again, at most every 30 s. Started from here it runs with this app's
+    // "Local Network" permission; started from a terminal or an agent without that permission, macOS
+    // answers every connection to the TV with "No route to host".
     func serverLost() {
-        if up == false { return }
+        let was = up
         up = false
         tv = nil
         jobs = []
         updateIcon()
-        if !started {   // first time it is not answering: start it, as ./hplayer start would
-            started = true
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/bash")
-            p.arguments = [root + "/hplayer", "start"]
-            try? p.run()
-            showPlaceholder("Starting the hplayer server…")
-        } else {
-            showPlaceholder("The hplayer server is not running. Start it from the menu bar icon.")
+        if let t = lastStart, Date().timeIntervalSince(t) < 30 {
+            if was != false { showPlaceholder("Starting the hplayer server…") }
+            return
         }
+        lastStart = Date()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [root + "/hplayer", "start"]
+        try? p.run()
+        showPlaceholder("Starting the hplayer server…")
     }
 
     func notifyFinished(first: Bool) {
@@ -292,7 +295,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         menu.addItem(NSMenuItem(title: "Quit hplayer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
-    @objc func startServer() { started = false; up = nil; serverLost() }
+    @objc func startServer() { lastStart = nil; up = nil; serverLost() }
     @objc func togglePlay() { api("api/remote/cmd", ["cmd": "toggle"]) { _ in self.poll() } }
     @objc func nextEpisode() { api("api/remote/cmd", ["cmd": "next"]) { _ in self.poll() } }
     @objc func openOnTV() { api("api/tv/open", ["path": "/"]) { _ in } }
