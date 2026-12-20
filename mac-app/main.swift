@@ -85,7 +85,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         web.navigationDelegate = self
         web.uiDelegate = self
         web.underPageBackgroundColor = bg
-        web.allowsMagnification = true
+        // Zoom like a browser (the page reflows), not a pinch: a pinch scales the page like a picture
+        // and pushes its right column out of the window.
+        web.allowsMagnification = false
+        web.pageZoom = CGFloat(UserDefaults.standard.object(forKey: "zoom") as? Double ?? 1)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "hplayer"
@@ -117,6 +120,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
     }
 
     @objc func reload() { up == true ? loadAdmin() : poll() }
+
+    func zoom(_ z: CGFloat) {
+        web.pageZoom = min(2, max(0.5, z))
+        UserDefaults.standard.set(Double(web.pageZoom), forKey: "zoom")
+    }
+    @objc func zoomIn() { zoom(web.pageZoom + 0.1) }
+    @objc func zoomOut() { zoom(web.pageZoom - 0.1) }
+    @objc func zoomReset() { zoom(1) }
 
     // The server's own pages stay here; any other link (a series' site page, docs) opens in the browser.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction,
@@ -311,14 +322,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
             i.keyEquivalentModifierMask = mods
             return i
         }
-        let reload = mi("Reload", #selector(App.reload), "r")
-        reload.target = self
+        let view = [mi("Reload", #selector(App.reload), "r"), .separator(), mi("Actual Size", #selector(App.zoomReset), "0"),
+                    mi("Zoom In", #selector(App.zoomIn), "="), mi("Zoom Out", #selector(App.zoomOut), "-")]
+        view.forEach { $0.target = self }
         sub("hplayer", [mi("Hide hplayer", #selector(NSApplication.hide(_:)), "h"), .separator(),
                         mi("Quit hplayer", #selector(NSApplication.terminate(_:)), "q")])
         sub("Edit", [mi("Undo", Selector(("undo:")), "z"), mi("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                      mi("Cut", #selector(NSText.cut(_:)), "x"), mi("Copy", #selector(NSText.copy(_:)), "c"),
                      mi("Paste", #selector(NSText.paste(_:)), "v"), mi("Select All", #selector(NSText.selectAll(_:)), "a")])
-        sub("View", [reload])
+        sub("View", view)
         sub("Window", [mi("Close", #selector(NSWindow.performClose(_:)), "w"),
                        mi("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
         return bar
