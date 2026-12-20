@@ -270,13 +270,24 @@ class TV:
                                "and run any ./hplayer tv command")
         deadline = time.time() + wait
         while time.time() < deadline:
-            wol(macs, self.host)
+            self._wake(macs)
             if self.reachable(timeout=2):
+                # An open port is not "on": a TV in standby keeps its network up (and its port open) for a
+                # while. Only the TV itself saying it is on counts.
                 time.sleep(3)   # the TV's service is up a moment after the port opens
-                self.connect(pair_wait=5)
-                return "woke"
+                try:
+                    self.connect(pair_wait=5)
+                except (OSError, RuntimeError):
+                    continue
+                if self._screen() != "standby":
+                    return "woke"
+                self.close()
         raise RuntimeError("TV did not wake up in %d s. Is waking over the network enabled on the TV? %s"
                            % (wait, self.wake_hint))
+
+    def _wake(self, macs):
+        """One attempt to turn the TV on from standby or off; power_on() repeats it until the TV is on."""
+        wol(macs, self.host)
 
     def open_url(self, url):
         """Show `url` on the TV: in our own app when it is installed (then `in_app` is set), else in
@@ -300,6 +311,7 @@ class TV:
     def close(self):
         if self.ws:
             self.ws.close()
+            self.ws = None   # "if not self.ws: connect()" must not take a closed socket for a live one
 
 
 # --------------------------------------------------------------------------- LG (webOS)
@@ -660,13 +672,38 @@ class Samsung(TV):
     def _macs(self):
         return [self.info().get("wifiMac")]
 
+    def _screen(self):
+        # In standby the TV still answers for a while (and stays reachable with "Power On with Mobile"),
+        # and says so; the base class would take any answer for "on".
+        return "on" if (self.info().get("PowerState") or "on") == "on" else "standby"
+
+    def _wake(self, macs):
+        """Wake-on-LAN, and, while the TV still answers in standby, its remote's power key: the one way
+        a dozing Samsung takes. Pressed once per power_on(): a second press would turn it off again."""
+        wol(macs, self.host)
+        if self._pressed or not self.reachable(timeout=1):
+            return
+        self._pressed = True
+        try:
+            if not self.ws:
+                self.connect(pair_wait=5)
+            self.ws.send({"method": "ms.remote.control", "params": {
+                "Cmd": "Click", "DataOfCmd": "KEY_POWER", "Option": "false", "TypeOfRemote": "SendRemoteKey"}})
+        except (OSError, RuntimeError) as e:
+            print("hplayer: could not press the TV's power key:", e)
+        finally:
+            self.close()
+
+    _pressed = False
+
     def open_url(self, url):
         """Older TVs take the URL with the launch message. Newer ones (seen on a 2023 CU7 series) ignore
         that message and can only bring their browser up, on its home page or the page it was left
         on: returns False then, and the hplayer page has to be the browser's home page.
         The wrapper app from tv-app/, when installed, is started instead of the browser: it opens
         the player page by itself (False as well: it takes no URL either)."""
-        if self._rest("applications/" + SAMSUNG_APP, "POST") is not None:
+        self.in_app = self._rest("applications/" + SAMSUNG_APP, "POST") is not None
+        if self.in_app:
             return False
         self.ws.send({"method": "ms.channel.emit", "params": {"event": "ed.apps.launch", "to": "host", "data": {
             "appId": SAMSUNG_BROWSERS[0], "action_type": "NATIVE_LAUNCH", "metaTag": url}}})

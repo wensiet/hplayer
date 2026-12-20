@@ -274,5 +274,43 @@ class WebOSApp(unittest.TestCase):
             self.assertEqual(fs.called, not in_app)
 
 
+class SamsungWake(unittest.TestCase):
+    """A Samsung in standby answers on the network and says PowerState "standby": that is not "on"."""
+
+    def make(self, states):
+        t = tv.Samsung("192.168.1.20")
+        t.conf = {"macs": ["AA:BB:CC:DD:EE:FF"]}
+        t.sent, t.states = [], list(states)
+        t.reachable = lambda timeout=1.0: True
+        t.info = lambda: {"PowerState": t.states.pop(0) if len(t.states) > 1 else t.states[0]}
+
+        def connect(pair_wait=60):
+            t.ws = mock.Mock(send=t.sent.append)
+            return t
+        t.connect = connect
+        return t
+
+    def test_standby_is_woken_with_one_power_key(self):
+        t = self.make(["standby", "standby", "standby", "on"])
+        with mock.patch.object(tv, "wol") as wol, mock.patch.object(tv.time, "sleep"):
+            self.assertEqual(t.power_on(wait=60), "woke")
+        keys = [m["params"]["DataOfCmd"] for m in t.sent if m.get("method") == "ms.remote.control"]
+        self.assertEqual(keys, ["KEY_POWER"])   # a second press would turn it off again
+        self.assertTrue(wol.called)
+
+    def test_on_is_left_alone(self):
+        t = self.make(["on"])
+        with mock.patch.object(tv, "wol") as wol:
+            self.assertEqual(t.power_on(), "on")
+        self.assertFalse(wol.called)
+        self.assertEqual(t.sent, [])
+
+    def test_close_forgets_the_socket(self):
+        t = self.make(["on"])
+        t.connect()
+        t.close()
+        self.assertIsNone(t.ws)
+
+
 if __name__ == "__main__":
     unittest.main()
