@@ -174,6 +174,64 @@ class RecsTest(unittest.TestCase):
         self.assertLess(seeds["Эйфория"]["weight"], 0)                  # one episode, a month ago: dropped
         self.assertGreaterEqual(seeds["Семь"]["weight"], recs.RECENCY_FLOOR)   # old taste still counts
 
+    RATED = json.dumps([
+        {"title": "Гладиатор", "year": 2000, "rating": 7, "date": "2025-02-01", "original": "Gladiator"},
+        {"title": "Шерлок", "year": "2010", "media": "tv", "rating": 10, "date": "2025-02-02"},
+        {"title": "Без оценки", "rating": 77},
+        {"year": 1999}, "junk"], ensure_ascii=False)
+
+    def test_parse_import_json(self):
+        got = recs.parse_import(self.RATED)
+        self.assertEqual([(h["title"], h["year"], h["media"], h["rating"], h["original"]) for h in got],
+                         [("Гладиатор", 2000, "movie", 7.0, "Gladiator"), ("Шерлок", 2010, "tv", 10.0, None),
+                          ("Без оценки", None, "movie", None, None)])
+        self.assertEqual(time.strftime("%Y-%m-%d", time.localtime(got[0]["at"])), "2025-02-01")
+        self.assertEqual(len(recs.parse_import("18-12-2026\tНаследники (2018-2023, проект завершен)\t1 сезон 4 серия")), 1)
+
+    def test_match_falls_back_to_the_original_title(self):
+        class Api:
+            def get(self, path, **params):   # like TMDB: nothing for a title typed with "е" for "ё"
+                return {"results": [{"id": 7, "title": "Зелёная книга", "original_title": "Green Book"}]
+                        if params["query"] == "Green Book" else []}
+        seed = {"key": "movie:зеленая книга", "title": "Зеленая книга", "year": 2018, "media": "movie", "original": "Green Book"}
+        self.assertEqual(recs.match(Api(), seed, {})["id"], 7)
+
+    def test_rating_sets_the_weight_and_does_not_fade(self):
+        old = NOW - 900 * DAY
+        hist = [{"title": "Любимый", "year": 2000, "media": "movie", "rating": 10, "at": old},
+                {"title": "Так себе", "year": 2001, "media": "movie", "rating": 6, "at": old},
+                {"title": "Плохой", "year": 2002, "media": "movie", "rating": 1, "at": old}]
+        w = {s["title"]: s["weight"] for s in recs.seeds_from([], {}, now=NOW, history=hist)}
+        self.assertEqual(w["Любимый"], 1.0)                       # no time decay on a stated opinion
+        self.assertTrue(0 < w["Так себе"] < 0.2)
+        self.assertEqual(w["Плохой"], -0.5)
+
+    def test_a_rating_beats_what_watching_suggested(self):
+        items = [{"id": "Плохой.mp4", "title": "Плохой", "year": 2002}]
+        progress = {"Плохой.mp4": {"position": 5990, "duration": 6000, "updated": NOW}}     # watched to the end, today
+        hist = [{"title": "Плохой", "year": 2002, "media": "movie", "rating": 1, "at": NOW - 300 * DAY}]
+        seeds = recs.seeds_from(items, progress, now=NOW, history=hist)
+        self.assertEqual([(s["title"], s["weight"]) for s in seeds], [("Плохой", -0.5)])
+        m = {"id": 9, "media": "movie", "title": "Плохой", "genres": []}
+        same = [{"key": "movie:bad", "weight": 1.0, "match": m}, {"key": "movie:плохой", "weight": -0.5, "rated": True, "match": dict(m)}]
+        self.assertEqual([s["key"] for s in recs.merge_same(same)], ["movie:плохой"])
+
+    def test_same_title_under_two_names_counts_once(self):
+        m = {"id": 550, "media": "movie", "title": "Бойцовский клуб", "genres": []}
+        seeds = [{"key": "movie:бойцовский клуб", "weight": 0.78, "match": m},
+                 {"key": "movie:fight club", "weight": 1.0, "match": dict(m)},
+                 {"key": "movie:unmatched a", "weight": 0.5, "match": None},
+                 {"key": "movie:unmatched b", "weight": 0.5, "match": None}]
+        self.assertEqual([s["key"] for s in recs.merge_same(seeds)], ["movie:fight club", "movie:unmatched a", "movie:unmatched b"])
+
+    def test_import_from_another_process_is_not_lost(self):
+        with tempfile.TemporaryDirectory() as d:
+            server = recs.Recs(d)
+            recs.Recs(d).import_history(recs.parse_import(self.RATED))   # python3 recs.py import ...
+            server.status()                                                    # the TV asks for the row
+            server.hide("tv:whatever")                                         # ... and the server saves
+            self.assertEqual(len(recs.Recs(d).data["history"]), 3)
+
     def test_media_quota(self):
         seeds = [{"media": "tv", "weight": 7.0}] * 4 + [{"media": "movie", "weight": 0.8}] * 8
         k = recs.media_quota(seeds, n=12)

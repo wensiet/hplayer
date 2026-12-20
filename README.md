@@ -88,7 +88,7 @@ The TV home screen has a "You might like" row, picked from what was watched, usi
 
 With an OpenRouter key in `state/openrouter_key.txt` (or `OPENROUTER_API_KEY`), a language model (DeepSeek V4 Pro by default, about $0.5 a month) picks the row from the engine's candidates and says for each why you will like it. Without the key the engine builds the row on its own.
 
-To take into account what you watched on sites before, copy the watch history page into a file and run `python3 recs.py import history.txt`.
+To take into account what you watched on sites before, copy the watch history page into a file and run `python3 recs.py import history.txt`. Your own ratings from elsewhere can go in as a JSON list ([docs/recommendations.md](docs/recommendations.md)); give all files in one command, an import replaces the one before it.
 
 ## TV remote
 

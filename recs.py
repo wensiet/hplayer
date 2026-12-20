@@ -49,6 +49,7 @@ COEF = {"recommendations": 1.0, "similar": 0.5}
 # only a fallback for titles with no "recommendations" (co-watching) at all.
 QUALITY_M, QUALITY_C = 200, 6.5   # Bayesian rating: votes needed to trust it, prior mean
 MIN_RATING, MIN_RATING_VOTES = 6.5, 200   # viewers clearly did not like it: never suggest
+RATING_NEUTRAL = 5.5     # the viewer's own rating (1-10) of an imported title: above is a like, below a dislike
 
 
 class NoKey(Exception):
@@ -139,6 +140,57 @@ def parse_history(text, now=None):
     return out
 
 
+def parse_import(text):
+    """What `import` accepts: a watch history page copied from a site (parse_history), or a JSON list
+    made by your own converter from wherever the viewer kept a record:
+        [{"title": "Fight Club", "year": 1999, "media": "movie", "rating": 9, "date": "2024-11-01",
+          "original": null}, ...]
+    Only "title" is required. media: "movie" (default) or "tv". rating: the viewer's own, 1-10.
+    original: the title's original name, tried on TMDB when "title" finds nothing."""
+    if not (text or "").lstrip().startswith("["):
+        return parse_history(text)
+    out = []
+    for e in json.loads(text):
+        if not isinstance(e, dict) or not e.get("title"):
+            continue
+        try:
+            at = time.mktime(time.strptime(str(e.get("date") or ""), "%Y-%m-%d")) + 12 * 3600
+        except ValueError:
+            at = time.time()
+        try:
+            rating = float(e["rating"]) if 1 <= float(e["rating"]) <= 10 else None
+        except (KeyError, TypeError, ValueError):
+            rating = None
+        out.append({"title": str(e["title"]).strip(), "year": int(e["year"]) if str(e.get("year") or "").isdigit() else None,
+                    "media": "tv" if e.get("media") == "tv" else "movie", "season": e.get("season"),
+                    "episode": e.get("episode"), "original": e.get("original") or None, "rating": rating, "at": at})
+    return out
+
+
+def rating_weight(rating):
+    """Weight of a title by the viewer's own 1-10 rating: 10 -> 1, RATING_NEUTRAL -> 0, 1 -> -0.5.
+    A dislike counts half: it says less about taste than a like does."""
+    r = float(rating)
+    span = 10 - RATING_NEUTRAL if r >= RATING_NEUTRAL else 2 * (RATING_NEUTRAL - 1)
+    return (r - RATING_NEUTRAL) / span
+
+
+def merge_same(seeds):
+    """One seed per TMDB title. The same film arrives under two names when it was rated on two sites
+    (or imported and also watched here), and must not count twice. A rating the viewer gave beats a
+    signal guessed from watching; between two of a kind the stronger opinion stays."""
+    def ident(s):
+        return (s["match"]["media"], s["match"]["id"]) if s.get("match") else s["key"]
+
+    def rank(s):
+        return bool(s.get("rated")), abs(s["weight"])
+    best = {}
+    for s in seeds:
+        if ident(s) not in best or rank(s) > rank(best[ident(s)]):
+            best[ident(s)] = s
+    return [s for s in seeds if best[ident(s)] is s]
+
+
 def seeds_from(items, progress, now=None, is_watched=None, history=None):
     """[{key, title, year, media, weight, last}] from library items with progress, plus imported history."""
     now = now or time.time()
@@ -176,20 +228,31 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
     seen = {s["key"]: s for s in out}
     for h in history or []:
         days = (now - h["at"]) / 86400.0
-        if h["media"] == "tv":
+        if h.get("rating") is not None:   # a stated opinion does not fade, and its date is when it was typed in
+            weight = rating_weight(h["rating"])
+        elif h["media"] == "tv":
             n = (max(1, h.get("season") or 1) - 1) * EPISODES_PER_SEASON + (h.get("episode") or 0)
             weight = -0.3 * recency(days) if n <= 1 and days > 30 else math.log2(1 + n) * recency(days)
         else:
             weight = recency(days)
         key = h["media"] + ":" + _norm(h["title"])
+        rated = h.get("rating") is not None
         s = {"key": key, "title": h["title"], "year": h.get("year"), "media": h["media"],
-             "weight": round(weight, 4), "last": h["at"]}
+             "weight": round(weight, 4), "last": h["at"], "original": h.get("original"), "rated": rated}
         old = seen.get(key)
         if old is None:
             seen[key] = s
             out.append(s)
-        elif weight > old["weight"]:              # watched both here and elsewhere: the stronger signal
-            old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"])
+            continue
+        if rated != bool(old.get("rated")):       # a rating the viewer gave beats a guess from watching,
+            wins = rated                          # even a low one against a film watched to the end
+        elif rated:
+            wins = abs(weight) > abs(old["weight"])
+        else:
+            wins = weight > old["weight"]         # watched both here and elsewhere: the stronger signal
+        if wins:
+            old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"],
+                       rated=rated, original=old.get("original") or s["original"])
     out.sort(key=lambda s: -abs(s["weight"]))
     return out
 
@@ -225,10 +288,12 @@ def match(api, seed, cache):
     res = api.get("/search/" + media, **params).get("results") or []
     if not res and seed.get("year"):
         res = api.get("/search/" + media, query=seed["title"]).get("results") or []
+    if not res and seed.get("original"):   # a title typed with "е" for "ё" finds nothing: try its original name
+        res = api.get("/search/" + media, query=seed["original"]).get("results") or []
     m = None
     if res:
-        want = _norm(seed["title"])
-        exact = [r for r in res if want in (_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title")))]
+        want = {_norm(seed["title"]), _norm(seed.get("original") or seed["title"])}
+        exact = [r for r in res if want & {_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title"))}]
         best = max(exact or res[:3], key=lambda r: r.get("popularity") or 0)
         m = {"id": best["id"], "media": media, "title": best.get("name") or best.get("title"),
              "genres": best.get("genre_ids") or []}
@@ -440,21 +505,33 @@ class Recs:
         self.lock = threading.Lock()
         self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
                      "genres": {}, "llm": None, "watched": {}}
+        self._mtime = None
+        self._load()
+        self._running = False
+
+    def _load(self):
+        """Read the state file if it changed on disk: `python3 recs.py import` writes it from another
+        process while the server runs, and saving our older copy over it would lose the import."""
         try:
+            mtime = os.path.getmtime(self.path)
+            if mtime == self._mtime:
+                return
             with open(self.path, encoding="utf-8") as f:
                 self.data.update(json.load(f))
+            self._mtime = mtime
         except (OSError, ValueError):
             pass
-        self._running = False
 
     def _save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False)
         os.replace(tmp, self.path)
+        self._mtime = os.path.getmtime(self.path)
 
     def status(self):
         with self.lock:
+            self._load()
             return {"items": self.data["items"], "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
@@ -470,6 +547,7 @@ class Recs:
 
     def hide(self, key):
         with self.lock:
+            self._load()
             it = next((i for i in self.data["items"] if i["key"] == key), None)
             self.data["hidden"][key] = {"title": it["title"] if it else None, "genres": it["genres"] if it else [],
                                         "at": time.time()}
@@ -480,6 +558,7 @@ class Recs:
         """Already watched: out of the row now, and a positive seed on the next recompute. Not "hidden":
         the viewer liked it, so its look-alikes should not sink."""
         with self.lock:
+            self._load()
             it = next((i for i in self.data["items"] if i["key"] == key), None)
             if not it:
                 return False
@@ -562,6 +641,7 @@ class Recs:
     def compute(self, items, progress, is_watched=None, api=None, chat_fn=None):
         api = api or TMDB(load_key(self.state_dir))
         with self.lock:
+            self._load()
             matches = dict(self.data["matches"])
             hidden = dict(self.data["hidden"])
             history = list(self.data.get("history") or [])
@@ -576,6 +656,8 @@ class Recs:
         for s in seeds:
             if not s.get("match"):
                 s["match"] = match(api, s, matches)
+        live = {s["key"] for s in seeds}      # renamed or deleted titles drop out of the caches
+        seeds = merge_same(seeds)
         lists = {}
         for s in seeds:
             m = s["match"]
@@ -599,7 +681,6 @@ class Recs:
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
         picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have)
-        live = {s["key"] for s in seeds}      # renamed or deleted titles drop out of the caches
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
         cache = {k: v for k, v in cache.items() if k in live_ids}
@@ -615,11 +696,16 @@ if __name__ == "__main__":
     # python3 recs.py import history.txt   -- import a watch history copied from a site (see parse_history)
     import sys
     root = os.path.dirname(os.path.abspath(__file__))
-    if len(sys.argv) == 3 and sys.argv[1] == "import":
-        with open(sys.argv[2], encoding="utf-8") as f:
-            entries = parse_history(f.read())
+    if len(sys.argv) >= 3 and sys.argv[1] == "import":
+        entries = []
+        for path in sys.argv[2:]:     # all at once: an import replaces the one before it
+            with open(path, encoding="utf-8-sig") as f:
+                got = parse_import(f.read())
+            print("%s: %d titles" % (path, len(got)))
+            entries += got
         n = Recs(os.path.join(root, "state")).import_history(entries)
-        print("imported %d titles (%d series, %d films); restart not needed, recomputed on next request"
-              % (n, sum(e["media"] == "tv" for e in entries), sum(e["media"] == "movie" for e in entries)))
+        print("imported %d titles (%d series, %d films, %d with a rating); restart not needed, recomputed on next request"
+              % (n, sum(e["media"] == "tv" for e in entries), sum(e["media"] == "movie" for e in entries),
+                 sum(e.get("rating") is not None for e in entries)))
     else:
-        print("usage: python3 recs.py import <history.txt>")
+        print("usage: python3 recs.py import <file>...   (watch history pages, or JSON lists: see parse_import)")
