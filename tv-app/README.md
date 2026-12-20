@@ -6,7 +6,7 @@ no browser chrome, no pointer, and the remote keys reach the page.
 
 This is per-TV: a Tizen package is signed against one TV's device id (DUID), so each Samsung owner
 builds and installs their own. It needs Tizen Studio (installed in `~/tizen-studio`) and a one-time
-Samsung developer certificate. LG TVs do not need any of this — `./hplayer tv` drives them directly.
+Samsung developer certificate. An LG TV is told the URL directly; its own app (for arrow keys that reach the page) is in [webos/](webos/) and is installed with `./hplayer tv install-app` (see the main README).
 
 ## One-time setup
 

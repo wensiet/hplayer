@@ -9,6 +9,7 @@
 #   ./hplayer admin      open the admin page in the Mac browser
 #   ./hplayer tv         open the player in the TV browser (LG or Samsung; pair once: ./hplayer tv pair)
 #   ./hplayer tv on      turn the TV on (Wake-on-LAN) or light its screen
+#   ./hplayer tv install-app [passphrase]   install the hplayer app on an LG TV (Developer Mode, see README)
 # Env: HPLAYER_PORT (default 8080), HPLAYER_INPUTS (default ./inputs); KEY=value lines in state/env set them for good
 set -euo pipefail
 
@@ -57,8 +58,9 @@ case "${1:-run}" in
     shift
     case "${1:-open}" in
       open) exec python3 "$DIR/tv.py" open "http://$(lan_ip):$PORT/${2:-}" ;;
+      install-app) shift; exec python3 "$DIR/tv.py" install-app "http://$(lan_ip):$PORT/" "$@" ;;
       *) exec python3 "$DIR/tv.py" "$@" ;;
     esac ;;
-  -h|--help|help) sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,13p' "$SELF" | sed 's/^# \{0,1\}//' ;;
   *) echo "unknown command: $1 (try: ./hplayer help)"; exit 1 ;;
 esac

@@ -586,13 +586,15 @@
   }
   // ---------------------------------------------------------------- fullscreen (hides the LG browser bar)
   // Browsers only allow it in response to a user action, so the first remote key / click turns it on.
+  // In our webOS app (tv-app/webos/, it adds app=1) the page is fullscreen already: nothing to ask for.
+  var IN_APP = /[?&]app=1(&|$)/.test(location.search);
   function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   // The input that turns fullscreen on does nothing else (on webOS OK also becomes a click): the
   // server presses OK for the viewer right after opening the page, and that must not open anything.
   var fsAskedAt = 0;
   function fsJustAsked() { return Date.now() - fsAskedAt < 800; }
   function goFullscreen() {
-    if (isFullscreen()) return;
+    if (IN_APP || isFullscreen()) return;
     fsAskedAt = Date.now();
     var el = document.documentElement;
     try {
@@ -602,6 +604,18 @@
   }
   document.addEventListener("keydown", goFullscreen, true);
   document.addEventListener("click", goFullscreen, true);
+
+  // The server starts the app again with another page while it is running (On TV, the Rakuten button):
+  // webOS then keeps this page and only tells it the new launch params.
+  document.addEventListener("webOSRelaunch", function (e) {
+    var sys = window.webOSSystem || window.PalmSystem, p = (e && e.detail) || (sys && sys.launchParams);
+    try { if (typeof p === "string") p = p ? JSON.parse(p) : null; } catch (err) { p = null; }
+    if (!p || typeof p.url !== "string" || !/^https?:\/\//.test(p.url)) return;
+    var url = p.url, hash = "", i = url.indexOf("#");
+    if (i >= 0) { hash = url.slice(i); url = url.slice(0, i); }
+    if (!/[?&]app=1(&|$)/.test(url)) url += (url.indexOf("?") >= 0 ? "&" : "?") + "app=1";
+    location.replace(url + hash);
+  });
 
   document.addEventListener("click", function (e) {
     if (fsJustAsked()) return;   // see goFullscreen
@@ -961,7 +975,7 @@
       view: view, id: playing ? playing.id : null, title: playing ? playing.title : null,
       position: view === "player" ? v.currentTime : null, duration: view === "player" && isFinite(v.duration) ? v.duration : null,
       paused: view === "player" ? v.paused : null, buffered: br ? br.end - v.currentTime : null,
-      ua: navigator.userAgent, error: lastError, hidden: !!document.hidden, fs: isFullscreen(), audio: view === "player" ? currentAudio() : null,
+      ua: navigator.userAgent, error: lastError, hidden: !!document.hidden, fs: IN_APP || isFullscreen(), app: IN_APP, audio: view === "player" ? currentAudio() : null,
       tracks: view === "player" && v.audioTracks ? v.audioTracks.length : null
     };
   }

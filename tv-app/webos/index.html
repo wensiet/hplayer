@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Replaced by build_ipk.py with this server's address; the launch params can name another page. -->
+<meta name="hplayer" content="HPLAYER_URL">
+<title>hplayer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; color: #8a929c; font: 28px/1.5 sans-serif; }
+  #log { position: absolute; left: 80px; bottom: 60px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="log"></div>
+<script>
+// The whole app: go to the hplayer page. Where to comes from the launch params ({"url": ...}, sent by the
+// server when it starts the app), else the address baked in at build time. It says on screen what it
+// is doing, so a dark screen is never a mystery.
+(function () {
+  var log = document.getElementById("log");
+  function say(text) { log.textContent += text + "\n"; }
+  window.onerror = function (message) { say("error: " + message); };
+
+  function launchUrl() {
+    var sys = window.webOSSystem || window.PalmSystem, p = sys && sys.launchParams;
+    try { if (typeof p === "string") p = p ? JSON.parse(p) : null; } catch (e) { p = null; }
+    return p && typeof p.url === "string" && /^https?:\/\//.test(p.url) ? p.url : null;
+  }
+  // app=1 tells the page it runs in the app: no fullscreen to ask for, nothing to click for it
+  function inApp(url) {
+    var hash = "", i = url.indexOf("#");
+    if (i >= 0) { hash = url.slice(i); url = url.slice(0, i); }
+    if (/[?&]app=1(&|$)/.test(url)) return url + hash;
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "app=1" + hash;
+  }
+
+  var url = launchUrl() || document.querySelector('meta[name="hplayer"]').content;
+  say("hplayer: " + url);
+  var x = new XMLHttpRequest();
+  x.open("GET", url.replace(/[?#].*$/, "").replace(/\/?$/, "/") + "api/remote/poll", true);
+  x.timeout = 8000;
+  function go() { location.replace(inApp(url)); }
+  x.onload = function () { say("the server answers: HTTP " + x.status); go(); };
+  x.onerror = function () { say("no answer from the server, trying anyway (is the Mac awake, is hplayer running?)"); setTimeout(go, 3000); };
+  x.ontimeout = function () { say("no answer from the server in 8 s, trying anyway"); go(); };
+  x.send();
+})();
+</script>
+</body>
+</html>

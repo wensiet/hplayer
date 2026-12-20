@@ -14,6 +14,10 @@ One interface (class TV), one connector per brand:
     python3 tv.py button <NAME>...  press remote buttons (HOME, BACK, ENTER, UP, INFO, ...) (LG)
     python3 tv.py toast <text>      show a notification on the TV (LG)
     python3 tv.py screenshot [file] capture the TV screen (LG, default state/tv.jpg)
+    python3 tv.py install-app <url> [passphrase]
+                                    build the hplayer webOS app for <url> and install it (LG, Developer Mode;
+                                    the passphrase from the Developer Mode app is needed the first time)
+    python3 tv.py devmode           extend the LG Developer Mode session (it ends after 50 h otherwise)
 """
 
 import base64
@@ -24,6 +28,7 @@ import re
 import socket
 import ssl
 import struct
+import subprocess
 import sys
 import time
 import urllib.error
@@ -273,11 +278,14 @@ class TV:
                            % (wait, self.wake_hint))
 
     def open_url(self, url):
-        """Show `url` in the TV's browser. False: the browser is up, but it could not be given the URL."""
+        """Show `url` on the TV: in our own app when it is installed (then `in_app` is set), else in
+        the browser. False: the browser or app is up, but it could not be given the URL."""
         raise NotImplementedError
 
+    in_app = False   # did the last open_url() use our app (fullscreen already, no pointer click needed)
+
     def browser_in_front(self):
-        """Is the TV's browser what the viewer sees right now?"""
+        """Is the TV's browser, or our app, what the viewer sees right now?"""
         raise NotImplementedError
 
     def info(self):
@@ -304,6 +312,7 @@ LG_PERMISSIONS = [
     "READ_INSTALLED_APPS", "CONTROL_MOUSE_AND_KEYBOARD", "CONTROL_INPUT_TEXT",
 ]
 LG_BROWSER = "com.webos.app.browser"
+LG_APP = "com.hplayer.app"   # our own webOS app (tv-app/webos/), when it is installed on the TV
 
 
 class LG(TV):
@@ -384,15 +393,28 @@ class LG(TV):
             return "screen"
         return "on" if state == "Active" else "standby"   # "Active Standby" etc.
 
+    def app_installed(self, app=LG_APP):
+        points = self.request("ssap://com.webos.applicationManager/listLaunchPoints").get("launchPoints") or []
+        return any(p.get("id") == app for p in points)
+
+    def launch_app(self, app, params=None):
+        return self.request("ssap://system.launcher/launch", {"id": app, "params": params or {}})
+
     def open_url(self, url):
-        self.request("ssap://system.launcher/open", {"target": url})
+        """Our app when it is installed: in the browser the remote's arrows move the pointer and never
+        reach the page, in an app they arrive as keys (see docs/architecture.md). Else the browser."""
+        self.in_app = self.app_installed()
+        if self.in_app:
+            self.launch_app(LG_APP, {"url": url})
+        else:
+            self.request("ssap://system.launcher/open", {"target": url})
         return True
 
     def foreground_app(self):
         return self.request("ssap://com.webos.applicationManager/getForegroundAppInfo").get("appId")
 
     def browser_in_front(self):
-        return self.foreground_app() == LG_BROWSER
+        return self.foreground_app() in (LG_BROWSER, LG_APP)
 
     def watch_apps(self):
         for event in self.subscribe("ssap://com.webos.applicationManager/getForegroundAppInfo"):
@@ -405,7 +427,7 @@ class LG(TV):
         """Press remote buttons (HOME, BACK, ENTER, UP, INFO, RED, ...) through the pointer input socket.
         To a web page these are real key presses, i.e. user actions (fullscreen is allowed).
         Careful: they go to whatever is on screen. On webOS's own screens ENTER accepts dialogs
-        (a firmware update prompt, for one), so check browser_in_front() before pressing."""
+        (a firmware update prompt, for one), so check browser_in_front() (the browser or our app) first."""
         u = urllib.parse.urlparse(self.request("ssap://com.webos.service.networkinput/getPointerInputSocket")["socketPath"])
         ws = WS(u.hostname, u.port or (3001 if u.scheme == "wss" else 3000), u.path,
                 timeout=self.timeout, secure=u.scheme == "wss")
@@ -473,6 +495,116 @@ class LG(TV):
         with open(dest, "wb") as f:
             f.write(body)
         return dest
+
+
+# --------------------------------------------------------------------------- LG Developer Mode
+
+# Installing our own app needs the TV's Developer Mode (the LG app of that name, signed in with a free LG
+# developer account). It runs an SSH server (port 9922, user "prisoner") and, while "Key Server" is
+# on, hands out its private key at :9991/webos_rsa, encrypted with the passphrase the app shows.
+DEV_KEY = os.path.join(ROOT, "state", "webos_rsa")            # that key, decrypted (owner-only)
+DEV_HOSTS = os.path.join(ROOT, "state", "webos_known_hosts")
+DEV_PORT = 9922
+
+
+def dev_key(ip, passphrase=None):
+    """The Developer Mode key: fetched from the TV and decrypted the first time (needs the passphrase)."""
+    if os.path.exists(DEV_KEY):
+        return DEV_KEY
+    if not passphrase:
+        raise RuntimeError("first time: turn on Key Server in the TV's Developer Mode app and give the "
+                           "passphrase it shows (./hplayer tv install-app <passphrase>)")
+    try:
+        with urllib.request.urlopen("http://%s:9991/webos_rsa" % ip, timeout=10) as r:
+            pem = r.read()
+    except OSError as e:
+        raise RuntimeError("could not get the key from the TV (is Key Server on in Developer Mode?): %s" % e)
+    os.makedirs(os.path.dirname(DEV_KEY), exist_ok=True)
+    tmp = DEV_KEY + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(pem)
+    # ssh cannot be given a passphrase non-interactively: store the key decrypted, readable by us only
+    r = subprocess.run(["ssh-keygen", "-p", "-P", passphrase, "-N", "", "-f", tmp], capture_output=True, text=True)
+    if r.returncode != 0:
+        os.remove(tmp)
+        raise RuntimeError("wrong passphrase? ssh-keygen: %s" % (r.stderr or r.stdout).strip())
+    os.replace(tmp, DEV_KEY)
+    return DEV_KEY
+
+
+def dev_ssh_args(ip):
+    # the TV's dropbear knows only ssh-rsa, which today's OpenSSH turns off by default
+    return ["ssh", "-i", DEV_KEY, "-p", str(DEV_PORT), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + DEV_HOSTS,
+            "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa", "prisoner@" + ip]
+
+
+def dev_ssh(ip, cmd, data=None, timeout=60):
+    r = subprocess.run(dev_ssh_args(ip) + [cmd], input=data, capture_output=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError("ssh to the TV: %s" % (r.stderr or r.stdout).decode(errors="replace").strip())
+    return r.stdout.decode(errors="replace")
+
+
+def dev_check(ip):
+    if not reachable(ip, DEV_PORT, timeout=3):
+        raise RuntimeError("Developer Mode is off on the TV (port %d closed): open the Developer Mode app, "
+                           "sign in, turn Dev Mode Status on (the TV restarts)" % DEV_PORT)
+
+
+def install_app(ip, ipk, passphrase=None, wait=120):
+    """Install the .ipk bytes on the TV through Developer Mode, as ares-install does."""
+    dev_check(ip)
+    dev_key(ip, passphrase)
+    dest = "/media/developer/temp/hplayer.ipk"
+    dev_ssh(ip, "mkdir -p /media/developer/temp && cat > " + dest, data=ipk)
+    p = subprocess.Popen(dev_ssh_args(ip) + [
+        "luna-send-pub -i -f luna://com.webos.appInstallService/dev/install "
+        "'{\"id\":\"com.ares.defaultName\",\"ipkUrl\":\"%s\",\"subscribe\":true}'" % dest],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out, result, deadline = b"", None, time.time() + wait
+    try:
+        os.set_blocking(p.stdout.fileno(), False)
+        while result is None and time.time() < deadline:
+            time.sleep(0.5)
+            done = p.poll() is not None   # read once more after it ended: its last words are the answer
+            out += p.stdout.read() or b""
+            # the service streams its progress; it ends with "installed" or a failure
+            for m in re.finditer(rb'"(?:state|statusValue)"\s*:\s*"?([^",}]+)', out):
+                v = m.group(1).decode().lower()
+                if v == "installed":
+                    result = True
+                elif "fail" in v or "error" in v:
+                    result = False
+            if re.search(rb'"returnValue"\s*:\s*false', out):
+                result = False
+            if done:
+                break
+    finally:
+        p.kill()
+        try:
+            dev_ssh(ip, "rm -f " + dest)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            pass
+    if not result:
+        raise RuntimeError("install failed or timed out; the TV said:\n" + out.decode(errors="replace")[-2000:])
+    return True
+
+
+DEVMODE_RESET = "https://developer.lge.com/secure/ResetDevModeSession.dev?sessionToken="
+
+
+def extend_devmode(ip):
+    """Developer Mode turns itself off (and our app goes) 50 h after the last extension; this extends it
+    with the session token the TV keeps. Returns LG's answer."""
+    dev_check(ip)
+    if not os.path.exists(DEV_KEY):
+        raise RuntimeError("no Developer Mode key yet: run ./hplayer tv install-app <passphrase> once")
+    token = dev_ssh(ip, "cat /var/luna/preferences/devmode_enabled").strip()
+    if not re.match(r"^[A-Za-z0-9._-]+$", token):
+        raise RuntimeError("unexpected session token on the TV: %r" % token[:40])
+    with urllib.request.urlopen(DEVMODE_RESET + token, timeout=20) as r:
+        return r.read().decode(errors="replace").strip()
 
 
 # --------------------------------------------------------------------------- Samsung (Tizen)
@@ -596,6 +728,35 @@ def find(host=None, timeout=10):
     return KINDS[hit[0]](hit[1], timeout)
 
 
+def dev_main(cmd, args):
+    conf = load_conf()
+    if conf.get("kind") != "lg" or not conf.get("ip"):
+        print("error: no paired LG TV (python3 tv.py pair)")
+        return 1
+    ip = conf["ip"]
+    try:
+        if cmd == "devmode":
+            print(extend_devmode(ip))
+            return 0
+        if not args or not args[0].startswith(("http://", "https://")):
+            print("usage: tv.py install-app <server url> [passphrase]")
+            return 1
+        sys.path.insert(0, os.path.join(ROOT, "tv-app", "webos"))
+        import build_ipk
+        ipk = build_ipk.build(args[0])
+        print("built the app for %s, installing on %s ..." % (args[0], ip))
+        install_app(ip, ipk, args[1] if len(args) > 1 else None)
+        print("installed: \"hplayer\" is in the TV's apps; ./hplayer tv and \"On TV\" open it from now on")
+        try:
+            print("Developer Mode session extended:", extend_devmode(ip))
+        except Exception as e:   # not fatal: the server extends it daily
+            print("could not extend the Developer Mode session:", e)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print("error:", e)
+        return 1
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -605,9 +766,11 @@ def main(argv):
         tvs = discover()
         print("\n".join("%s %s" % (KINDS[kind].name, ip) for kind, ip in tvs) if tvs else "not found")
         return 0 if tvs else 1
-    if cmd not in ("pair", "open", "on", "info", "button", "toast", "screenshot"):
+    if cmd not in ("pair", "open", "on", "info", "button", "toast", "screenshot", "install-app", "devmode"):
         print("unknown command")
         return 1
+    if cmd in ("install-app", "devmode"):
+        return dev_main(cmd, argv[1:])
     try:
         tv = find(argv[1] if cmd == "pair" and len(argv) > 1 else None)
         if cmd == "on":
