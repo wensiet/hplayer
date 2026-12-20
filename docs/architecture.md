@@ -57,6 +57,7 @@ Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a p
 
 - **`state/env` holds this machine's settings** (`KEY=value` lines: port, browser), `./hplayer` loads it on every command. Why: a port given only to `start` made `status`, `stop` and `tv` look at the wrong one.
 - `./hplayer` — a single bash script: start/stop/status/logs. The PID and the log live in `state/`.
+- **`stop` and `status` check that the pid in `state/server.pid` is our `server.py`.** The file outlives a reboot or a crash, and the same number may then belong to another process: `stop` used to kill it, and `start` refused to start ("already running").
 - `caffeinate -i` keeps the Mac awake while the server is running.
 - Auto-deletion runs once an hour in a background thread. An error in it never brings the server down.
 
