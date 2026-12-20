@@ -230,8 +230,9 @@ class StreamMode(unittest.TestCase):
         self.assertEqual(job.status, "done", job.error)
         with open(job.dest, "rb") as f:
             self.assertEqual(f.read(), self.data)
-        # open-ended both times; the second from the start of the chunk the stall cut into
-        self.assertEqual(self.calls, [(0, None), (2 * grab.CHUNK, None)])
+        # open-ended both times; the second from the very byte the stall cut at (a CDN that stalls every
+        # few MB must still get through: starting the chunk over each time never did, seen live)
+        self.assertEqual(self.calls, [(0, None), (2 * grab.CHUNK + 777, None)])
 
 
 if __name__ == "__main__":

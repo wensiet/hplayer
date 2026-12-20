@@ -400,6 +400,7 @@ class Job:
         open-ended, written as it arrives; a chunk counts once all of it is in. Reconnects at once when
         the stream stalls, when it reaches a chunk that is in already, or when the reader jumps away."""
         fd, fails = None, 0
+        resume = None   # the byte a dead stream got to: the next one goes on from there, not from its chunk's start
         try:
             while self.status == "downloading":
                 with self.cond:
@@ -412,7 +413,9 @@ class Job:
                     else:
                         i = 0
                     self._restart = False
-                start = i * CHUNK
+                start = resume if resume is not None and resume // CHUNK == i and resume > i * CHUNK else i * CHUNK
+                resume = None
+                pos = start
                 try:
                     with _request(self.url, self.referer, start, None, STALL) as r:
                         if r.status != 206 and not (r.status == 200 and start == 0):
@@ -431,7 +434,6 @@ class Job:
                                 self.done = bytearray(self.nchunks)
                         if fd is None:
                             fd = os.open(self.part, os.O_WRONLY)
-                        pos = start
                         while self.status == "downloading":
                             b = r.read(256 * 1024)
                             if not b:
@@ -470,6 +472,8 @@ class Job:
                     err = e
                 else:
                     continue
+                if pos > start:
+                    resume = pos   # what came is on disk: the next stream starts after it
                 fails += 1
                 with self.cond:
                     self.streak += 1
