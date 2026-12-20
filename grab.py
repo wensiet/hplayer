@@ -34,6 +34,12 @@ CHUNK = 4 * 1024 * 1024
 WORKERS = 4
 CHUNK_DEADLINE = 90          # a chunk that trickles in slower than this is retried later
 LAG_STREAK = 3               # failures in a row = "the CDN lags": try a fresh link, tell the user
+# "stream": one long request from where the TV reads, written as it comes (measured on a player's CDN:
+# 7.4 MB/s for one stream against 0.4 MB/s for 4 parallel 4 MB ranges of the same file at the same time);
+# "chunks": WORKERS parallel range requests, the way it was before
+MODE = os.environ.get("HPLAYER_GRAB_MODE", "stream")
+STALL = 8                    # stream mode: no byte for this long = the stream died, reconnect from where it was
+SEEK_AHEAD = 8               # stream mode: a reader this many chunks ahead of the stream gets a new stream
 LAG_RETRY = 120              # at most one automatic fresh link per this many seconds
 # A CDN node can be slow without failing. The site's player asks for a fresh link every time and
 # their balancer hands out a free node, while we kept downloading from the node we got hours ago.
@@ -86,13 +92,13 @@ def key_for(mp4_url):
     return hashlib.sha1(path.encode()).hexdigest()[:16]
 
 
-def _request(url, referer, start, end):
-    headers = {"User-Agent": UA, "Accept": "*/*", "Range": "bytes=%d-%d" % (start, end)}
+def _request(url, referer, start, end, timeout=30):
+    headers = {"User-Agent": UA, "Accept": "*/*", "Range": "bytes=%d-%s" % (start, "" if end is None else end)}
     if referer:
         headers["Referer"] = referer
         o = urlparse(referer)
         headers["Origin"] = "%s://%s" % (o.scheme, o.netloc)
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
 def remote_size(url, referer):
@@ -195,6 +201,7 @@ class Job:
         self._bytes = 0
         self._t0 = time.time()
         self._saved = 0.0
+        self._restart = False
 
     # -- paths
     @property
@@ -253,6 +260,7 @@ class Job:
         with self.cond:
             changed = url != self.url
             self.url = url
+            self._restart = changed   # stream mode: reconnect with the new link at once
             self.retry_at = {}
             self.streak = 0
             self.cond.notify_all()
@@ -283,8 +291,11 @@ class Job:
             for i in range(self.nchunks):
                 if self.done[i] == 2:
                     self.done[i] = 0
-            self.workers = [threading.Thread(target=self._worker, daemon=True, name="grab-%s-%d" % (self.key, i))
-                            for i in range(WORKERS if self.total else 1)]
+            if MODE == "stream":
+                self.workers = [threading.Thread(target=self._stream, daemon=True, name="grab-%s" % self.key)]
+            else:
+                self.workers = [threading.Thread(target=self._worker, daemon=True, name="grab-%s-%d" % (self.key, i))
+                                for i in range(WORKERS if self.total else 1)]
         for t in self.workers:
             t.start()
 
@@ -383,6 +394,121 @@ class Job:
                     self.done[i] = 2
                     return i
             return WAIT if pending else None
+
+    def _stream(self):
+        """Stream mode: one request from the first missing chunk at or after where the reader is,
+        open-ended, written as it arrives; a chunk counts once all of it is in. Reconnects at once when
+        the stream stalls, when it reaches a chunk that is in already, or when the reader jumps away."""
+        fd, fails = None, 0
+        resume = None   # the byte a dead stream got to: the next one goes on from there, not from its chunk's start
+        # Where the CDN's redirector sent the last stream: reconnect straight there. The redirector itself
+        # hangs now and then (seen: 20-25 s with no answer while its node streamed at 5 MB/s).
+        node, node_url, node_fails = None, None, 0
+        try:
+            while self.status == "downloading":
+                with self.cond:
+                    if self.total:
+                        n = self.nchunks
+                        order = list(range(self.cursor, n)) + list(range(0, min(self.cursor, n)))
+                        i = next((c for c in order if self.done[c] != 1), None)
+                        if i is None:
+                            break
+                    else:
+                        i = 0
+                    self._restart = False
+                start = resume if resume is not None and resume // CHUNK == i and resume > i * CHUNK else i * CHUNK
+                resume = None
+                pos = start
+                if node_url != self.url:   # a fresh link: its node is not known yet
+                    node, node_url, node_fails = None, self.url, 0
+                try:
+                    with _request(node or self.url, self.referer, start, None, STALL) as r:
+                        final = r.geturl()
+                        if final and final != self.url:
+                            node = final
+                        if r.status != 206 and not (r.status == 200 and start == 0):
+                            raise ValueError("the server does not support Range (HTTP %d)" % r.status)
+                        m = re.search(r"/(\d+)$", r.headers.get("Content-Range") or "")
+                        total = int(m.group(1)) if m else int(r.headers.get("Content-Length") or 0) or None
+                        if not total:
+                            raise ValueError("the server did not say the file size")
+                        if self.total and total != self.total:
+                            raise WrongFile("the CDN gave a %d-byte file instead of %d" % (total, self.total))
+                        if not self.total:
+                            with open(self.part, "wb") as f:
+                                f.truncate(total)
+                            with self.cond:
+                                self.total = total
+                                self.done = bytearray(self.nchunks)
+                        if fd is None:
+                            fd = os.open(self.part, os.O_WRONLY)
+                        while self.status == "downloading":
+                            b = r.read(256 * 1024)
+                            if not b:
+                                break
+                            os.pwrite(fd, b, pos)
+                            pos += len(b)
+                            self._count(len(b))
+                            if fails or node_fails:
+                                fails = node_fails = 0
+                                self.note = None
+                            # every chunk the stream has passed in full is in
+                            while i < self.nchunks and pos >= min(self.total, (i + 1) * CHUNK):
+                                with self.cond:
+                                    self.done[i] = 1
+                                    self.streak = 0
+                                    self.lag_since = None
+                                    self.cond.notify_all()
+                                if not self.linked:
+                                    self._check_ready()
+                                self.save()
+                                i += 1
+                                if i < self.nchunks and self.done[i] == 1:
+                                    break   # caught up with what is in: start again at the next gap
+                            if i >= self.nchunks or self.done[i] == 1 or self._restart:
+                                break
+                            c = self.cursor
+                            if (c < i and self.done[c] != 1) or c > i + SEEK_AHEAD:
+                                break       # the reader jumped away: follow it
+                except urllib.error.HTTPError as e:
+                    if e.code in (401, 403, 404, 410):
+                        raise Expired("the link expired (HTTP %d)" % e.code)
+                    err = e
+                except WrongFile as e:
+                    err = e
+                except (urllib.error.URLError, OSError) as e:
+                    err = e
+                else:
+                    continue
+                if pos > start:
+                    resume = pos   # what came is on disk: the next stream starts after it
+                elif node:
+                    node_fails += 1
+                    if node_fails >= 2:   # the node itself is gone: ask the redirector again
+                        node, node_fails = None, 0
+                fails += 1
+                with self.cond:
+                    self.streak += 1
+                self.note = "the CDN stalled (%s), reconnecting from %d MB, attempt %d" % (str(err)[:50], start >> 20, fails)
+                print("hplayer: grab %s: %s" % (self.key, self.note))
+                if fails >= LAG_STREAK:
+                    self.lagging()
+                if fails >= 40:
+                    raise OSError("the CDN does not give the file: %s" % err)
+                time.sleep(0 if fails < 3 else min(2 ** (fails - 3), 20))
+        except Expired as e:
+            if self.status == "downloading":
+                self._set("expired", str(e))
+                if self.source:
+                    threading.Thread(target=self.mgr.reresolve, args=(self,), daemon=True).start()
+            return
+        except (OSError, ValueError) as e:
+            self._set("error", str(e))
+            return
+        finally:
+            if fd is not None:
+                os.close(fd)
+        self._maybe_finish()
 
     def _worker(self):
         try:

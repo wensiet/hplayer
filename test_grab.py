@@ -177,5 +177,70 @@ class QueueAndSameFile(unittest.TestCase):
             self.assertEqual(g.fresh_same_file(job), links[1])
 
 
+class StreamMode(unittest.TestCase):
+    """One open-ended request, written as it comes; a dead stream is picked up from where it stopped."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "in"))
+        self.g = grab.Grabber(os.path.join(d, "grabs"), os.path.join(d, "in"))
+        self.data = os.urandom(5 * grab.CHUNK + 12345)
+        self.calls, self.urls = [], []
+        self._orig = grab._request
+
+        test = self
+
+        class Resp:
+            def __init__(self, start, cut, final):
+                self.status, self.pos, self.cut, self.final = 206, start, cut, final
+                self.headers = {"Content-Range": "bytes %d-%d/%d" % (start, len(test.data) - 1, len(test.data))}
+
+            def read(self, n):
+                if self.cut is not None and self.pos >= self.cut:
+                    raise OSError("timed out")   # the CDN went silent mid-stream
+                end = len(test.data) if self.cut is None else min(self.cut, len(test.data))
+                b = test.data[self.pos:min(end, self.pos + n)]
+                self.pos += len(b)
+                return b
+
+            def geturl(self):
+                return self.final
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        def fake(url, referer, start, end, timeout=30):
+            self.calls.append((start, end))
+            self.urls.append(url)
+            # the redirector sends every request on to its node
+            return Resp(start, 2 * grab.CHUNK + 777 if len(self.calls) == 1 else None, "https://node1.cdn.example/a.mp4")
+
+        grab._request = fake
+
+    def tearDown(self):
+        grab._request = self._orig
+
+    def test_whole_file_in_two_requests_after_a_stall(self):
+        old, grab.MODE = grab.MODE, "stream"
+        try:
+            job = grab.Job(self.g, {"key": "s", "url": "https://cdn.example/a.mp4", "name": "a.mp4", "meta": {}})
+            self.g.jobs["s"] = job
+            job.start()
+            job.workers[0].join(10)
+        finally:
+            grab.MODE = old
+        self.assertEqual(job.status, "done", job.error)
+        with open(job.dest, "rb") as f:
+            self.assertEqual(f.read(), self.data)
+        # open-ended both times; the second from the very byte the stall cut at (a CDN that stalls every
+        # few MB must still get through: starting the chunk over each time never did, seen live)
+        self.assertEqual(self.calls, [(0, None), (2 * grab.CHUNK + 777, None)])
+        # the second goes straight to the node the redirector chose (the redirector itself hangs at times)
+        self.assertEqual(self.urls, ["https://cdn.example/a.mp4", "https://node1.cdn.example/a.mp4"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -326,5 +326,45 @@ class SamsungWake(unittest.TestCase):
         self.assertIsNone(t.ws)
 
 
+class AddFromSearch(unittest.TestCase):
+    """After "Add" the TV is answered at once and follows the download; the film is listed before it plays."""
+
+    def job(self, **kw):
+        j = mock.Mock(name="job", linked=False, source=None, status="downloading", created=1.0, total=100, speed=0,
+                      note=None, error=None, meta={"title": "Film", "year": 2015})
+        j.name = "Film (2015).mp4"
+        j.have.return_value = 10
+        j.info.return_value = {"key": "k", "have": 10, "total": 100}
+        for k, v in kw.items():
+            setattr(j, k, v)
+        return j
+
+    def test_preparing_film_is_listed_not_playable(self):
+        with mock.patch.dict(server.GRABS.jobs, {"k": self.job()}, clear=True):
+            items = server.preparing_items(set())
+        self.assertEqual([(i["id"], i["download"]["preparing"], i["download"]["streamable"]) for i in items],
+                         [("Film (2015).mp4", True, False)])
+        with mock.patch.dict(server.GRABS.jobs, {"k": self.job(linked=True)}, clear=True):
+            self.assertEqual(server.preparing_items(set()), [])   # playable: the file itself is listed
+
+    def test_status_follows_the_download(self):
+        server.ADDS["a"] = {"state": "downloading", "id": "Film (2015).mp4", "key": "k", "at": 0}
+        j = self.job()
+        with mock.patch.dict(server.GRABS.jobs, {"k": j}, clear=True):
+            self.assertEqual(server.find_status("a")["state"], "downloading")
+            j.linked = True
+            self.assertEqual(server.find_status("a")["state"], "ready")
+            j.linked, j.status, j.error = False, "error", "the CDN does not give the file"
+            self.assertEqual(server.find_status("a")["error"], "the CDN does not give the file")
+        with self.assertRaises(ValueError):
+            server.find_status("nope")
+
+    def test_stale_result_fails_before_any_thread(self):
+        with mock.patch.object(server.threading, "Thread") as th:
+            with self.assertRaises(ValueError):
+                server.find_add_async("gone", "Voice", {})
+        th.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

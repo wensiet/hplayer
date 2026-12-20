@@ -462,10 +462,30 @@ def library_order(i):
 
 
 def library_items():
-    """Files on disk plus the not-yet-downloaded episodes of series added from the extension."""
+    """Files on disk, the not-yet-downloaded episodes of series added from the extension, and films
+    being downloaded whose start is not in yet (listed at once, "preparing": not playable yet)."""
     items = scan_library()
-    remote = SERIES.remote_items({i["id"] for i in items})
+    have = {i["id"] for i in items}
+    remote = SERIES.remote_items(have) + preparing_items(have)
     return sorted(items + remote, key=library_order) if remote else items
+
+
+def preparing_items(present_ids):
+    """Films added to the download that are not playable yet: the viewer sees what they added right away
+    (a cold CDN can take minutes to give a file's start), with how much is in."""
+    out = []
+    for job in list(GRABS.jobs.values()):
+        iid = job.name.replace(os.sep, "/")
+        if job.linked or job.source or iid in present_ids or job.status in ("done", "cancelled"):
+            continue
+        info = job.info()
+        out.append({"id": iid, "title": job.meta.get("title") or os.path.splitext(os.path.basename(job.name))[0],
+                    "series": None, "season": None, "episode": None, "year": job.meta.get("year"),
+                    "description": job.meta.get("description") or "", "size": 0, "added": job.created,
+                    "has_meta": False, "url": "/media/" + quote(iid), "poster": None, "subtitles": None,
+                    "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
+                    "download": dict(info, source="browser", streamable=False, preparing=True)})
+    return out
 
 
 def _int_or_none(v):
@@ -649,7 +669,7 @@ REMOTE = Remote()
 
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
 TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs", "/api/search",
-          "/api/find")
+          "/api/find", "/api/find/status")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
 TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched",   # feedback on the TV
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
@@ -1047,23 +1067,77 @@ def _tmdb_poster(url):
         return None
 
 
+ADDS = {}   # add id -> {"state": "preparing" | "downloading" | "ready" | "error", "show" | "id" | "key", "error"}
+
+
+def find_add_async(rid, voice, meta):
+    """Answer the TV at once and add in the background: getting the link and the file size can take a
+    cold CDN a minute, and the TV used to sit on "Adding…" with nothing to show. The TV then polls
+    find_status(). A result that is gone (the server restarted) fails here, before any thread."""
+    _found(rid)
+    aid = os.urandom(6).hex()
+    ADDS[aid] = {"state": "preparing", "at": time.time()}
+
+    def run():
+        try:
+            ADDS[aid].update(find_add(rid, voice, meta))
+        except Exception as e:
+            ADDS[aid].update(state="error", error=str(e) or e.__class__.__name__)
+    threading.Thread(target=run, daemon=True).start()
+    for old in [k for k, v in ADDS.items() if time.time() - v["at"] > 6 * 3600]:
+        ADDS.pop(old, None)
+    return {"ok": True, "add": aid}
+
+
+def find_status(aid):
+    """Where an add is: preparing (getting the link), downloading (how much is in), ready, error."""
+    a = ADDS.get(aid)
+    if not a:
+        raise ValueError("unknown add")
+    out = {k: v for k, v in a.items() if k != "at"}
+    if a.get("show"):
+        out["state"] = "ready"
+    elif a.get("key"):
+        job = GRABS.jobs.get(a["key"])
+        if not job:
+            out.update(state="error", error="the download is gone (cancelled?)")
+        else:
+            out.update(have=job.have(), total=job.total, speed=round(job.speed), note=job.note)
+            if job.linked or job.status == "done":
+                out["state"] = "ready"
+            elif job.status in ("error", "expired"):
+                out.update(state="error", error=job.error or job.status)
+            else:
+                out["state"] = "downloading"
+    return out
+
+
 def find_add(rid, voice, meta):
     """Add what the viewer picked: a series as a lazy series (episodes download as they are watched),
-    a film as a download. Returns where the TV goes: {"show": name} or {"id": library id}."""
+    a film as a download. Returns where the TV goes: {"show": name} or {"id": library id, "key": job}."""
     r = _found(rid)
     pl = r.get("_pl") or playlist.fetch(r["_embed"], r["page"], r["_cookie"])
     title = safe_name(str(meta.get("title") or r["title"])) or "Video"
     poster = _tmdb_poster(meta.get("poster"))
     if pl["kind"] == "series":
         sub = SERIES.add(r["_embed"], r["page"], title, str(voice or ""), 1080, poster, meta.get("overview"), r["_cookie"])
-        return {"ok": True, "show": sub["name"]}
+        return {"ok": True, "show": sub["name"], "state": "ready"}
     v = next((x for x in pl.get("voices") or [] if x["title"] == voice), None) or (pl.get("voices") or [None])[0]
     if not v:
         raise ValueError("the site lists no voice-over for this film")
-    url, _q = playlist.mp4_url(r["_embed"], v["data"], 1080, lambda u: grab.remote_size(u, r["page"]), r["_cookie"])
+    sizes = {}
+
+    def size_of(u):
+        sizes[u] = grab.remote_size(u, r["page"])
+        return sizes[u]
+    url, _q = playlist.mp4_url(r["_embed"], v["data"], 1080, size_of, r["_cookie"])
+    size = sizes.get(url)   # the answer the link was chosen by: asking a cold CDN again may get none
+    same = next((i for i in scan_library() if size and i["size"] == size and not i.get("series")), None)
+    if same:   # this very file is in the library already (same size to the byte): open it, never a second copy
+        return {"ok": True, "id": same["id"], "state": "ready"}
     m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None}
     job, _created = GRABS.add(url, r["page"], {k: x for k, x in m.items() if x}, poster, page=r["page"])
-    return {"ok": True, "id": job.info()["id"]}
+    return {"ok": True, "id": job.info()["id"], "key": job.key, "state": "downloading"}
 
 
 # --------------------------------------------------------------------------- http
@@ -1128,18 +1202,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
-            if path == "/api/browser/page":   # Mac only: what browser_page() gets for a URL (writing a source module)
-                u = (parse_qs(urlparse(self.path).query).get("url") or [""])[0]
-                if not u.startswith(("http://", "https://")):
-                    return self._err(400, "url=")
-                try:
-                    return self._json(browser_page(u))
-                except OSError as e:
-                    return self._err(504, str(e))
             if path == "/api/sources":          # for the browser extension: how to spot the players sources know
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
                 return self._json(recs_status())
+            if path == "/api/find/status":
+                try:
+                    return self._json(find_status((parse_qs(urlparse(self.path).query).get("add") or [""])[0]))
+                except ValueError as e:
+                    return self._err(404, str(e))
             if path in ("/api/search", "/api/find"):
                 qs = parse_qs(urlparse(self.path).query)
                 arg = lambda k: (qs.get(k) or [""])[0].strip()
@@ -1358,7 +1429,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/find/voices":
                 return self._json(find_voices(data.get("id")))
             if path == "/api/find/add":
-                return self._json(find_add(data.get("id"), data.get("voice"), dict(data.get("meta") or {})))
+                return self._json(find_add_async(data.get("id"), data.get("voice"), dict(data.get("meta") or {})))
             if path == "/api/playlist":
                 remember_cookie(data.get("page") or data.get("embed"), data.get("cookie"))
                 return self._json(playlist.fetch(str(data["embed"]), data.get("page"), data.get("cookie")))

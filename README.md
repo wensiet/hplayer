@@ -24,7 +24,7 @@ Requirements: macOS, Python 3.9+, an LG webOS or Samsung Tizen TV on the same ne
 
 - **Plays on the TV's own browser.** No app store, no casting: the TV opens a page served by your Mac and buffers ahead, so Wi-Fi hiccups do not stop the picture.
 - **Made for the remote.** Arrow-key navigation, ±10 s / ±1 min seeking, audio tracks and subtitles on the colour keys, "next episode" when the credits start, fullscreen by itself.
-- **Watch while it downloads.** The browser extension hands over the video a site's player is playing; the server downloads it in parallel chunks from where the TV is reading, so playback starts in seconds and seeking forward works. With a local source module for the player, series show up whole and download lazily, episode by episode.
+- **Watch while it downloads.** The browser extension hands over the video a site's player is playing; the server downloads it in one long stream from where the TV is reading, so playback starts in seconds and seeking forward works. With a local source module for the player, series show up whole and download lazily, episode by episode.
 - **Fixes TV-hostile files on the fly.** Huge `moov` boxes and many audio tracks are rewritten into a virtual file the TV can open; nothing on disk changes.
 - **Turns the TV on for you.** Wake-on-LAN, screen-on, fullscreen, and a spare remote button that opens hplayer where you left off.
 - **Recommends what to watch next.** A rule-based engine over TMDB, your watch history and ratings; optionally an LLM picks the row, explains each choice and adds finds of its own.
@@ -40,7 +40,7 @@ flowchart LR
   end
   srv -- "HTTP + Range" --> tv["TV browser<br/>LG webOS · Samsung Tizen"]
   srv -- "webOS / Tizen API<br/>wake, open, keys" --> tv
-  cdn["Video CDN"] -- "parallel chunks" --> srv
+  cdn["Video CDN"] -- "one stream from where the TV reads" --> srv
   srv -. "titles only" .-> tmdb["TMDB<br/>+ optional LLM"]
 ```
 
@@ -122,7 +122,7 @@ Installation, once: `chrome://extensions` → "Developer mode" → "Load unpacke
 
 How to use it: open a film, press Play, click the extension icon, pick the quality and press "Download to hplayer". In a couple of seconds the film appears in the library, and you can watch it while it downloads. The voice-over is the one that was selected in the player.
 
-- The server downloads in 4 MB chunks in 4 threads, always starting from the place the TV is watching right now, so seeking forward works too.
+- The server downloads in one long stream, always starting from the place the TV is watching right now, so seeking forward works too (it reconnects by itself when the CDN stalls). `HPLAYER_GRAB_MODE=chunks` switches back to 4 parallel 4 MB requests.
 - Links live for a few hours. If a link has expired, the download pauses. Open the film's page and press Play: the extension passes the new link by itself.
 - If the CDN is slow, the download in the admin page gets a link to the film's page: open it and press Play, and the fresh link is swapped in on the fly. For series episodes the server first tries to refresh the link itself.
 - Unfinished downloads sit in `state/grabs/` and resume after a server restart. Deleting a film in the admin page cancels the download.

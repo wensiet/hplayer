@@ -231,7 +231,7 @@
       if (r.readyState !== 4) return;
       var data = null;
       try { data = JSON.parse(r.responseText); } catch (e) {}
-      if (cb) cb(r.status >= 200 && r.status < 300 ? null : r.status || "net", data);
+      if (cb) cb(r.status >= 200 && r.status < 300 ? null : r.status || "net", data, r.responseText || "");
     };
     r.send(body != null ? JSON.stringify(body) : null);
   }
@@ -560,15 +560,30 @@
     if (f) focusEl(f);
   }
   function findMsg(head, msg) { findShow(head, '<div class="msg">' + esc(msg) + "</div>"); }
+  // what went wrong, in the server's words when it said any ("net": the Mac did not answer)
+  function errText(err, text) {
+    if (err === "net" || err === 0) return "the Mac does not answer (is hplayer running?)";
+    text = (text || "").replace(/^\s+|\s+$/g, "");
+    return text && text.charAt(0) !== "{" && text.length < 300 ? text : "error " + err;
+  }
+  // the server forgot the results (it restarted): search again by itself, once, instead of an error
+  function findGone(text) {
+    if (!/search again/.test(text || "") || findRetried || !findFor) return false;
+    findRetried = true;
+    findStart(findFor);
+    return true;
+  }
+  var findRetried = false;
   function findStart(r) {
     if (!r) return;
+    if (r !== findFor) findRetried = false;
     findFor = r; findStage = "wait";
     findMsg("Find on sites", "Looking for “" + r.title + "”…");
     xhr("GET", "/api/find?title=" + encodeURIComponent(r.title || "") + "&original=" + encodeURIComponent(r.original_title || "") +
-      "&year=" + (r.year || "") + "&media=" + (r.media || ""), null, function (err, data) {
+      "&year=" + (r.year || "") + "&media=" + (r.media || ""), null, function (err, data, text) {
       if (findFor !== r || findStage !== "wait") return;
       findRes = (data && data.items) || [];
-      if (err) { findStage = "msg"; return findMsg("Find on sites", "The search failed (" + err + ")"); }
+      if (err) { findStage = "msg"; return findMsg("Find on sites", "The search failed: " + errText(err, text)); }
       findResults();
     });
   }
@@ -589,9 +604,10 @@
     for (var i = 0; i < findRes.length; i++) if (findRes[i].id === id) findPick = findRes[i];
     findStage = "wait";
     findMsg(findPick ? findPick.title : "", "Reading the voice-overs…");
-    xhr("POST", "/api/find/voices", { id: id }, function (err, data) {
+    xhr("POST", "/api/find/voices", { id: id }, function (err, data, text) {
       if (findStage !== "wait") return;
-      if (err || !data) { findStage = "msg"; return findMsg(findPick.title, "Could not read this page (" + err + ")"); }
+      if (err && findGone(text)) return;
+      if (err || !data) { findStage = "msg"; return findMsg(findPick.title, "Could not read this page: " + errText(err, text)); }
       findStage = "voices";
       findVoicesList = data.voices || [];
       if (!findVoicesList.length) return findMsg(findPick.title, "The site lists no voice-over for it.");
@@ -611,24 +627,32 @@
     findStage = "wait";
     findMsg(findPick.title, "Adding…");
     xhr("POST", "/api/find/add", { id: findPick.id, voice: v.title,
-      meta: { title: r.title, year: r.year, overview: r.overview, poster: r.poster } }, function (err, data) {
+      meta: { title: r.title, year: r.year, overview: r.overview, poster: r.poster } }, function (err, data, text) {
       if (findStage !== "wait") return;
-      if (err || !data) { findStage = "msg"; return findMsg(findPick.title, "Could not add it (" + err + ")"); }
-      findClose();
-      if (data.show) {
-        toast("Added: episodes download as you watch them");
-        return load(function () { go("#show/" + encodeURIComponent(data.show)); });
-      }
-      toast("Downloading, it starts in a few seconds…");
-      waitPlayable(data.id, Date.now());
+      if (err && findGone(text)) return;
+      if (err || !data || !data.add) { findStage = "msg"; return findMsg(findPick.title, "Could not add it: " + errText(err, text)); }
+      findStage = "progress";
+      findPoll(data.add, findPick.title, Date.now());
     });
   }
-  function waitPlayable(id, since) {   // a film: the library lists it once the start of the file is in
-    load(function () {
-      var it = byId[id];
-      if (it && (!it.download || it.download.streamable)) return go("#play/" + encodeURIComponent(id));
-      if (Date.now() - since > 90000) return toast("Still downloading: it is in the library, try in a minute");
-      setTimeout(function () { waitPlayable(id, since); }, 2000);
+  // after "Add": what the server is doing, until the film can be played (it then starts) or the series
+  // page can be opened. Back leaves the panel; the download goes on and the film is in the library.
+  function findPoll(aid, title, since) {
+    if (findStage !== "progress") return;
+    xhr("GET", "/api/find/status?add=" + aid, null, function (err, st, text) {
+      if (findStage !== "progress") return;
+      if (err || !st) { findStage = "msg"; return findMsg(title, "Lost track of it: " + errText(err, text)); }
+      if (st.state === "error") { findStage = "msg"; return findMsg(title, "It did not work: " + (st.error || "error")); }
+      if (st.state === "ready") {
+        findClose();
+        if (st.show) { toast("Added: episodes download as you watch them"); return load(function () { go("#show/" + encodeURIComponent(st.show)); }); }
+        return load(function () { go("#play/" + encodeURIComponent(st.id)); });
+      }
+      var mins = Math.floor((Date.now() - since) / 60000);
+      findMsg(title, st.state === "preparing" ? "Getting the link from the site…" :
+        "Preparing the film: " + Math.round((st.have || 0) / 1048576) + " MB in" + (st.speed ? ", " + (st.speed / 1048576).toFixed(1) + " MB/s" : "") +
+        ". It starts by itself once its beginning is here." + (mins >= 2 ? " The site's video server is slow today; Back leaves this, the film stays in the library." : ""));
+      setTimeout(function () { findPoll(aid, title, since); }, 2000);
     });
   }
   function findStepBack() {   // Back inside the panel: voices → matches → closed
@@ -969,6 +993,11 @@
   }
 
   function openPlayer(it, at) {
+    if (it.download && it.download.preparing) {
+      toast("Still preparing: " + Math.round((it.download.have || 0) / 1048576) + " MB in. It can be watched once its beginning is here");
+      if (view === "player") return;
+      return history.back();
+    }
     if (it.download && !it.download.streamable) {
       toast("Still downloading and the index (moov) is at the end of the file: it can be watched once the download is done");
       if (view === "player") return;
