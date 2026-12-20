@@ -772,7 +772,9 @@ class Grabber:
             raise
 
     def _fresh_url_once(self, src):
-        size = lambda u: remote_size(u, None)
+        # Ask twice before deciding a quality is missing: the balancer sometimes does not answer the
+        # size check in time, and one timeout silently dropped a 1080p episode to 720p or 480p (seen live).
+        size = lambda u: remote_size(u, None) or remote_size(u, None)
         try:
             return playlist.mp4_url(src["embed"], src["data"], src["quality"], size)
         except (OSError, ValueError) as first:
@@ -789,22 +791,36 @@ class Grabber:
                             return playlist.mp4_url(src["embed"], v["data"], src["quality"], size)
             raise first
 
+    def fresh_same_file(self, job, tries=3):
+        """A fresh link from the player to the same file as this download, or None. The CDN keeps two
+        encodes of an episode at the same quality (live: 499 MB and 920 MB) and the balancer hands out
+        either, so ask a few times; a link to the other encode must never be mixed into this file."""
+        seen = []
+        name = job.url.rsplit("/", 1)[-1]           # "1080.mp4": the same quality, never a fallback to a lower one
+        for _ in range(tries):
+            try:
+                url = playlist.resolve(job.source["embed"], job.source["data"]) + "/" + name
+            except (OSError, ValueError) as e:
+                seen.append("no link (%s)" % str(e)[:40])
+                continue
+            if url == job.url:
+                return None
+            size = remote_size(url, job.referer)
+            if size == job.total:
+                return url
+            seen.append("%s bytes" % size)
+        print("hplayer: grab %s: no fresh link to the same file (%d bytes): %s"
+              % (job.key, job.total or 0, ", ".join(seen)))
+        return None
+
     def swap_link(self, job):
-        """CDN lags on a series episode: a fresh link from the player, no Chrome involved.
-        Only a link to a file of the same size: a CDN can hold two encodes and another one's
-        chunks written into this file made it unplayable partway through."""
-        try:
-            url, _ = self._fresh_url_once(job.source)
-        except (OSError, ValueError) as e:
-            print("hplayer: grab %s: no fresh link from the player (%s)" % (job.key, str(e)[:80]))
+        """CDN lags on a series episode (or the server just started): a fresh link from the player,
+        no Chrome involved, only to the same file (see fresh_same_file)."""
+        if not job.total:
             return
-        size = remote_size(url, None)
-        if job.total and size != job.total:
-            print("hplayer: grab %s: fresh link is another file (%s bytes vs %d), keeping the current one"
-                  % (job.key, size, job.total))
-            return
-        if job.new_url(url):
-            print("hplayer: grab %s: CDN lags, switched to a fresh link from the player" % job.key)
+        url = self.fresh_same_file(job)
+        if url and job.new_url(url):
+            print("hplayer: grab %s: switched to a fresh link from the player" % job.key)
             job.save(force=True)
 
     def _speed_loop(self):
@@ -844,14 +860,8 @@ class Grabber:
 
     def try_faster(self, job, bps):
         """Switch a slow download to a fresh link from the player; _speed_loop judges it next window."""
-        try:
-            url, _ = self._fresh_url_once(job.source)
-        except (OSError, ValueError) as e:
-            print("hplayer: grab %s: slow (%.1f MB/s), no fresh link from the player (%s)" % (job.key, bps / 1e6, str(e)[:80]))
-            return
-        if url == job.url:
-            return
-        if remote_size(url, job.referer) != job.total:   # another encode: never mix it into this file
+        url = self.fresh_same_file(job)
+        if not url:
             return
         old = job.url
         if job.new_url(url):
