@@ -401,6 +401,9 @@ class Job:
         the stream stalls, when it reaches a chunk that is in already, or when the reader jumps away."""
         fd, fails = None, 0
         resume = None   # the byte a dead stream got to: the next one goes on from there, not from its chunk's start
+        # Where the CDN's redirector sent the last stream: reconnect straight there. The redirector itself
+        # hangs now and then (seen: 20-25 s with no answer while its node streamed at 5 MB/s).
+        node, node_url, node_fails = None, None, 0
         try:
             while self.status == "downloading":
                 with self.cond:
@@ -416,8 +419,13 @@ class Job:
                 start = resume if resume is not None and resume // CHUNK == i and resume > i * CHUNK else i * CHUNK
                 resume = None
                 pos = start
+                if node_url != self.url:   # a fresh link: its node is not known yet
+                    node, node_url, node_fails = None, self.url, 0
                 try:
-                    with _request(self.url, self.referer, start, None, STALL) as r:
+                    with _request(node or self.url, self.referer, start, None, STALL) as r:
+                        final = r.geturl()
+                        if final and final != self.url:
+                            node = final
                         if r.status != 206 and not (r.status == 200 and start == 0):
                             raise ValueError("the server does not support Range (HTTP %d)" % r.status)
                         m = re.search(r"/(\d+)$", r.headers.get("Content-Range") or "")
@@ -441,8 +449,8 @@ class Job:
                             os.pwrite(fd, b, pos)
                             pos += len(b)
                             self._count(len(b))
-                            if fails:
-                                fails = 0
+                            if fails or node_fails:
+                                fails = node_fails = 0
                                 self.note = None
                             # every chunk the stream has passed in full is in
                             while i < self.nchunks and pos >= min(self.total, (i + 1) * CHUNK):
@@ -474,6 +482,10 @@ class Job:
                     continue
                 if pos > start:
                     resume = pos   # what came is on disk: the next stream starts after it
+                elif node:
+                    node_fails += 1
+                    if node_fails >= 2:   # the node itself is gone: ask the redirector again
+                        node, node_fails = None, 0
                 fails += 1
                 with self.cond:
                     self.streak += 1

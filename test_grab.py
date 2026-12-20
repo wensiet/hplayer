@@ -185,14 +185,14 @@ class StreamMode(unittest.TestCase):
         os.makedirs(os.path.join(d, "in"))
         self.g = grab.Grabber(os.path.join(d, "grabs"), os.path.join(d, "in"))
         self.data = os.urandom(5 * grab.CHUNK + 12345)
-        self.calls = []
+        self.calls, self.urls = [], []
         self._orig = grab._request
 
         test = self
 
         class Resp:
-            def __init__(self, start, cut):
-                self.status, self.pos, self.cut = 206, start, cut
+            def __init__(self, start, cut, final):
+                self.status, self.pos, self.cut, self.final = 206, start, cut, final
                 self.headers = {"Content-Range": "bytes %d-%d/%d" % (start, len(test.data) - 1, len(test.data))}
 
             def read(self, n):
@@ -203,6 +203,9 @@ class StreamMode(unittest.TestCase):
                 self.pos += len(b)
                 return b
 
+            def geturl(self):
+                return self.final
+
             def __enter__(self):
                 return self
 
@@ -211,7 +214,9 @@ class StreamMode(unittest.TestCase):
 
         def fake(url, referer, start, end, timeout=30):
             self.calls.append((start, end))
-            return Resp(start, 2 * grab.CHUNK + 777 if len(self.calls) == 1 else None)
+            self.urls.append(url)
+            # the redirector sends every request on to its node
+            return Resp(start, 2 * grab.CHUNK + 777 if len(self.calls) == 1 else None, "https://node1.cdn.example/a.mp4")
 
         grab._request = fake
 
@@ -233,6 +238,8 @@ class StreamMode(unittest.TestCase):
         # open-ended both times; the second from the very byte the stall cut at (a CDN that stalls every
         # few MB must still get through: starting the chunk over each time never did, seen live)
         self.assertEqual(self.calls, [(0, None), (2 * grab.CHUNK + 777, None)])
+        # the second goes straight to the node the redirector chose (the redirector itself hangs at times)
+        self.assertEqual(self.urls, ["https://cdn.example/a.mp4", "https://node1.cdn.example/a.mp4"])
 
 
 if __name__ == "__main__":
