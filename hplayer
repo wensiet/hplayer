@@ -22,7 +22,9 @@ PIDF="$STATE/server.pid"
 LOG="$STATE/server.log"
 mkdir -p "$STATE" "$DIR/inputs"
 
-running() { [[ -f "$PIDF" ]] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+# The pid file outlives a reboot, and by then its number may belong to somebody else's process:
+# "running" means that this pid is our server.py, not merely that some process has it.
+running() { [[ -f "$PIDF" ]] && ps -o command= -p "$(cat "$PIDF")" 2>/dev/null | grep -qF "$DIR/server.py"; }
 lan_ip() { ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo 127.0.0.1; }
 urls() {
   local ip; ip="$(lan_ip)"
