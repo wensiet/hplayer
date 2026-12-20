@@ -13,6 +13,7 @@ What leaves the machine: titles/years of what was watched and of the candidates.
 import json
 import os
 import re
+import time
 import urllib.request
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -36,7 +37,7 @@ def chat(key, system, user, model=MODEL, timeout=240):
     # No thinking: measured on the real prompt, V4 Pro with reasoning on spent the whole budget thinking and
     # returned nothing (also with effort "low" and a reasoning token cap: both ignored by the provider);
     # with reasoning off it answers in ~13 s for ~$0.004, and the picks are good.
-    body = json.dumps({"model": model, "temperature": 0.4, "max_tokens": 6000,
+    body = json.dumps({"model": model, "temperature": 0.4, "max_tokens": 12000,
                        "reasoning": {"enabled": False},
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}).encode()
     req = urllib.request.Request(URL, data=body, headers={
@@ -66,12 +67,17 @@ Rules:
   the viewer has not watched: things the engine cannot see (a director's new film, a cult classic close
   to their taste, a hidden gem). Only real, released titles; give the exact title and year so they can
   be looked up. Same reason rules.
-- Also group candidates into up to {rows} themed rows, like a streaming service's home screen: each with a
+- Also group titles into up to {rows} themed rows, like a streaming service's home screen: each with a
   short, specific title in {lang} (up to 40 characters, e.g. "Crime with dark humour", "Puzzles like Dark"),
-  6 to 10 candidate keys each, different themes. A key may be in a row and in the picks.
+  6 to 12 titles each, all different themes: moods, eras, countries, makers, plot ideas, not only genres.
+  Mostly candidate keys; rows should mostly use candidates that are not in your picks, so the screen does
+  not repeat itself. Each row may also bring up to 3 titles of its own ("own", same rules as the extras:
+  real, released, not watched, exact title and year). If the date suggests a season or a holiday, one row
+  may be about it, but only with titles that fit the viewer's taste.
 - Answer with JSON only, no comments:
   {{"picks": [{{"key": "...", "why": "..."}}],
-    "rows": [{{"title": "...", "keys": ["...", "..."]}}],
+    "rows": [{{"title": "...", "keys": ["...", "..."],
+              "own": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series"}}]}}],
     "extras": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series", "why": "..."}}]}}"""
 
 
@@ -103,7 +109,7 @@ def candidates_text(cands, genre_names):
                     "type": "series" if c["media"] == "tv" else "film",
                     "year": (r.get("first_air_date") or r.get("release_date") or "")[:4],
                     "rating": round(r.get("vote_average") or 0, 1), "genres": genres,
-                    "engine_reason": because, "overview": (r.get("overview") or "")[:220]})
+                    "engine_reason": because, "overview": (r.get("overview") or "")[:160]})
     return json.dumps(out, ensure_ascii=False)
 
 
@@ -124,20 +130,26 @@ def parse_picks(text, valid, max_extras=4):
         if k in valid and k not in seen:
             seen.add(k)
             out.append({"key": k, "why": str(p.get("why") or "").strip()[:140]})
-    extras = []
-    for e in (data.get("extras") or [])[:max_extras]:
+    return out, _own(data.get("extras"), max_extras)
+
+
+def _own(lst, n):
+    """The model's own titles (unchecked: recs.verify_extras looks each one up on TMDB)."""
+    out = []
+    for e in (lst if isinstance(lst, list) else [])[:n]:
         if not isinstance(e, dict) or not str(e.get("title") or "").strip():
             continue
         y = e.get("year")
-        extras.append({"title": str(e["title"]).strip()[:200], "original_title": str(e.get("original_title") or "").strip()[:200],
-                       "year": int(y) if str(y).isdigit() else None,
-                       "media": "tv" if str(e.get("type") or "").lower().startswith(("series", "tv", "сериал")) else "movie",
-                       "why": str(e.get("why") or "").strip()[:140]})
-    return out, extras
+        out.append({"title": str(e["title"]).strip()[:200], "original_title": str(e.get("original_title") or "").strip()[:200],
+                    "year": int(y) if str(y).isdigit() else None,
+                    "media": "tv" if str(e.get("type") or "").lower().startswith(("series", "tv", "сериал")) else "movie",
+                    "why": str(e.get("why") or "").strip()[:140]})
+    return out
 
 
-def parse_rows(text, valid, max_rows=4, min_items=4, max_items=10):
-    """Themed rows from the model's answer: [{title, keys}], keys from `valid` only, rows too short dropped."""
+def parse_rows(text, valid, max_rows=10, min_items=4, max_items=12, max_own=3):
+    """Themed rows from the model's answer: [{title, keys, own}], keys from `valid` only, plus up to
+    `max_own` titles of the model's own (unchecked); rows too short (keys and own together) dropped."""
     m = re.search(r"\{.*\}", text or "", re.S)
     try:
         data = json.loads(m.group(0)) if m else {}
@@ -152,18 +164,20 @@ def parse_rows(text, valid, max_rows=4, min_items=4, max_items=10):
         for k in r.get("keys") or []:
             if str(k) in valid and str(k) not in keys:
                 keys.append(str(k))
-        if title and len(keys) >= min_items:
-            out.append({"title": title, "keys": keys[:max_items]})
+        own = _own(r.get("own"), max_own)
+        if title and len(keys) + len(own) >= min_items:
+            out.append({"title": title, "keys": keys[:max_items], "own": own})
         if len(out) >= max_rows:
             break
     return out
 
 
-def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None, rows=4):
+def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None, rows=4,
+           today=None):
     """The LLM's choice: (picks from cands [{key, why}], possibly fewer than n; its own unchecked
-    suggestions [{title, original_title, year, media, why}]; themed rows [{title, keys}]; usage info)."""
+    suggestions [{title, original_title, year, media, why}]; themed rows [{title, keys, own}]; usage info)."""
     system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras, rows=rows)
-    user = (profile_text(seeds, hidden, people=people) +
+    user = ("Today is %s.\n\n" % (today or time.strftime("%Y-%m-%d")) + profile_text(seeds, hidden, people=people) +
             "\n\nCandidates (JSON):\n" + candidates_text(cands, genre_names) +
             "\n\nChoose %d: about %d films and %d series." % (n, films, n - films))
     text, usage = (chat_fn or chat)(key, system, user)

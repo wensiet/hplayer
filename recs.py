@@ -50,9 +50,20 @@ PEOPLE_MIN = {"maker": 2, "actor": 3}  # distinct titles (a franchise counts onc
 PEOPLE_TOP = 10          # favourite people whose other works become candidates
 PEOPLE_COEF = 0.6        # their works weigh less than "watched together" lists
 MAKER_JOBS = ("Director", "Creator")
-SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
-ROWS = 4                 # themed rows the LLM groups the candidates into ("Crime with dark humour")
-EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
+SHORTLIST = 120          # candidates handed to the LLM (llm.py) to pick the row and the themed rows from
+ROWS = 10                # themed rows the LLM groups the candidates into ("Crime with dark humour")
+EXTRAS = 12              # titles of its own the LLM may add (each checked on TMDB), mixed into the row
+ROW_OWN = 3              # titles of its own the LLM may add to each themed row (checked on TMDB too)
+ROW_MAX = 12             # cards in one row of the "For you" screen
+ROW_MIN = 5              # a row left with fewer (after the checks and the repeats) is dropped
+ALL_ROWS = 18            # rows on the "For you" screen at most, the LLM's and the engine's together
+APPEARS = 2              # one title in at most this many rows
+BECAUSE_ROWS = 3         # "Because you watched X": for the most recent of the most liked titles
+PEOPLE_ROWS = 3          # "More from <favourite person>"
+GEM_RATING, GEM_VOTES = 7.3, (50, 1500)   # "Hidden gems": rated high by few
+FRESH_YEARS = 1          # "New for you": released this year or the year before
+FRESH_TTL = 24 * 3600    # TMDB "discover" of new titles in the favourite genres: once a day
+LOOKUP_TTL = 30 * 24 * 3600   # the LLM's own titles looked up on TMDB: remembered for a month
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
 COEF = {"recommendations": 1.0, "similar": 0.5}
 # TMDB "similar" (keyword overlap) is mostly noise in practice (Terminator -> Pokemon 2000), so it is
@@ -343,13 +354,20 @@ def _jaccard(a, b):
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
-def score(seeds, lists, hidden, have_ids, trending=None):
-    """seeds: [{key, title, weight, match}], lists: {seed key: {"recommendations": [...], "similar": [...]}}.
-    Returns candidates sorted by score: [{key, media, id, raw, score, because: {seed title: part}, genres}]."""
+def genre_profile(seeds):
+    """{genre id: summed weight of the titles with it} (dropped titles pull a genre down)."""
     profile = {}
     for s in seeds:
         for g in (s.get("match") or {}).get("genres") or []:
             profile[g] = profile.get(g, 0) + s["weight"]
+    return profile
+
+
+def score(seeds, lists, hidden, have_ids, trending=None, fresh=None):
+    """seeds: [{key, title, weight, match}], lists: {seed key: {"recommendations": [...], "similar": [...]}}.
+    trending (cold start) and fresh (new titles in the favourite genres) join with a small weight and no reason.
+    Returns candidates sorted by score: [{key, media, id, raw, score, because: {seed title: part}, genres}]."""
+    profile = genre_profile(seeds)
     cands = {}
 
     def add(r, media, part, reason):
@@ -371,6 +389,9 @@ def score(seeds, lists, hidden, have_ids, trending=None):
         media = r.get("media_type")
         if media in ("tv", "movie"):
             add(r, media, 0.3 / (1 + rank), None)
+    for rank, r in enumerate(fresh or []):               # new releases: they have few neighbours yet
+        if r.get("media_type") in ("tv", "movie"):
+            add(r, r["media_type"], 0.4 / (1 + rank / 4.0), None)
 
     hidden_genres = [h.get("genres") or [] for h in hidden.values()]
     # watched titles TMDB could not match (spelled "е" for "ё", say) still must not be suggested back
@@ -464,37 +485,33 @@ def _trim(results, n=20):
     return [{k: r.get(k) for k in KEEP if r.get(k) is not None} for r in results[:n]]
 
 
-def verify_extras(api, extras, seeds, hidden, have_ids, taken):
+def verify_extras(api, extras, seeds, hidden, have_ids, taken, looked=None):
     """The LLM's own suggestions, checked: each must exist on TMDB under that title (or original title)
     with the year within one, not be watched, hidden, already in the row, or poorly rated.
-    Returns candidates like score() makes, marked source="llm"."""
+    Returns candidates like score() makes, marked source="llm". `looked` remembers the lookups
+    (the model names the same titles day after day)."""
     watched = {_norm(s["title"]) for s in seeds}
+    looked = {} if looked is None else looked
     out = []
     for e in extras:
         if _norm(e["title"]) in watched or (e.get("original_title") and _norm(e["original_title"]) in watched):
             continue
-        hit = None
-        for q in [e["title"], e.get("original_title")]:
-            if not q:
+        lk = "%s|%s|%s|%s" % (e["media"], _norm(e["title"]), _norm(e.get("original_title")), e.get("year") or "")
+        got = looked.get(lk)
+        if got and time.time() - got.get("at", 0) < LOOKUP_TTL:
+            hit = got.get("hit")
+            if not hit:
                 continue
-            params = {"query": q}
-            if e.get("year"):
-                params["first_air_date_year" if e["media"] == "tv" else "year"] = e["year"]
-            res = api.get("/search/" + e["media"], **params).get("results") or []
-            want = {_norm(e["title"]), _norm(e.get("original_title"))} - {""}
-            for r in res[:5]:
-                names = {_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title"))}
-                y = _year(r)
-                if names & want and (not e.get("year") or not y or abs(y - e["year"]) <= 1):
-                    hit = r
-                    break
-            if hit:
-                break
-        if not hit:
-            print("hplayer: recommendations: the LLM's %r (%s) is not on TMDB, dropped" % (e["title"], e.get("year")))
-            continue
+        else:
+            hit = _lookup(api, e)
+            looked[lk] = {"at": time.time(), "hit": _trim([hit])[0] if hit else None}
+            if not hit:
+                print("hplayer: recommendations: the LLM's %r (%s) is not on TMDB, dropped" % (e["title"], e.get("year")))
+                continue
         key = "%s:%d" % (e["media"], hit["id"])
         if key in have_ids or key in hidden or key in taken:
+            continue
+        if _norm(hit.get("name") or hit.get("title")) in watched or _norm(hit.get("original_name") or hit.get("original_title")) in watched:
             continue
         if (hit.get("vote_count") or 0) >= MIN_RATING_VOTES and (hit.get("vote_average") or 0) < MIN_RATING:
             continue
@@ -502,6 +519,23 @@ def verify_extras(api, extras, seeds, hidden, have_ids, taken):
         out.append({"key": key, "media": e["media"], "id": hit["id"], "raw": hit, "base": 0.0, "score": 0.0,
                     "because": {}, "genres": hit.get("genre_ids") or [], "why": e["why"], "source": "llm"})
     return out
+
+
+def _lookup(api, e):
+    """The TMDB result for a title the LLM named: same title or original title, the year within one."""
+    want = {_norm(e["title"]), _norm(e.get("original_title"))} - {""}
+    for q in [e["title"], e.get("original_title")]:
+        if not q:
+            continue
+        params = {"query": q}
+        if e.get("year"):
+            params["first_air_date_year" if e["media"] == "tv" else "year"] = e["year"]
+        for r in (api.get("/search/" + e["media"], **params).get("results") or [])[:5]:
+            names = {_norm(r.get("name") or r.get("title")), _norm(r.get("original_name") or r.get("original_title"))}
+            y = _year(r)
+            if names & want and (not e.get("year") or not y or abs(y - e["year"]) <= 1):
+                return r
+    return None
 
 
 def aired(details):
@@ -636,6 +670,137 @@ def person_works(api, person, cache):
     return got
 
 
+def fresh_titles(api, seeds, cache, year=None):
+    """New films and series (this year and the last) in the three favourite genres, most popular
+    first: they have too few "watched together" neighbours to come up otherwise. Cached for a day."""
+    year = year or int(time.strftime("%Y"))
+    top = [g for g, w in sorted(genre_profile(seeds).items(), key=lambda x: -x[1]) if w > 0][:3]
+    if not top:
+        return []
+    out = []
+    for media, field in (("movie", "primary_release_date.gte"), ("tv", "first_air_date.gte")):
+        ck = "discover:%s:%s" % (media, ",".join(map(str, top)))
+        got = cache.get(ck)
+        if not got or time.time() - got.get("at", 0) > FRESH_TTL:
+            res = api.get("/discover/" + media, sort_by="popularity.desc", with_genres="|".join(map(str, top)),
+                          **{field: "%d-01-01" % (year - FRESH_YEARS), "vote_count.gte": 30}).get("results") or []
+            got = {"at": time.time(), "results": _trim([dict(r, media_type=media) for r in res])}
+            cache[ck] = got
+        out += got["results"]
+    return out
+
+
+def franchise_next(api, seeds, cache, have, hidden):
+    """The next parts of franchises (TMDB collections) the viewer has started: every released part
+    not watched yet, in release order, two per franchise at most."""
+    out, done = [], set()
+    year = int(time.strftime("%Y"))
+    for s in seeds:
+        m = s.get("match")
+        if s["weight"] <= 0 or not m or m["media"] != "movie":
+            continue
+        cr = cache.get("credits2:movie:%d" % m["id"]) or {}
+        coll = cr.get("collection")
+        if not coll or coll in done:
+            continue
+        done.add(coll)
+        ck = "coll:%d" % coll
+        got = cache.get(ck)
+        if not got or time.time() - got.get("at", 0) > LIST_TTL:
+            d = api.get("/collection/%d" % coll)
+            got = {"at": time.time(), "name": d.get("name"), "parts": _trim(
+                sorted(d.get("parts") or [], key=lambda r: r.get("release_date") or "9999"), 30)}
+            cache[ck] = got
+        n = 0
+        for r in got["parts"]:
+            key = "movie:%d" % r["id"]
+            y = _year(r)
+            if key in have or key in hidden or not y or y > year or n >= 2:
+                continue
+            if (r.get("vote_count") or 0) >= MIN_RATING_VOTES and (r.get("vote_average") or 0) < MIN_RATING:
+                continue
+            n += 1
+            out.append({"key": key, "media": "movie", "id": r["id"], "raw": r, "base": 0.0,
+                        "score": s["weight"] * _quality(r), "because": {s["title"]: 1.0},
+                        "genres": r.get("genre_ids") or []})
+    return out
+
+
+def engine_rows(seeds, cands, people, franchise=(), genre_names=None, year=None, genres=False):
+    """Rows the engine puts together without the LLM, in the order they are worth showing:
+    [{title, kind, items}]. "Because you watched" goes to the most recent of the most liked titles,
+    so it changes as the viewer watches; genre rows only when asked (no LLM themes to show)."""
+    year = year or int(time.strftime("%Y"))
+    def row(title, kind, items):
+        return {"title": title, "kind": kind, "items": items[:ROW_MAX * 2]}
+
+    because, persons, extra = [], [], []
+    liked = sorted([s for s in seeds if s["weight"] > 0 and s.get("match")], key=lambda s: -s["weight"])[:15]
+    for s in sorted(liked, key=lambda s: -(s.get("last") or 0))[:BECAUSE_ROWS * 2]:
+        items = sorted([c for c in cands if c["because"].get(s["title"], 0) > 0],
+                       key=lambda c: -c["because"][s["title"]])
+        if len(items) >= ROW_MIN:
+            because.append(row("Because you watched " + s["title"], "because", items))
+    for p in people[:PEOPLE_ROWS * 2]:
+        items = [c for c in cands if c["because"].get(p["name"], 0) > 0]
+        if len(items) >= ROW_MIN:
+            persons.append(row(("More from " if p["role"] == "maker" else "With ") + p["name"], "person", items))
+    new = [c for c in cands if (_year(c["raw"]) or 0) >= year - FRESH_YEARS]
+    gems = [c for c in cands if (c["raw"].get("vote_average") or 0) >= GEM_RATING
+            and GEM_VOTES[0] <= (c["raw"].get("vote_count") or 0) <= GEM_VOTES[1]]
+    out = []
+    for i in range(max(BECAUSE_ROWS, PEOPLE_ROWS)):      # interleaved: not three "Because you watched" in a row
+        out += because[i:i + 1] + persons[i:i + 1]
+        if i == 0:
+            out.append(row("New for you", "new", new))
+            out.append(row("Continue the franchise", "franchise", list(franchise)))
+        if i == 1:
+            out.append(row("Hidden gems", "gems", gems))
+    if genres:
+        for g, w in sorted(genre_profile(seeds).items(), key=lambda x: -x[1])[:4]:
+            name = (genre_names or {}).get(g)
+            if w > 0 and name:
+                out.append(row("Best of " + name.lower(), "genre", [c for c in cands if g in c["genres"]]))
+    return out
+
+
+def mix_rows(themed, engine, main=()):
+    """The "For you" rows: the LLM's themes and the engine's rows taken in turn, each title in at most
+    APPEARS rows, the engine's rows also without the main row's titles (the LLM's themes may repeat a
+    pick: the model chose that) and with the titles not shown yet first. Rows left short are dropped."""
+    seen, out = {}, []
+    main = set(main)
+    t, e = list(themed), list(engine)
+    order = []
+    while t or e:
+        if t:
+            order.append(t.pop(0))
+        if e:
+            order.append(e.pop(0))
+    for r in order:
+        llm_row = r.get("kind", "theme") == "theme"
+        need = 3 if r.get("kind") == "franchise" else ROW_MIN
+        items, pool = [], r["items"]
+        if not llm_row:      # the engine's rows show what is not on the screen yet first
+            pool = sorted(pool, key=lambda c: seen.get(c["key"], 0) > 0)
+        for c in pool:
+            if seen.get(c["key"], 0) >= APPEARS or (not llm_row and c["key"] in main):
+                continue
+            if c["key"] in {x["key"] for x in items}:
+                continue
+            items.append(c)
+            if len(items) >= ROW_MAX:
+                break
+        if len(items) < need:
+            continue
+        for c in items:
+            seen[c["key"]] = seen.get(c["key"], 0) + 1
+        out.append({"title": r["title"], "kind": r.get("kind", "theme"), "items": items})
+        if len(out) >= ALL_ROWS:
+            break
+    return out
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
@@ -645,7 +810,7 @@ def present(c):
             "votes": r.get("vote_count") or 0, "genres": c["genres"],
             "poster": IMG + "w342" + r["poster_path"] if r.get("poster_path") else None,
             "backdrop": IMG + "w1280" + r["backdrop_path"] if r.get("backdrop_path") else None,
-            "thumb": IMG + "w780" + r["backdrop_path"] if r.get("backdrop_path") else
+            "thumb": IMG + "w300" + r["backdrop_path"] if r.get("backdrop_path") else
                      (IMG + "w342" + r["poster_path"] if r.get("poster_path") else None),
             "because": because, "why": c.get("why") or "", "source": c.get("source") or "engine",
             "score": round(c["score"], 4),
@@ -797,7 +962,7 @@ class Recs:
                 self.data["genres"] = names
         return {int(k): v for k, v in names.items()}
 
-    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None, people=None):
+    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None, people=None, looked=None):
         """The LLM picks the row from the shortlist and says why; the engine's row fills any gap.
         Returns (row, info) where info says what happened (shown in the admin)."""
         key = llm.load_key(self.state_dir) if chat_fn is None else "test"
@@ -808,15 +973,29 @@ class Recs:
             picks, own, rows, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
                                                  media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn,
                                                  people=people, rows=ROWS)
+            for r in rows:
+                r["own"] = r.get("own") or []
         except Exception as e:      # network, quota, bad answer: the engine's row is fine too
             print("hplayer: recommendations: LLM failed, using the engine's row:", e)
             return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}, []
         by_key = {c["key"]: c for c in cands}
         try:
-            extras = verify_extras(api, own, seeds, hidden, have or set(), {p["key"] for p in picks})
+            extras = verify_extras(api, own, seeds, hidden, have or set(), {p["key"] for p in picks}, looked)
         except Exception as e:     # TMDB trouble while checking: just no extras this time
             print("hplayer: recommendations: could not check the LLM's own titles:", e)
             extras = []
+        themed, row_own = [], 0
+        for r in rows:
+            items = [by_key[k] for k in r["keys"]]
+            try:
+                mine = verify_extras(api, r["own"], seeds, hidden, have or set(), {c["key"] for c in items}, looked)
+            except Exception as e:
+                print("hplayer: recommendations: could not check a themed row's own titles:", e)
+                mine = []
+            row_own += len(mine)
+            for i, x in enumerate(mine):          # spread over the row, not stuck at its end
+                items.insert(min(len(items), 1 + i * 3), x)
+            themed.append({"title": r["title"], "kind": "theme", "items": items})
         row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW]]
         for c in engine_row:                        # fewer picks than slots: top up from the engine
             if len(row) >= ROW:
@@ -825,13 +1004,12 @@ class Recs:
                 row.append(c)
         for i, x in enumerate(extras):             # mixed in, not in a row of their own: 2nd, 6th, 10th...
             row.insert(min(len(row), 1 + i * 4), x)
-        themed = [{"title": r["title"], "items": [by_key[k] for k in r["keys"]]} for r in rows]
         info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
-                "rows": len(themed),
+                "rows": len(themed), "row_own": row_own,
                 "seconds": round(time.time() - t0, 1),
                 "cost": usage.get("cost"), "at": time.time()}
-        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested), %d themed rows in %.0f s (%s)"
-              % (len(picks), len(extras), len(own), len(themed), info["seconds"], llm.MODEL))
+        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested), %d themed rows (+%d own) in %.0f s (%s)"
+              % (len(picks), len(extras), len(own), len(themed), row_own, info["seconds"], llm.MODEL))
         return row, info, themed
 
     def compute(self, items, progress, is_watched=None, api=None, chat_fn=None):
@@ -843,6 +1021,8 @@ class Recs:
             history = list(self.data.get("history") or []) + list(self.data.get("kept") or [])
             marked = dict(self.data.get("watched") or {})
             cache = dict(self.data.get("lists") or {})
+            looked = {k: v for k, v in (self.data.get("looked") or {}).items()
+                      if time.time() - v.get("at", 0) < LOOKUP_TTL}
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
         keys = {s["key"] for s in seeds}
         for s in marked_seeds(marked):         # "already watched": a positive seed, not a search
@@ -881,23 +1061,40 @@ class Recs:
             lists["person:%d" % p["id"]] = person_works(api, p, cache)
             people_seeds.append({"key": "person:%d" % p["id"], "title": p["name"], "media": "movie",
                                  "weight": p["weight"] * PEOPLE_COEF, "match": {"media": "movie", "id": 0, "genres": []}})
-        cands = score(seeds + people_seeds, lists, hidden, have, trending)
+        try:
+            fresh = fresh_titles(api, seeds, cache)
+        except Exception as e:    # TMDB trouble: the rest still works
+            print("hplayer: recommendations: new titles failed:", e)
+            fresh = []
+        cands = score(seeds + people_seeds, lists, hidden, have, trending, fresh)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
-        picked, llm_info, themed = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people)
+        picked, llm_info, themed = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people,
+                                                  looked)
+        try:
+            franchise = franchise_next(api, seeds, cache, have, hidden)
+        except Exception as e:
+            print("hplayer: recommendations: franchises failed:", e)
+            franchise = []
+        genre_names = self._genre_names(api) if len(themed) < 3 else None
+        rows = mix_rows(themed, engine_rows(seeds, cands, people, franchise, genre_names, genres=len(themed) < 3),
+                        [c["key"] for c in picked])
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
         people_ids = {"person:%d" % p["id"] for p in people}
         cache = {k: v for k, v in cache.items() if k in live_ids or k.split(":details")[0] in live_ids
-                 or k in people_ids or (k.startswith("credits2:") and k[len("credits2:"):] in live_ids)}
+                 or k in people_ids or (k.startswith("credits2:") and k[len("credits2:"):] in live_ids)
+                 or (k.startswith(("coll:", "discover:")) and time.time() - v.get("at", 0) < LIST_TTL)}
         with self.lock:
             self.data.update(items=[present(c) for c in picked], unfinished=[present(c) for c in unf],
-                             rows=[{"title": r["title"], "items": [present(c) for c in r["items"]]} for r in themed],
+                             rows=[{"title": r["title"], "kind": r["kind"], "items": [present(c) for c in r["items"]]}
+                                   for r in rows], looked=looked,
                              people=[{k: p[k] for k in ("name", "role", "titles")} for p in people],
                              matches=matches, lists=cache,
                              computed=time.time(), error=None, llm=llm_info)
             self._save()
-        print("hplayer: recommendations: %d from %d seeds, %d TMDB calls" % (len(picked), len(seeds), api.calls))
+        print("hplayer: recommendations: %d + %d rows from %d seeds, %d TMDB calls"
+              % (len(picked), len(rows), len(seeds), api.calls))
         return self.data["items"]
 
 

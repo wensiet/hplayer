@@ -52,6 +52,11 @@ class FakeTMDB:
                                {"id": DRAMA, "name": "Драма"}, {"id": CRIME, "name": "Криминал"}]}
         if path == "/trending/all/week":
             return {"results": [dict(show(9005, "Хит недели", [DRAMA]), media_type="tv")]}
+        if path.startswith("/discover/"):
+            self.discover = params
+            return {"results": DISCOVER.get(path.split("/")[2], [])}
+        if path.startswith("/collection/"):
+            return COLLECTIONS.get(int(path.split("/")[2]), {})
         parts = path.split("/")
         if len(parts) == 3:                       # /tv/<id>, /movie/<id>: details (seasons, credits)
             return DETAILS.get(int(parts[2]), {})
@@ -83,6 +88,11 @@ DETAILS = {   # Хороший новый: 3 seasons of 10 aired, the third stil
     9107: {"belongs_to_collection": {"id": 77}, "credits": {"crew": [{"id": 502, "name": "Режиссёр Франшизы", "job": "Director"}]}},
     9108: {"belongs_to_collection": {"id": 77}, "credits": {"crew": [{"id": 502, "name": "Режиссёр Франшизы", "job": "Director"}]}},
 }
+DISCOVER = {"tv": [show(9301, "Новинка года", [ANIM, COMEDY], votes=400, year=time.strftime("%Y"))]}
+COLLECTIONS = {77: {"name": "Франшиза", "parts": [
+    dict(film(9108, "Франшиза 2"), release_date="2012-01-01"), dict(film(9107, "Франшиза 1"), release_date="2010-01-01"),
+    dict(film(9109, "Франшиза 3"), release_date="2014-01-01"), dict(film(9110, "Франшиза 4", rating=5.0), release_date="2016-01-01"),
+    dict(film(9111, "Франшиза 5"), release_date="2014-06-01"), dict(film(9112, "Франшиза 6"), release_date="2099-01-01")]}}
 CATALOG.update({"Фильм Один": film(9101, "Фильм Один"), "Фильм Два": film(9102, "Фильм Два"),
                 "Франшиза 1": film(9107, "Франшиза 1"), "Франшиза 2": film(9108, "Франшиза 2")})
 
@@ -320,6 +330,63 @@ class RecsTest(unittest.TestCase):
         self.assertEqual([(x["title"], [i["key"] for i in x["items"]]) for x in rows], [("Тема один", cand[:5])])
         r.hide("tv:9004")                                          # gone from the themed rows too
         self.assertNotIn("tv:9004", [i["key"] for i in r.status()["rows"][0]["items"]])
+
+    def test_llm_row_own_titles(self):
+        cand = ["tv:9013", "tv:9004", "tv:9015", "tv:9016"]
+        prompts = []
+
+        def fake_chat(key, system, user):
+            prompts.append(user)
+            return (json.dumps({"picks": [{"key": "tv:9013", "why": "x"}], "rows": [
+                {"title": "Тема", "keys": cand, "own": [{"title": "Хороший новый", "year": 2019, "type": "series"},
+                                                        {"title": "Нет такого", "year": 2001, "type": "film"}]}]}), {})
+        r = recs.Recs(self.dir)
+        api = FakeTMDB()
+        r.compute(self.items, self.progress, api=api, chat_fn=fake_chat)
+        self.assertIn("Today is ", prompts[0])                     # the model may make a seasonal row
+        row = r.status()["rows"][0]
+        self.assertEqual([i["key"] for i in row["items"]], ["tv:9013", "tv:9010", "tv:9004", "tv:9015", "tv:9016"])
+        self.assertEqual(row["items"][1]["source"], "llm")         # checked on TMDB, mixed into the row
+        self.assertEqual(r.data["llm"]["row_own"], 1)
+        api2 = FakeTMDB()
+        recs.Recs(self.dir).compute(self.items, self.progress, api=api2, chat_fn=fake_chat)
+        self.assertLess(api2.calls, api.calls - 2)                 # the lookups are remembered
+
+    def test_franchise_next(self):
+        cache = {"credits2:movie:9107": {"at": NOW, "makers": [], "cast": [], "collection": 77}}
+        seeds = [{"key": "movie:франшиза 1", "title": "Франшиза 1", "media": "movie", "weight": 1.0,
+                  "match": {"media": "movie", "id": 9107, "genres": []}}]
+        out = recs.franchise_next(FakeTMDB(), seeds, cache, {"movie:9107"}, {"movie:9108": {}})
+        # 9108 hidden, 9110 rated low, 9112 not out yet; two at most, in release order
+        self.assertEqual([c["raw"]["title"] for c in out], ["Франшиза 3", "Франшиза 5"])
+        self.assertEqual(out[0]["because"], {"Франшиза 1": 1.0})
+
+    def test_fresh_titles(self):
+        seeds = [{"weight": 2.0, "match": {"genres": [ANIM, COMEDY]}}, {"weight": -1.0, "match": {"genres": [DRAMA]}}]
+        api, cache = FakeTMDB(), {}
+        got = recs.fresh_titles(api, seeds, cache)
+        self.assertEqual([r["name"] for r in got], ["Новинка года"])
+        self.assertEqual(api.discover["with_genres"], "%d|%d" % (ANIM, COMEDY))   # a disliked genre is not asked
+        recs.fresh_titles(api, seeds, cache)
+        self.assertEqual(api.calls, 2)                             # once a day, not per recompute
+
+    def test_engine_and_mixed_rows(self):
+        def c(i, because, year="2010", rating=7.0, votes=5000):
+            return {"key": "tv:%d" % i, "media": "tv", "genres": [], "because": because, "score": 1.0,
+                    "raw": {"name": str(i), "first_air_date": year + "-01-01", "vote_average": rating, "vote_count": votes}}
+        seeds = [{"title": "Старое", "weight": 5.0, "last": NOW - 90 * DAY, "match": {"genres": []}},
+                 {"title": "Свежее", "weight": 1.0, "last": NOW, "match": {"genres": []}}]
+        cands = [c(i, {"Свежее": 1.0 / i}) for i in range(1, 8)] + \
+                [c(100 + i, {}, rating=8.0, votes=300) for i in range(6)]
+        rows = recs.engine_rows(seeds, cands, [], year=2026)
+        kinds = [(r["kind"], r["title"]) for r in rows if len(r["items"]) >= recs.ROW_MIN]
+        self.assertEqual(kinds, [("because", "Because you watched Свежее"), ("gems", "Hidden gems")])
+        themed = [{"title": "Тема", "kind": "theme", "items": cands[:6]}]
+        mixed = recs.mix_rows(themed, rows, main=["tv:7"])
+        self.assertEqual([r["title"] for r in mixed], ["Тема", "Because you watched Свежее", "Hidden gems"])
+        self.assertNotIn("tv:7", [i["key"] for i in mixed[1]["items"]])     # the main row's titles: not again
+        twice = recs.mix_rows(themed * 3, [], main=[])
+        self.assertEqual(len(twice), recs.APPEARS)                   # one title in two rows at most
 
     def test_llm_failure_falls_back(self):
         def broken(key, system, user):
