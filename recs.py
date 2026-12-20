@@ -43,6 +43,13 @@ EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 2
 ROW = 18                 # recommendations shown (plus the LLM's own titles mixed in)
 UNFINISHED = 10          # "finish what you started": series from the history with episodes left
 UNFINISHED_MIN = 3       # watched at least this many episodes: fewer is a taste, not a start
+PEOPLE_FILMS, PEOPLE_SERIES = 100, 25  # the most-liked films and series whose people make the profile:
+                         # apart, as by weight series (growing with every episode) crowd films out; and
+                         # nearly all films, since recency pushed a director's older films out (seen live)
+PEOPLE_MIN = {"maker": 2, "actor": 3}  # distinct titles (a franchise counts once) a person must be behind
+PEOPLE_TOP = 10          # favourite people whose other works become candidates
+PEOPLE_COEF = 0.6        # their works weigh less than "watched together" lists
+MAKER_JOBS = ("Director", "Creator")
 SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
 EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
@@ -358,16 +365,22 @@ def score(seeds, lists, hidden, have_ids, trending=None):
             continue
         for kind, coef in COEF.items():
             for rank, r in enumerate((lists.get(s["key"]) or {}).get(kind) or []):
-                add(r, m["media"], s["weight"] * coef / (1 + rank), s["title"])
+                add(r, r.get("media_type") or m["media"], s["weight"] * coef / (1 + rank), s["title"])
     for rank, r in enumerate(trending or []):            # cold start filler
         media = r.get("media_type")
         if media in ("tv", "movie"):
             add(r, media, 0.3 / (1 + rank), None)
 
     hidden_genres = [h.get("genres") or [] for h in hidden.values()]
+    # watched titles TMDB could not match (spelled "е" for "ё", say) still must not be suggested back
+    watched_names = {_norm(s["title"]) for s in seeds if not s["key"].startswith("person:")}
     out = []
     for c in cands.values():
         if c["key"] in hidden or c["key"] in have_ids or c["base"] <= 0:
+            continue
+        r = c["raw"]
+        if _norm(r.get("name") or r.get("title")) in watched_names or \
+                _norm(r.get("original_name") or r.get("original_title")) in watched_names:
             continue
         r = c["raw"]
         if (r.get("vote_count") or 0) >= MIN_RATING_VOTES and (r.get("vote_average") or 0) < MIN_RATING:
@@ -553,6 +566,75 @@ def unfinished(api, seeds, cache, hidden, marked, library=()):
     return out[:UNFINISHED]
 
 
+def credits(api, media, tid, cache):
+    """{makers: [[id, name]], cast: [[id, name]]} of a title: directors (films) or creators (series),
+    and the first 5 billed actors. One TMDB call, cached for a week."""
+    ck = "credits2:%s:%d" % (media, tid)      # 2: with the collection (franchise) id
+    got = cache.get(ck)
+    if not got or time.time() - got.get("at", 0) > LIST_TTL:
+        d = api.get("/%s/%d" % (media, tid), append_to_response="credits")
+        cr = d.get("credits") or {}
+        makers = [[c["id"], c["name"]] for c in (d.get("created_by") or [])] if media == "tv" else \
+                 [[c["id"], c["name"]] for c in cr.get("crew") or [] if c.get("job") == "Director"]
+        cast = [[c["id"], c["name"]] for c in sorted(cr.get("cast") or [], key=lambda c: c.get("order", 99))[:5]]
+        coll = (d.get("belongs_to_collection") or {}).get("id")
+        got = {"at": time.time(), "makers": makers, "cast": cast, "collection": coll}
+        cache[ck] = got
+    return got
+
+
+def favourite_people(api, seeds, cache):
+    """People behind several of the most-liked titles: [{id, name, role, weight, titles}], strongest
+    first. A maker counts with the title's weight, an actor with half of it (less telling of taste).
+    Titles of one franchise (a TMDB collection) count once: two Fantastic Four films made six
+    "favourite actors" before (seen live)."""
+    liked = [s for s in seeds if s["weight"] > 0 and s.get("match")]
+    chosen = [s for s in liked if s["media"] == "movie"][:PEOPLE_FILMS] + \
+             [s for s in liked if s["media"] == "tv"][:PEOPLE_SERIES]
+    people = {}
+    for s in chosen:
+        m = s["match"]
+        cr = credits(api, m["media"], m["id"], cache)
+        unit = "c%s" % cr["collection"] if cr.get("collection") else s["key"]
+        for role, lst, k in (("maker", cr["makers"], 1.0), ("actor", cr["cast"], 0.5)):
+            for pid, name in lst:
+                p = people.setdefault(pid, {"id": pid, "name": name, "role": role, "weight": 0.0,
+                                            "titles": [], "units": set()})
+                if role == "maker":
+                    p["role"] = "maker"
+                if unit in p["units"]:
+                    continue
+                p["units"].add(unit)
+                p["titles"].append(s["title"])
+                p["weight"] += s["weight"] * k
+    keep = [p for p in people.values() if len(p["units"]) >= PEOPLE_MIN[p["role"]]]
+    for p in keep:
+        del p["units"]
+    keep.sort(key=lambda p: -p["weight"])
+    return keep[:PEOPLE_TOP]
+
+
+def person_works(api, person, cache):
+    """A favourite person's other works, most popular first: what they directed or created (makers),
+    or played a leading part in (actors). Cached for a week."""
+    ck = "person:%d" % person["id"]
+    got = cache.get(ck)
+    if not got or time.time() - got.get("at", 0) > LIST_TTL:
+        d = api.get("/person/%d/combined_credits" % person["id"])
+        if person["role"] == "maker":
+            works = [w for w in d.get("crew") or [] if w.get("job") in MAKER_JOBS]
+        else:
+            works = [w for w in d.get("cast") or [] if w.get("order") is None or w.get("order") <= 3]
+        seen, out = set(), []
+        for w in sorted(works, key=lambda w: -(w.get("popularity") or 0)):
+            if w.get("media_type") in ("tv", "movie") and (w.get("vote_count") or 0) >= 50 and w["id"] not in seen:
+                seen.add(w["id"])
+                out.append(w)
+        got = {"at": time.time(), "recommendations": _trim(out, 12)}
+        cache[ck] = got
+    return got
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
@@ -710,7 +792,7 @@ class Recs:
                 self.data["genres"] = names
         return {int(k): v for k, v in names.items()}
 
-    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None):
+    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None, people=None):
         """The LLM picks the row from the shortlist and says why; the engine's row fills any gap.
         Returns (row, info) where info says what happened (shown in the admin)."""
         key = llm.load_key(self.state_dir) if chat_fn is None else "test"
@@ -719,7 +801,8 @@ class Recs:
         t0 = time.time()
         try:
             picks, own, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
-                                           media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn)
+                                           media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn,
+                                           people=people)
         except Exception as e:      # network, quota, bad answer: the engine's row is fine too
             print("hplayer: recommendations: LLM failed, using the engine's row:", e)
             return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}
@@ -785,15 +868,24 @@ class Recs:
         have |= set(marked)                    # "already watched" never comes back in the row
         library = {_norm(it["series"]) for it in items if it.get("series")}
         unf = unfinished(api, seeds, cache, hidden, marked, library)
-        cands = score(seeds, lists, hidden, have, trending)
+        people = favourite_people(api, seeds, cache)
+        people_seeds = []
+        for p in people:          # their other works compete with the "watched together" lists
+            lists["person:%d" % p["id"]] = person_works(api, p, cache)
+            people_seeds.append({"key": "person:%d" % p["id"], "title": p["name"], "media": "movie",
+                                 "weight": p["weight"] * PEOPLE_COEF, "match": {"media": "movie", "id": 0, "genres": []}})
+        cands = score(seeds + people_seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
-        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have)
+        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people)
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
-        cache = {k: v for k, v in cache.items() if k in live_ids or k.split(":details")[0] in live_ids}
+        people_ids = {"person:%d" % p["id"] for p in people}
+        cache = {k: v for k, v in cache.items() if k in live_ids or k.split(":details")[0] in live_ids
+                 or k in people_ids or (k.startswith("credits2:") and k[len("credits2:"):] in live_ids)}
         with self.lock:
             self.data.update(items=[present(c) for c in picked], unfinished=[present(c) for c in unf],
+                             people=[{k: p[k] for k in ("name", "role", "titles")} for p in people],
                              matches=matches, lists=cache,
                              computed=time.time(), error=None, llm=llm_info)
             self._save()

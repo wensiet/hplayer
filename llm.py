@@ -71,12 +71,16 @@ Rules:
     "extras": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series", "why": "..."}}]}}"""
 
 
-def profile_text(seeds, hidden, n=45):
+def profile_text(seeds, hidden, n=45, people=None):
     liked = [s for s in seeds if s["weight"] > 0][:n]
     dropped = [s for s in seeds if s["weight"] < 0][:15]
     lines = ["Watched (by interest, highest first; for series the weight grows with episodes watched):"]
     for s in liked:
         lines.append("- %s (%s, %s) weight %.1f" % (s["title"], s.get("year") or "?", "series" if s["media"] == "tv" else "film", s["weight"]))
+    if people:
+        lines.append("Favourite people (behind several of those titles): " + "; ".join(
+            "%s (%s: %s)" % (p["name"], "director/creator" if p["role"] == "maker" else "actor", ", ".join(p["titles"][:4]))
+            for p in people))
     if dropped:
         lines.append("Started and dropped: " + "; ".join(s["title"] for s in dropped))
     if hidden:
@@ -128,11 +132,11 @@ def parse_picks(text, valid, max_extras=4):
     return out, extras
 
 
-def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None):
+def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None):
     """The LLM's choice: (picks from cands [{key, why}], possibly fewer than n; its own unchecked
     suggestions [{title, original_title, year, media, why}]; usage info)."""
     system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras)
-    user = (profile_text(seeds, hidden) +
+    user = (profile_text(seeds, hidden, people=people) +
             "\n\nCandidates (JSON):\n" + candidates_text(cands, genre_names) +
             "\n\nChoose %d: about %d films and %d series." % (n, films, n - films))
     text, usage = (chat_fn or chat)(key, system, user)

@@ -31,6 +31,22 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
 9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
 
+## Favourite people
+
+Directors, creators and actors behind several of the most-liked titles; their other works become candidates with the person as the reason ("because of Quentin Tarantino"), next to the "watched together" lists.
+
+- **Credits from TMDB** (`/{media}/{id}?append_to_response=credits`, one call per title, cached for a week): directors of films, creators of series, the first 5 billed actors.
+- **A maker counts with the title's weight, an actor with half:** who made a film says more about taste than who played in it. A maker must be behind 2 distinct titles, an actor behind 3.
+- **A franchise (a TMDB collection) counts as one title.** Seen live: two Fantastic Four films made six "favourite actors".
+- **Films and series are picked apart (up to 100 films, 25 series), nearly all films:** by weight, series (growing with every episode) crowded films out, and recency pushed a director's older films out (live, Tarantino and Scorsese were missing until then).
+- **Their works:** what a maker directed or created, or where an actor had a leading part (billed 4th or higher), 50+ votes, most popular first, up to 12. Weighted 0.6 against the lists; one person fills at most 3 cards.
+- The LLM sees the favourite people in the profile too.
+- Live: Tarantino, Scorsese, DiCaprio, the Russo brothers, Coogler, MacFarlane.
+
+## Watched titles TMDB could not match
+
+A candidate whose title (or original title) equals a watched title, ignoring case, punctuation and ё/е, is never suggested, even when TMDB matched no id for the watched one. Seen live: "Джанго освобожденный" (history, with е) did not match TMDB's "Джанго освобождённый", and the film came back as a recommendation.
+
 ## Finish what you started
 
 A row of series from the watch history with episodes left after where the viewer stopped ("Next: S03E04 · 10 episodes left"), most-liked first, up to 10.

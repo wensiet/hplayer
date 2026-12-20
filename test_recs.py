@@ -53,11 +53,24 @@ class FakeTMDB:
         if path == "/trending/all/week":
             return {"results": [dict(show(9005, "Хит недели", [DRAMA]), media_type="tv")]}
         parts = path.split("/")
-        if len(parts) == 3:                       # /tv/<id>: details with seasons
+        if len(parts) == 3:                       # /tv/<id>, /movie/<id>: details (seasons, credits)
             return DETAILS.get(int(parts[2]), {})
+        if parts[1] == "person":
+            return PEOPLE.get(int(parts[2]), {})
         _, _media, i, kind = parts
         return {"results": LISTS.get(int(i), {}).get(kind, [])}
 
+
+def film(i, title, votes=3000, rating=7.8):
+    return {"id": i, "title": title, "genre_ids": [DRAMA], "vote_count": votes, "vote_average": rating,
+            "release_date": "2010-01-01", "popularity": votes / 10, "overview": "o", "media_type": "movie"}
+
+
+DIRECTOR = {"id": 501, "name": "Режиссёр Икс", "job": "Director"}
+PEOPLE = {501: {"crew": [dict(film(9103, "Фильм Три"), job="Director"), dict(film(9101, "Фильм Один"), job="Director"),
+                         dict(film(9104, "Фильм Мало голосов", votes=5), job="Director"),
+                         dict(film(9105, "Фильм Продюсер"), job="Producer")]},
+          601: {"cast": [dict(film(9106, "Фильм Актёра"), order=0)]}}
 
 DETAILS = {   # Хороший новый: 3 seasons of 10 aired, the third still airing (6 out)
     9010: {"id": 9010, "name": "Хороший новый", "overview": "o", "vote_average": 8.9, "vote_count": 9000,
@@ -65,7 +78,13 @@ DETAILS = {   # Хороший новый: 3 seasons of 10 aired, the third stil
            "seasons": [{"season_number": 0, "episode_count": 4}, {"season_number": 1, "episode_count": 10},
                        {"season_number": 2, "episode_count": 10}, {"season_number": 3, "episode_count": 10}],
            "last_episode_to_air": {"season_number": 3, "episode_number": 6}},
+    9101: {"credits": {"crew": [DIRECTOR], "cast": [{"id": 601, "name": "Актёр Один", "order": 0}]}},
+    9102: {"credits": {"crew": [DIRECTOR], "cast": []}},
+    9107: {"belongs_to_collection": {"id": 77}, "credits": {"crew": [{"id": 502, "name": "Режиссёр Франшизы", "job": "Director"}]}},
+    9108: {"belongs_to_collection": {"id": 77}, "credits": {"crew": [{"id": 502, "name": "Режиссёр Франшизы", "job": "Director"}]}},
 }
+CATALOG.update({"Фильм Один": film(9101, "Фильм Один"), "Фильм Два": film(9102, "Фильм Два"),
+                "Франшиза 1": film(9107, "Франшиза 1"), "Франшиза 2": film(9108, "Франшиза 2")})
 
 
 def ep(series, s, e):
@@ -330,6 +349,36 @@ class RecsTest(unittest.TestCase):
         # both have their own row in hplayer
         r.hide(unf[0]["key"])
         self.assertEqual(r.status()["unfinished"], [])
+
+    def test_favourite_people(self):
+        hist = [{"title": "Фильм Один", "year": 2010, "media": "movie", "at": NOW - 5 * DAY},
+                {"title": "Фильм Два", "year": 2010, "media": "movie", "at": NOW - 9 * DAY},
+                {"title": "Франшиза 1", "year": 2010, "media": "movie", "at": NOW - 9 * DAY},   # one franchise:
+                {"title": "Франшиза 2", "year": 2010, "media": "movie", "at": NOW - 9 * DAY}]   # counts once
+        r = recs.Recs(self.dir)
+        r.import_history(hist)
+        out = r.compute(self.items, self.progress, api=FakeTMDB())
+        self.assertEqual([(p["name"], p["role"], sorted(p["titles"])) for p in r.data["people"]],
+                         [("Режиссёр Икс", "maker", ["Фильм Два", "Фильм Один"])])   # not the franchise one,
+                                                                                      # nor a one-title actor
+        by = {i["title"]: i for i in out}
+        self.assertIn("Фильм Три", by)                                  # the director's other film
+        self.assertEqual(by["Фильм Три"]["because"], ["Режиссёр Икс"])
+        for absent in ("Фильм Один", "Фильм Мало голосов", "Фильм Продюсер", "Фильм Актёра"):
+            self.assertNotIn(absent, by)     # watched, too few votes, not directed, one-title actor
+
+    def test_watched_unmatched_title_not_suggested(self):
+        # watched as "Фильм Еж" (no ё): TMDB did not match it, yet "Фильм Ёж" from a list must not come back
+        LISTS.setdefault(9014, {"recommendations": []})
+        orig = list(LISTS[9014]["recommendations"])
+        LISTS[9014]["recommendations"] = orig + [film(9201, "Фильм Ёж")]
+        try:
+            r = recs.Recs(self.dir)
+            r.import_history([{"title": "Фильм Еж", "year": 2011, "media": "movie", "at": NOW - DAY}])
+            out = r.compute(self.items, self.progress, api=FakeTMDB())
+            self.assertNotIn("Фильм Ёж", [i["title"] for i in out])
+        finally:
+            LISTS[9014]["recommendations"] = orig
 
     def test_no_key(self):
         os.environ.pop("TMDB_API_KEY", None)
