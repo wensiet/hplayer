@@ -51,7 +51,7 @@ If the TV has changed its IP, delete `state/tv.json`.
 ## Samsung TVs, Firefox, settings
 
 - **Settings file.** Put `KEY=value` lines into `state/env` (for example `HPLAYER_PORT=8090`) and every `./hplayer` command uses them.
-- **Samsung.** `./hplayer tv pair` works the same way: allow "hplayer" on the TV screen. Newer Samsung TVs cannot be told which page to open, `./hplayer tv` only brings their browser up. Open `http://<Mac IP>:<port>` in the TV browser once and make it the browser's home page.
+- **Samsung.** `./hplayer tv pair` works the same way: allow "hplayer" on the TV screen. Newer Samsung TVs cannot be told which page to open, `./hplayer tv` only brings their browser up. Open `http://<Mac IP>:<port>` in the TV browser once and make it the browser's home page. Or install the wrapper app from [tv-app/](tv-app/README.md): then `./hplayer tv` opens the player itself, with no browser bar and no pointer.
 - **Firefox and its forks (Zen and others).** The same `ext/` folder: `about:debugging` → "This Firefox" → "Load Temporary Add-on" → `ext/manifest.json`. A temporary add-on is gone after the browser restarts. Set `HPLAYER_BROWSER=<app name>` (for example `Zen`) in `state/env`, so that an expired series link is refreshed in the browser that has the extension. The admin page and the extension work only on the Mac that runs the server.
 
 ## Files
