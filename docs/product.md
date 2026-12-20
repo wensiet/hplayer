@@ -23,3 +23,7 @@ AirPlay and mirroring work in real time: on Wi-Fi the video stutters and breaks 
 - DRM circumvention. The extension only catches plain MP4 and HLS cut from MP4.
 - A "Skip intro" button and automatic intro skipping. The user declined: not needed.
 - "Are you still watching?" (a pause after several episodes in a row with no button presses). The user declined: it is annoying.
+
+## Content and responsibility
+
+- **hplayer is a home player and ships no way to get content.** No catalogue, no search, no code for any particular site: source modules are local and the user's own (see sources.md). The README carries a disclaimer that piracy and unlicensed content are condemned and that the user is responsible for what they play. Why: the tool is for watching your own media at home, and the public repository must not be (or look like) a tool aimed at any service.

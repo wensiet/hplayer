@@ -17,11 +17,14 @@ Python standard library only, nothing to install.
 
 Requirements: macOS, Python 3.9+, an LG webOS or Samsung Tizen TV on the same network (for `./hplayer tv`). Chrome or Firefox is only needed for the extension.
 
+> [!IMPORTANT]
+> **Disclaimer.** hplayer is just a home media player: it plays videos on your TV from your own computer. It does not host, index, search for or provide any content, and it contains no code for any particular website or streaming service. **Piracy and unlicensed content are strongly condemned.** Use hplayer only with media you own or are licensed to watch, and follow the terms of the services you use. You alone are responsible for what you play and download with it; the authors accept no liability for misuse.
+
 ## What it does
 
 - **Plays on the TV's own browser.** No app store, no casting: the TV opens a page served by your Mac and buffers ahead, so Wi-Fi hiccups do not stop the picture.
 - **Made for the remote.** Arrow-key navigation, ±10 s / ±1 min seeking, audio tracks and subtitles on the colour keys, "next episode" when the credits start, fullscreen by itself.
-- **Watch while it downloads.** The browser extension hands over the video a site's player is playing; the server downloads it in parallel chunks from where the TV is reading, so playback starts in seconds and seeking forward works. Series show up whole and download lazily, episode by episode.
+- **Watch while it downloads.** The browser extension hands over the video a site's player is playing; the server downloads it in parallel chunks from where the TV is reading, so playback starts in seconds and seeking forward works. With a local source module for the player, series show up whole and download lazily, episode by episode.
 - **Fixes TV-hostile files on the fly.** Huge `moov` boxes and many audio tracks are rewritten into a virtual file the TV can open; nothing on disk changes.
 - **Turns the TV on for you.** Wake-on-LAN, screen-on, fullscreen, and a spare remote button that opens hplayer where you left off.
 - **Recommends what to watch next.** A rule-based engine over TMDB, your watch history and ratings; optionally an LLM picks the row, explains each choice and adds finds of its own.
@@ -37,7 +40,7 @@ flowchart LR
   end
   srv -- "HTTP + Range" --> tv["TV browser<br/>LG webOS · Samsung Tizen"]
   srv -- "webOS / Tizen API<br/>wake, open, keys" --> tv
-  cdn["Site CDN"] -- "parallel chunks" --> srv
+  cdn["Video CDN"] -- "parallel chunks" --> srv
   srv -. "titles only" .-> tmdb["TMDB<br/>+ optional LLM"]
 ```
 
@@ -58,7 +61,7 @@ What an agent needs to know (details in [AGENTS.md](AGENTS.md), decisions in [do
 - `state/` and `inputs/` stay out of git: they hold the TV key, progress, downloads and the videos themselves. Do not commit anything from there.
 - Stop only your own: `./hplayer stop`. Do not touch other servers' processes.
 - The code has no dependencies, and that is a deliberate decision. Do not add `requirements.txt` or third-party packages.
-- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (playlists of Playerjs players), `series.py` (series with lazy download), `tv.py` (TV control: one interface, LG and Samsung connectors), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
+- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (registry of local video source modules, see [docs/sources.md](docs/sources.md)), `series.py` (series with lazy download), `tv.py` (TV control: one interface, LG and Samsung connectors), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
 
 ## Running
 
@@ -114,7 +117,7 @@ How to use it: open a film, press Play, click the extension icon, pick the quali
 
 **Series.** On a series page the popup has a "Series" block: you pick the voice-over and quality and press "Add series to hplayer". All episodes appear in the library, and the ones not downloaded are marked ☁. Nothing is downloaded in advance: an episode downloads when you start it or when the player moves on to it by itself. The server gets a fresh link for it from the player, and in a few seconds it starts playing while the rest downloads. If the link to the player itself has expired too, the server opens the series page in Chrome in the background, the extension passes the new link and closes the tab. Series are stored in `state/series.json`.
 
-**Which players are supported.** Any direct MP4, and HLS that a CDN cuts from an MP4 on the fly (`…/720.mp4:hls:…`). Series and switching the voice-over work with embeddable Playerjs players of the form `https://<host>/embed/<id>/<token>` with the `/api/playlist/load` API (see `playlist.py`). For another player, edit `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `fetch`, `resolve`) and `EMBED_RE` in `ext/background.js`.
+**Which players are supported.** Out of the box: any direct MP4, and HLS that a CDN cuts from an MP4 on the fly (`…/720.mp4:hls:…`). Adding a whole series and switching the voice-over need a *source module* for that player: a small local Python file you write for the services you are entitled to use. The repository ships none; the interface is in [docs/sources.md](docs/sources.md).
 
 Download only what you have the rights to.
 

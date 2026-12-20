@@ -4,6 +4,7 @@ const gb = (n) => (n >= 1e9 ? (n / 1073741824).toFixed(2) + " GB" : Math.round(n
 
 let SERVER = "http://localhost:8080";
 let tab = null, videos = [], page = {}, probe = null, seriesLoaded = false;
+let SOURCES = [];   // hints from hplayer's local source modules (GET /api/sources): how players look
 
 async function api(path, body) {
   const r = await fetch(SERVER + path, body === undefined ? {} : {
@@ -15,7 +16,7 @@ async function api(path, body) {
 }
 
 // ---------------------------------------------------------------- page metadata (top frame)
-function scrapePage() {
+function scrapePage(markers) {
   const meta = (p) => (document.querySelector(`meta[property="${p}"],meta[name="${p}"]`) || {}).content || "";
   const h1 = document.querySelector("h1");
   const img = document.querySelector('img[itemprop="image"], .poster img, .film-poster img, .fposter img');
@@ -24,8 +25,10 @@ function scrapePage() {
     image: meta("og:image") || (img && img.src) || "",
     description: meta("og:description") || meta("description"),
     // a player that lives on the page itself, with its seasons and voice-overs in the markup
-    episodes: !!document.querySelector("[data-season_id][data-episode_id]"),
-    voice: ((document.querySelector("[data-translator_id].active") || {}).textContent || "").replace(/\s+/g, " ").trim(),
+    // (the selectors come from hplayer's source modules: the extension itself knows no site)
+    episodes: markers.series.some((sel) => { try { return !!document.querySelector(sel); } catch { return false; } }),
+    voice: markers.voice.map((sel) => { try { return ((document.querySelector(sel) || {}).textContent || ""); } catch { return ""; } })
+      .join("").replace(/\s+/g, " ").trim(),
   };
 }
 
@@ -58,7 +61,9 @@ async function loadCapture() {
   const data = (await chrome.storage.session.get(k))[k];
   videos = data ? data.videos.slice().sort((a, b) => b.hls - a.hls || b.seen - a.seen) : [];
   try {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scrapePage });
+    try { SOURCES = (await api("/api/sources")).sources || []; } catch { SOURCES = []; }
+    const markers = { series: SOURCES.map((s) => s.series_marker).filter(Boolean), voice: SOURCES.map((s) => s.voice).filter(Boolean) };
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scrapePage, args: [markers] });
     page = res.result || {};
   } catch { page = {}; }
   // an iframe player was seen, or the page itself is the player (then its URL is the player link)
@@ -134,10 +139,12 @@ async function startGrab() {
 }
 
 // ---------------------------------------------------------------- series: add the whole show
-// The site's cookies go to hplayer only for a page player: with them it asks the site for links as
-// the logged-in user, so a paid account's qualities and voice-overs work in hplayer too.
+// The site's cookies go to hplayer only when a source module asked for them (its HINTS "cookies"),
+// for a page that module claims: hplayer then asks that site for links as the logged-in user.
 async function siteCookie(embed) {
   if (embed !== tab.url.split("#")[0]) return null;
+  const wants = SOURCES.some((s) => s.cookies && (s.page || []).some((p) => new RegExp(p, "i").test(embed)));
+  if (!wants) return null;   // only a source that asked for them gets the site's cookies
   try {
     return (await chrome.cookies.getAll({ url: embed })).map((c) => c.name + "=" + c.value).join("; ") || null;
   } catch { return null; }

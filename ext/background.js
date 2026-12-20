@@ -68,16 +68,31 @@ async function remember(tabId, v) {
   }
 }
 
+// Which iframes are players and which request carries the item being played: the extension knows no
+// player itself, hplayer's local source modules tell it (GET /api/sources, see docs/sources.md).
+let FRAME_RES = [], CAPTURE_RES = [];
+async function loadSources() {
+  try {
+    const r = await fetch((await server()) + "/api/sources");
+    const { sources } = await r.json();
+    const res = (k) => sources.flatMap((s) => s[k] || []).map((p) => new RegExp(p, "i"));
+    FRAME_RES = res("frame");
+    CAPTURE_RES = res("capture");
+  } catch { /* hplayer is not running: try again later */ }
+}
+loadSources();
+setInterval(loadSources, 5 * 60 * 1000);
+const matches = (list, url) => list.some((re) => re.test(url));
+
 // The player's own page (an iframe) and what it asks its playlist API for: lets the popup offer
 // "download the next episodes" and lets hplayer fetch fresh links for a series queue by itself.
-const EMBED_RE = /^https?:\/\/[^/]+\/embed\/\d+\//i;
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
     if (d.tabId < 0) return;
-    if (d.type === "sub_frame" && EMBED_RE.test(d.url)) {
+    if (d.type === "sub_frame" && matches(FRAME_RES, d.url)) {
       patchTab(d.tabId, { embed: d.url });
       refreshPlayer(d.tabId, d.url, d.documentUrl);
-    } else if (d.method === "POST" && /\/api\/playlist\/load$/.test(d.url) && d.requestBody && d.requestBody.raw) {
+    } else if (d.method === "POST" && matches(CAPTURE_RES, d.url) && d.requestBody && d.requestBody.raw) {
       try {
         const body = new TextDecoder().decode(d.requestBody.raw[0].bytes);
         patchTab(d.tabId, { current: JSON.parse(body) });

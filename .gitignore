@@ -7,3 +7,4 @@ opencode.json
 .opencode/
 tv-app/hplayer.wgt
 tv-app/.build/
+local_sources/
