@@ -38,6 +38,8 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 
 ## Admin page (`/admin`, on the Mac)
 
+- **A "Downloading" panel under the TV panel shows every running download live**: done of total, speed, time left, waiting / expired / errors with a link to the page, ✕ to cancel, and the series queue. It refreshes every 2 s while something runs and hides when nothing does. A film is named by its title, an episode by its file name (`Show.S01E05`): an episode's own title is often just "Episode 5". Why: the extension's popup had these figures and the admin page only a percentage refreshed every 15 s.
+
 - **The Mac app (`mac-app/`) shows this page in its own window.** Closing the window keeps the menu bar icon; the Dock icon brings the window back. The menu bar icon shows how many downloads run, and its menu shows the server, what plays on the TV (pause, next episode) and the downloads. A notification says when a download finishes (not on the first look after start, so old downloads do not pop up). Why: the admin page is checked often, and a browser tab gets lost among the others.
 
 - **The admin page opens only on the Mac itself (`http://localhost:<port>/admin`).** From a phone or another computer it answers 403. Why: the server has no login, see "Security" in architecture.md.
