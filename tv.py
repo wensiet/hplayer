@@ -565,7 +565,8 @@ def install_app(ip, ipk, passphrase=None, wait=120):
     p = subprocess.Popen(dev_ssh_args(ip) + [
         "luna-send-pub -i -f luna://com.webos.appInstallService/dev/install "
         "'{\"id\":\"com.ares.defaultName\",\"ipkUrl\":\"%s\",\"subscribe\":true}'" % dest],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)   # -i ends when its stdin does:
+                                                                                     # keep it open until the answer
     out, result, deadline = b"", None, time.time() + wait
     try:
         os.set_blocking(p.stdout.fileno(), False)
