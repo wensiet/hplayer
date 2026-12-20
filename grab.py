@@ -45,9 +45,10 @@ LAG_RETRY = 120              # at most one automatic fresh link per this many se
 # their balancer hands out a free node, while we kept downloading from the node we got hours ago.
 SLOW_BPS = float(os.environ.get("HPLAYER_SLOW_MBPS", "3")) * 1e6   # below this a series download is "slow"
 SPEED_CHECK = 30             # seconds between speed checks
-# queued series episodes downloading at once: a CDN warms its cache per file, so one slow file leaves
-# the line idle; the episode being watched is not counted, it never waits for the queue
-QUEUE_PARALLEL = max(1, int(os.environ.get("HPLAYER_QUEUE_PARALLEL", "3")))
+# downloads running at once before the queue starts another one: every download counts (the episode being
+# watched, a film, the queue's own); 1 = the next episode starts only once the one before it is in. Parallel
+# files hammered the CDN (the user's call). The episode the TV asks for never waits for the queue.
+QUEUE_PARALLEL = max(1, int(os.environ.get("HPLAYER_QUEUE_PARALLEL", "1")))
 SWITCH_FACTOR = 1.5          # after a switch, back to the old link if the new one is this much slower
 WAIT = object()              # _pick: nothing to fetch right now, but not finished
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -1048,7 +1049,7 @@ class Grabber:
                 print("hplayer: queue:", e)
 
     def _pump(self):
-        if sum(1 for j in self.jobs.values() if j.source and j.status in ("queued", "downloading")) >= QUEUE_PARALLEL:
+        if sum(1 for j in self.jobs.values() if j.status in ("queued", "downloading")) >= QUEUE_PARALLEL:
             return
         with self.lock:
             if not self.queue:
