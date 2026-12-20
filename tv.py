@@ -477,6 +477,7 @@ class LG(TV):
 
 # --------------------------------------------------------------------------- Samsung (Tizen)
 
+SAMSUNG_APP = "htPlayerHm.hplayer"   # our own wrapper app (tv-app/), when it is installed on the TV
 SAMSUNG_BROWSERS = ("org.tizen.browser", "3202010022079")   # built into older TVs / the "Browser" app of newer ones
 
 
@@ -525,7 +526,11 @@ class Samsung(TV):
     def open_url(self, url):
         """Older TVs take the URL with the launch message. Newer ones (seen on a 2023 CU7 series) ignore
         that message and can only bring their browser up, on its home page or the page it was left
-        on: returns False then, and the hplayer page has to be the browser's home page."""
+        on: returns False then, and the hplayer page has to be the browser's home page.
+        The wrapper app from tv-app/, when installed, is started instead of the browser: it opens
+        the player page by itself (False as well: it takes no URL either)."""
+        if self._rest("applications/" + SAMSUNG_APP, "POST") is not None:
+            return False
         self.ws.send({"method": "ms.channel.emit", "params": {"event": "ed.apps.launch", "to": "host", "data": {
             "appId": SAMSUNG_BROWSERS[0], "action_type": "NATIVE_LAUNCH", "metaTag": url}}})
         try:
@@ -544,7 +549,7 @@ class Samsung(TV):
         raise RuntimeError("no browser app on the TV")
 
     def browser_in_front(self):
-        return any((self._rest("applications/" + app) or {}).get("visible") for app in SAMSUNG_BROWSERS)
+        return any((self._rest("applications/" + app) or {}).get("visible") for app in (SAMSUNG_APP,) + SAMSUNG_BROWSERS)
 
     def info(self):
         return (self._rest("") or {}).get("device", {})

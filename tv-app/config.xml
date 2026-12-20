@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tizen wrapper app for a Samsung TV that cannot be handed a URL: it opens the hplayer
+     player page full-screen. Build it with build-wgt.sh; HPLAYER_URL sets the server address. -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="htPlayerHm.hplayer" version="1.0.0" viewmodes="maximized">
+  <tizen:application id="htPlayerHm.hplayer" package="htPlayerHm" required_version="2.4"/>
+  <name>hplayer</name>
+  <icon src="icon.png"/>
+  <content src="index.html"/>
+  <!-- the wrapper and the player page it loads both live on the home network over plain http -->
+  <access origin="*" subdomains="true"/>
+  <tizen:allow-navigation>*</tizen:allow-navigation>
+  <tizen:profile name="tv"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:privilege name="http://developer.samsung.com/privilege/productinfo"/>
+  <tizen:setting mixed-content="enable" screen-orientation="landscape" background-support="disable"/>
+</widget>
