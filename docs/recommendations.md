@@ -15,7 +15,7 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
    - Series: `log2(1 + episodes)`. The log keeps 140 episodes of Family Guy from drowning everything else. In history, "season 3 episode 2" counts as `(3−1)×10 + 2` episodes.
    - Film: `0.3 + 0.7 × share watched`; from history it counts as finished.
    - **Dropped** is negative, and what it leads to sinks: in hplayer, under 20% of one episode and not back for 3 days (`−0.5`); in history, a single episode over a month ago (`−0.3`).
-   - Watched both here and elsewhere: the stronger signal wins.
+   - Watched both here and elsewhere: the stronger signal wins. A rating the viewer gave always beats a signal guessed from watching: a film watched to the end and then rated 2 is a dislike.
    - **Rated elsewhere:** an imported title that carries the viewer's own rating takes its weight from the rating alone: 10 → `1`, 5.5 → `0`, 1 → `−0.5` (a dislike counts half: it says less about taste than a like). No time decay: a rating is a stated opinion, and its date is when it was typed in (often dozens in one evening), not when the film was watched.
 2. **Matching to TMDB** by title and year, cached in `state/recs.json`. Renamed or deleted titles drop out of the cache. A title that finds nothing (typed with "е" for "ё") is searched again by its original name when the import has one. Then one seed per TMDB title: a film rated on two sites under two names is merged and the stronger opinion stays, so nothing counts twice.
 3. **Candidates:** for every watched title, TMDB "recommendations" (watched together). "similar" (keyword overlap) is used only when there are no recommendations: live it is noise (Terminator → Pokémon 2000, Hellraiser 5).

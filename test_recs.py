@@ -206,6 +206,16 @@ class RecsTest(unittest.TestCase):
         self.assertTrue(0 < w["Так себе"] < 0.2)
         self.assertEqual(w["Плохой"], -0.5)
 
+    def test_a_rating_beats_what_watching_suggested(self):
+        items = [{"id": "Плохой.mp4", "title": "Плохой", "year": 2002}]
+        progress = {"Плохой.mp4": {"position": 5990, "duration": 6000, "updated": NOW}}     # watched to the end, today
+        hist = [{"title": "Плохой", "year": 2002, "media": "movie", "rating": 1, "at": NOW - 300 * DAY}]
+        seeds = recs.seeds_from(items, progress, now=NOW, history=hist)
+        self.assertEqual([(s["title"], s["weight"]) for s in seeds], [("Плохой", -0.5)])
+        m = {"id": 9, "media": "movie", "title": "Плохой", "genres": []}
+        same = [{"key": "movie:bad", "weight": 1.0, "match": m}, {"key": "movie:плохой", "weight": -0.5, "rated": True, "match": dict(m)}]
+        self.assertEqual([s["key"] for s in recs.merge_same(same)], ["movie:плохой"])
+
     def test_same_title_under_two_names_counts_once(self):
         m = {"id": 550, "media": "movie", "title": "Бойцовский клуб", "genres": []}
         seeds = [{"key": "movie:бойцовский клуб", "weight": 0.78, "match": m},

@@ -177,12 +177,16 @@ def rating_weight(rating):
 
 def merge_same(seeds):
     """One seed per TMDB title. The same film arrives under two names when it was rated on two sites
-    (or imported and also watched here): the stronger opinion stays, so nothing counts twice."""
+    (or imported and also watched here), and must not count twice. A rating the viewer gave beats a
+    signal guessed from watching; between two of a kind the stronger opinion stays."""
     def ident(s):
         return (s["match"]["media"], s["match"]["id"]) if s.get("match") else s["key"]
+
+    def rank(s):
+        return bool(s.get("rated")), abs(s["weight"])
     best = {}
     for s in seeds:
-        if ident(s) not in best or abs(s["weight"]) > abs(best[ident(s)]["weight"]):
+        if ident(s) not in best or rank(s) > rank(best[ident(s)]):
             best[ident(s)] = s
     return [s for s in seeds if best[ident(s)] is s]
 
@@ -232,14 +236,23 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
         else:
             weight = recency(days)
         key = h["media"] + ":" + _norm(h["title"])
+        rated = h.get("rating") is not None
         s = {"key": key, "title": h["title"], "year": h.get("year"), "media": h["media"],
-             "weight": round(weight, 4), "last": h["at"], "original": h.get("original")}
+             "weight": round(weight, 4), "last": h["at"], "original": h.get("original"), "rated": rated}
         old = seen.get(key)
         if old is None:
             seen[key] = s
             out.append(s)
-        elif weight > old["weight"]:              # watched both here and elsewhere: the stronger signal
-            old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"])
+            continue
+        if rated != bool(old.get("rated")):       # a rating the viewer gave beats a guess from watching,
+            wins = rated                          # even a low one against a film watched to the end
+        elif rated:
+            wins = abs(weight) > abs(old["weight"])
+        else:
+            wins = weight > old["weight"]         # watched both here and elsewhere: the stronger signal
+        if wins:
+            old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"],
+                       rated=rated, original=old.get("original") or s["original"])
     out.sort(key=lambda s: -abs(s["weight"]))
     return out
 
