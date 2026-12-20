@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds hplayer.app (the admin page as a Mac app) with the Swift compiler from the Command Line
 # Tools; Xcode is not needed. Usage: mac-app/build.sh [install]
-#   build.sh          -> mac-app/build/hplayer.app
+#   build.sh          -> mac-app/build.noindex/hplayer.app (".noindex": Spotlight skips it, so only
+#                        the installed copy shows up when you search for hplayer)
 #   build.sh install  -> also copies it to ~/Applications (Spotlight, Launchpad, "Open at login")
 # The app remembers which hplayer folder it was built from (it starts that server), so build it
 # from the copy of the repository you run.
@@ -9,7 +10,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-APP="$HERE/build/hplayer.app"
+OUT="$HERE/build.noindex"
+APP="$OUT/hplayer.app"
 
 command -v swiftc >/dev/null || { echo "swiftc not found: run xcode-select --install" >&2; exit 1; }
 rm -rf "$APP"
@@ -18,7 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/hplayer" "$HERE/main.swift"
 
 # icon: the TV app's 512 px icon, every size macOS asks for
-ICONSET="$HERE/build/hplayer.iconset"
+ICONSET="$OUT/hplayer.iconset"
 rm -rf "$ICONSET" && mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ROOT/tv-app/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
