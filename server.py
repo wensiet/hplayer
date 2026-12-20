@@ -1037,6 +1037,7 @@ class Handler(BaseHTTPRequestHandler):
                     clear_progress(item_id)
                 else:
                     save_progress(item_id, data.get("position", 0), data.get("duration", 0))
+                    SERIES.prefetch_next(item_id)
                 return self._json({"ok": True})
             if path == "/api/meta":
                 full = self._resolve(str(data["id"]))
@@ -1134,6 +1135,8 @@ class Handler(BaseHTTPRequestHandler):
                                  str(data.get("voice") or ""), int(data.get("quality") or 1080), self._poster(data),
                                  data.get("description"), data.get("cookie"))
                 return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
+            if path == "/api/series/download":
+                return self._json({"ok": True, "queued": SERIES.prefetch([str(i) for i in data.get("ids") or []])})
             if path == "/api/series/remove":
                 sub = next((s for s in SERIES.subs if s["id"] == str(data["id"])), None)
                 if sub:

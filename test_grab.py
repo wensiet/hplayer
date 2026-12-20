@@ -97,5 +97,43 @@ class OneDownloadPerEpisode(unittest.TestCase):
             self.assertEqual(len(added), 1)
 
 
+class Prefetch(unittest.TestCase):
+    def make(self, d):
+        import threading, types
+        import series
+        grabs = types.SimpleNamespace(on_stale=None, jobs={}, lock=threading.Lock(), queue=[], calls=[])
+        grabs.enqueue = lambda *a, **k: grabs.calls.append((a, k)) or 1
+        S = series.Series(os.path.join(d, "s.json"), d, grabs)
+        S.subs = [{"id": "1", "name": "Show", "embed": "x", "quality": 1080, "cookie": "c=1", "seasons": [
+            {"season": 1, "episodes": [{"episode": n, "title": "E%d" % n, "voices": [{"title": "V", "data": "d%d" % n}]}
+                                       for n in (1, 2)]},
+            {"season": 2, "episodes": [{"episode": 1, "title": "S2E1", "voices": [{"title": "V", "data": "s2"}]}]}]}]
+        return S, grabs
+
+    def test_next_episode_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            S, grabs = self.make(d)
+            for _ in range(3):   # the TV reports progress every few seconds
+                S.prefetch_next("Show/Show.S01E02.mp4")
+            self.assertEqual(len(grabs.calls), 1)
+            (a, k) = grabs.calls[0]
+            self.assertEqual((a[4][0]["season"], a[4][0]["episode"], a[4][0]["data"], k["cookie"]), (2, 1, "s2", "c=1"))
+            S.prefetch_next("Show/Show.S02E01.mp4")   # the last one: nothing after it
+            S.prefetch_next("Film.mp4")              # not a series episode
+            self.assertEqual(len(grabs.calls), 1)
+
+    def test_enqueue_redownloads_what_retention_removed(self):
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            g = grab.Grabber.__new__(grab.Grabber)
+            g.lock, g.queue, g.inputs, g.dir = __import__("threading").Lock(), [], d, d
+            g.wake = types.SimpleNamespace(set=lambda: None)
+            g._save_queue = lambda: None
+            g.jobs = {"k": types.SimpleNamespace(status="done", meta={"series": "Show", "season": 1, "episode": 1})}
+            self.assertEqual(g.enqueue("x", None, "Show", 1080, [{"season": 1, "episode": 1, "data": "d"}]), 1)
+            g.jobs["k"].status = "downloading"
+            self.assertEqual(g.enqueue("x", None, "Show", 1080, [{"season": 1, "episode": 1, "data": "d"}]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

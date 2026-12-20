@@ -708,7 +708,7 @@ class Grabber:
             json.dump(self.queue, f, ensure_ascii=False)
         os.replace(path + ".tmp", path)
 
-    def enqueue(self, embed, page, series, quality, episodes, poster=None, description=None):
+    def enqueue(self, embed, page, series, quality, episodes, poster=None, description=None, cookie=None):
         """episodes: [{season, episode, title, voice, data}] in watch order."""
         poster_path = None
         if poster:
@@ -719,7 +719,7 @@ class Grabber:
         with self.lock:
             have = {(q["series"], q["season"], q["episode"]) for q in self.queue}
             have |= {(j.meta.get("series"), j.meta.get("season"), j.meta.get("episode"))
-                     for j in self.jobs.values() if j.status != "cancelled"}
+                     for j in self.jobs.values() if j.status not in ("cancelled", "done")}   # done + gone: retention removed it
             added = 0
             for e in episodes:
                 k = (series, int(e["season"]), int(e["episode"]))
@@ -728,7 +728,7 @@ class Grabber:
                 self.queue.append({"embed": embed, "page": page, "series": series, "quality": int(quality),
                                    "season": k[1], "episode": k[2], "title": e.get("title"),
                                    "voice": e.get("voice"), "data": e["data"], "poster": poster_path,
-                                   "description": description})
+                                   "description": description, "cookie": cookie})
                 have.add(k)
                 added += 1
             self._save_queue()
@@ -918,7 +918,7 @@ class Grabber:
         self.queue_note = None
         meta = {"series": q["series"], "season": q["season"], "episode": q["episode"],
                 "title": q.get("title") or "Episode %d" % q["episode"], "description": q.get("description")}
-        src = {k: q[k] for k in ("embed", "page", "data", "quality", "voice", "season", "episode")}
+        src = {k: q.get(k) for k in ("embed", "page", "data", "quality", "voice", "season", "episode", "cookie")}
         self.add(url, None, meta, poster=q.get("poster"), source=src)
         with self.lock:
             if self.queue and self.queue[0] is q:
