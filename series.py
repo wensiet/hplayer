@@ -6,7 +6,8 @@ An episode that is not on disk yet is a "remote" library item whose id is exactl
 file will get ("Show/Show.S01E03.mp4"), so progress, ordering and the TV's "next episode" work the
 same before and after the download. When the TV asks for it (/media/<id>), the server takes a fresh
 link from the player (playlist.py), starts the download (grab.py) and answers as soon as the start
-of the file is in. Nothing is downloaded before it is played (or the TV moves on to it).
+of the file is in. Ahead of that only the episode after the one being watched is queued, and
+whatever the admin page asks for (prefetch); the queue downloads them one at a time.
 """
 
 import json
@@ -44,6 +45,7 @@ class Series:
         self.refreshed = threading.Condition()   # notified when the extension sends a fresh player link
         self._opened = {}         # page -> time we last opened it in Chrome
         self._starting = {}       # episode path -> lock: one download per episode, however many requests
+        self._prefetched = set()  # episodes whose next one was queued already: a cancelled download stays cancelled
         grabs.on_stale = self.reopen
 
     # -- storage
@@ -186,6 +188,7 @@ class Series:
     def remote_items(self, present_ids):
         """Library entries for episodes that are not on disk (or downloading) yet."""
         items = []
+        queued = self.queued_ids()
         for sub in self.subs:
             folder = os.path.join(self.inputs, sub["name"])
             poster = next(("/file/" + "/".join((sub["name"], "folder" + x)) for x in (".jpg", ".png", ".webp")
@@ -201,7 +204,7 @@ class Series:
                     "has_meta": False, "url": "/media/" + "/".join(map(_q, iid.split("/"))), "poster": poster,
                     "subtitles": None, "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": {"remote": True, "streamable": True, "have": 0, "total": None,
-                                 "status": "remote", "note": note},
+                                 "status": "queued" if iid in queued else "remote", "note": note},
                 })
         return items
 
@@ -248,6 +251,39 @@ class Series:
             time.sleep(0.3)
         raise ValueError("the CDN is slow to give the start of the episode, try again in a minute")
 
+
+    def prefetch(self, ids):
+        """Queue these episodes for download: one at a time, after the series downloads running now.
+        Returns how many were queued (on disk, downloading or queued already: skipped)."""
+        n = 0
+        for iid in ids:
+            hit = self.find(iid)
+            if not hit:
+                continue
+            sub, i = hit
+            s, e, title, v = self._episodes(sub)[i]
+            n += self.grabs.enqueue(sub["embed"], sub.get("page"), sub["name"], sub.get("quality", 1080),
+                                    [{"season": s, "episode": e, "title": title, "voice": v["title"], "data": v["data"]}],
+                                    description=sub.get("description"), cookie=sub.get("cookie"))
+        return n
+
+    def prefetch_next(self, item_id):
+        """The TV is playing this episode: get the next one ready, so it starts without waiting for the CDN."""
+        if item_id in self._prefetched:
+            return
+        hit = self.find(item_id)
+        if not hit:
+            return
+        self._prefetched.add(item_id)
+        sub, i = hit
+        eps = self._episodes(sub)
+        if i + 1 < len(eps):
+            s, e, _t, _v = eps[i + 1]
+            self.prefetch([self._ep_id(sub, s, e)])
+
+    def queued_ids(self):
+        with self.grabs.lock:
+            return {grab.series_rel(q["series"], q["season"], q["episode"]).replace(os.sep, "/") for q in self.grabs.queue}
 
     # -- retention
     def _local_episodes(self):
