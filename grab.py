@@ -802,13 +802,13 @@ class Grabber:
         name = job.url.rsplit("/", 1)[-1]           # "1080.mp4": the same quality, never a fallback to a lower one
         for _ in range(tries):
             try:
-                url = self._same_name_url(job, name)
+                url, size = self._same_name_url(job, name)
             except (OSError, ValueError) as e:
                 seen.append("no link (%s)" % str(e)[:40])
                 continue
             if url == job.url:
                 return None
-            size = remote_size(url, job.referer)
+            size = size or remote_size(url, job.referer)
             if size == job.total:
                 return url
             seen.append("%s bytes" % size)
@@ -817,17 +817,22 @@ class Grabber:
         return None
 
     def _same_name_url(self, job, name):
-        """A fresh link to the file called `name`: from the source's quality directory if it has one,
-        else among the links it gives (those keep the file name and change only the token)."""
+        """(url, size or None): a fresh link to the file called `name`, from the source's quality directory
+        if it has one, else among the links it gives (those keep the file name and change only the token)."""
         src = job.source
         try:
-            return playlist.resolve(src["embed"], src["data"]) + "/" + name
+            return playlist.resolve(src["embed"], src["data"]) + "/" + name, None
         except NotImplementedError:
             pass
-        url, _q = playlist.mp4_url(src["embed"], src["data"], src.get("quality") or 2160,
-                                   lambda u: u.rsplit("/", 1)[-1] == name and remote_size(u, job.referer),
-                                   src.get("cookie"))
-        return url
+        sizes = {}   # asked once: a lagging CDN may not answer a second time
+
+        def size_of(u):
+            if u.rsplit("/", 1)[-1] == name:
+                sizes[u] = remote_size(u, job.referer)
+                return sizes[u]
+            return None
+        url, _q = playlist.mp4_url(src["embed"], src["data"], src.get("quality") or 2160, size_of, src.get("cookie"))
+        return url, sizes.get(url)
 
     def swap_link(self, job):
         """CDN lags on a series episode (or the server just started): a fresh link from the player,
