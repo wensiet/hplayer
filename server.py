@@ -443,7 +443,8 @@ def scan_library():
             "faststart": info["faststart"],
             "download": download,
             "audio_tracks": audio_tracks,
-            "audio": _int_or_none(meta.get("audio")),
+            "audio": _int_or_none(meta.get("audio")) if meta.get("audio") not in (None, "") else
+                     original_track(audio_tracks, meta.get("voice") or series_voice(meta.get("series"))),
             "meta_error": meta_error,
         })
 
@@ -486,6 +487,26 @@ def preparing_items(present_ids):
                     "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": dict(info, source="browser", streamable=False, preparing=True)})
     return out
+
+
+ORIGINAL_VOICE = re.compile(r"original|оригинал", re.I)
+NATIVE_LANGS = ("rus", "ukr", "und", "")   # a dubbed track; "und": no language set
+
+
+def series_voice(name):
+    """The voice-over a series was added in (episodes downloaded before the voice was written next to them)."""
+    sub = next((x for x in SERIES.subs if x["name"] == name), None) if name else None
+    return sub.get("voice") if sub else None
+
+
+def original_track(tracks, voice):
+    """The audio track to play by default for a file downloaded in the voice-over `voice`, or None.
+    The site's "English (Original)" file carries the Russian dub first (the enabled one) and the
+    original as a second, disabled track (seen live): with the original voice-over picked, the first
+    track in another language is the one meant."""
+    if not voice or not ORIGINAL_VOICE.search(voice) or not tracks or len(tracks) < 2:
+        return None
+    return next((i for i, t in enumerate(tracks) if (t.get("lang") or "").lower() not in NATIVE_LANGS), None)
 
 
 def _int_or_none(v):
@@ -1135,7 +1156,7 @@ def find_add(rid, voice, meta):
     same = next((i for i in scan_library() if size and i["size"] == size and not i.get("series")), None)
     if same:   # this very file is in the library already (same size to the byte): open it, never a second copy
         return {"ok": True, "id": same["id"], "state": "ready"}
-    m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None}
+    m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None, "voice": v["title"]}
     job, _created = GRABS.add(url, r["page"], {k: x for k, x in m.items() if x}, poster, page=r["page"])
     return {"ok": True, "id": job.info()["id"], "key": job.key, "state": "downloading"}
 

@@ -198,6 +198,21 @@ class SeriesVoice(unittest.TestCase):
         self.assertEqual(self.eps("Renamed"), [(1, "Voice A"), (2, "Voice A"), (3, "Voice B")])
 
 
+class OriginalTrack(unittest.TestCase):
+    # the site's "English (Original)" file: the Russian dub first and enabled, the original second (seen live)
+    TRACKS = [{"lang": "rus", "default": True}, {"lang": "eng", "default": False}]
+
+    def test_original_voice_plays_the_original_track(self):
+        self.assertEqual(server.original_track(self.TRACKS, "English (Original)"), 1)
+        self.assertEqual(server.original_track(self.TRACKS, "Оригинал"), 1)
+
+    def test_a_dub_keeps_the_file_default(self):
+        self.assertIsNone(server.original_track(self.TRACKS, "HDrezka Studio (Проф. многоголосый)"))
+        self.assertIsNone(server.original_track(self.TRACKS, None))
+        self.assertIsNone(server.original_track([{"lang": "rus"}, {"lang": "und"}], "English (Original)"))   # nothing else to pick
+        self.assertIsNone(server.original_track(None, "English (Original)"))                                 # one track only
+
+
 class WebOSApp(unittest.TestCase):
     """The LG app: an IPK that opkg on the TV reads, and the server choosing it over the browser."""
 
