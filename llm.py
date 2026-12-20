@@ -36,7 +36,7 @@ def chat(key, system, user, model=MODEL, timeout=240):
     # No thinking: measured on the real prompt, V4 Pro with reasoning on spent the whole budget thinking and
     # returned nothing (also with effort "low" and a reasoning token cap: both ignored by the provider);
     # with reasoning off it answers in ~13 s for ~$0.004, and the picks are good.
-    body = json.dumps({"model": model, "temperature": 0.4, "max_tokens": 4000,
+    body = json.dumps({"model": model, "temperature": 0.4, "max_tokens": 6000,
                        "reasoning": {"enabled": False},
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}).encode()
     req = urllib.request.Request(URL, data=body, headers={
@@ -66,8 +66,12 @@ Rules:
   the viewer has not watched: things the engine cannot see (a director's new film, a cult classic close
   to their taste, a hidden gem). Only real, released titles; give the exact title and year so they can
   be looked up. Same reason rules.
+- Also group candidates into up to {rows} themed rows, like a streaming service's home screen: each with a
+  short, specific title in {lang} (up to 40 characters, e.g. "Crime with dark humour", "Puzzles like Dark"),
+  6 to 10 candidate keys each, different themes. A key may be in a row and in the picks.
 - Answer with JSON only, no comments:
   {{"picks": [{{"key": "...", "why": "..."}}],
+    "rows": [{{"title": "...", "keys": ["...", "..."]}}],
     "extras": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series", "why": "..."}}]}}"""
 
 
@@ -132,13 +136,37 @@ def parse_picks(text, valid, max_extras=4):
     return out, extras
 
 
-def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None):
+def parse_rows(text, valid, max_rows=4, min_items=4, max_items=10):
+    """Themed rows from the model's answer: [{title, keys}], keys from `valid` only, rows too short dropped."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return []
+    out = []
+    for r in data.get("rows") or []:
+        if not isinstance(r, dict):
+            continue
+        title = str(r.get("title") or "").strip()[:60]
+        keys = []
+        for k in r.get("keys") or []:
+            if str(k) in valid and str(k) not in keys:
+                keys.append(str(k))
+        if title and len(keys) >= min_items:
+            out.append({"title": title, "keys": keys[:max_items]})
+        if len(out) >= max_rows:
+            break
+    return out
+
+
+def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None, rows=4):
     """The LLM's choice: (picks from cands [{key, why}], possibly fewer than n; its own unchecked
-    suggestions [{title, original_title, year, media, why}]; usage info)."""
-    system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras)
+    suggestions [{title, original_title, year, media, why}]; themed rows [{title, keys}]; usage info)."""
+    system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras, rows=rows)
     user = (profile_text(seeds, hidden, people=people) +
             "\n\nCandidates (JSON):\n" + candidates_text(cands, genre_names) +
             "\n\nChoose %d: about %d films and %d series." % (n, films, n - films))
     text, usage = (chat_fn or chat)(key, system, user)
-    picks, own = parse_picks(text, {c["key"] for c in cands}, extras)
-    return picks, own, usage
+    valid = {c["key"] for c in cands}
+    picks, own = parse_picks(text, valid, extras)
+    return picks, own, parse_rows(text, valid, rows), usage
