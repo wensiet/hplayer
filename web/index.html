@@ -6,9 +6,10 @@
 <title>hplayer</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
-  /* Liquid Glass: content runs under floating glass controls; the background takes its colour from the
-     focused title. Real blur (backdrop-filter) only on the few floating things, never on the ~200 cards:
-     the TV's GPU would not keep up while scrolling. */
+  /* Liquid Glass on a TV: the look comes from the fill, a light top gradient and the rim, NOT from a real blur.
+     backdrop-filter made the UI sluggish on the TV (the user's feedback), and over a playing video it is
+     recomputed every frame. Cards keep no shadow until focused, and only transform is animated: shadows and
+     their transitions repaint the ~200 cards. */
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #08090c; color: #f2f1ee;
     font-family: "LG Smart UI", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
@@ -18,19 +19,13 @@
      blur, a hairline #a6a6a6 rim a little brighter on the sides, a soft drop shadow, darker top and bottom edges.
      Sizes scaled ~1.6x from the kit's points to the TV's 1920 px. */
   .glass, .findbox, .kb, .next, .center, .toast {
-    background-color: rgba(26,26,26,.62);
-    -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
-    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55),
-      0 13px 77px rgba(0,0,0,.45), inset 0 40px 10px -40px #1a1a1a, inset 0 -40px 10px -40px #1a1a1a; }
-  /* small controls (buttons, the tab bar, the search field): the kit's small glass, #999 at 17% */
+    background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 45%), rgba(26,26,28,.93);
+    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55), inset 0 1px 0 rgba(255,255,255,.18),
+      0 13px 50px rgba(0,0,0,.45); }
+  /* small controls (buttons, the tab bar, the search field, the player's chips) */
   header nav, .btn, .sfield, .chip {
-    background-color: rgba(38,38,40,.52);
-    -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
-    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.5), 0 13px 24px rgba(0,0,0,.18); }
-  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .glass, .findbox, .kb, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
-    header nav, .btn, .sfield, .chip { background-color: rgba(60,60,60,.94); }
-  }
+    background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.02) 55%), rgba(44,44,48,.9);
+    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.5), inset 0 1px 0 rgba(255,255,255,.16); }
 
   /* one calm background on every screen: graphite with a soft light from the top. A background tinted by the
      focused title's picture changed with every move and read as noise (the user's feedback). */
@@ -59,7 +54,7 @@
   /* the carousel: one big rounded card under the bar with a Liquid Glass rim (the kit's hairline #a6a6a6, brighter
      on the sides, a lit inner top edge), a dark fill from the left fading into the picture, the text right on it */
   .hero { position: relative; height: 560px; margin: 0 0 10px; border-radius: 34px; background: #111 center / cover no-repeat;
-    outline: none; overflow: hidden; transition: box-shadow .16s;
+    outline: none; overflow: hidden;
     box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55), 0 18px 60px rgba(0,0,0,.5); }
   .hero:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 34px; pointer-events: none;
     box-shadow: inset 0 1px 0 rgba(255,255,255,.38), inset 0 0 0 1px rgba(255,255,255,.14), inset 0 -40px 40px -40px rgba(0,0,0,.6); }
@@ -96,12 +91,11 @@
   /* cards: the picture is the card; the title sits under it. Focus lifts it with a white ring */
   .card { width: 288px; margin: 12px; outline: none; position: relative; cursor: pointer; transition: transform .16s; }
   .card .thumb { height: 162px; border-radius: 20px; background: rgba(255,255,255,.07) center / cover no-repeat; position: relative;
-    overflow: hidden; box-shadow: 0 8px 22px rgba(0,0,0,.35); transition: box-shadow .16s; }
-  .card .thumb:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 20px;
-    background: linear-gradient(155deg, rgba(255,255,255,.18), rgba(255,255,255,0) 40%); opacity: 0; transition: opacity .16s; }
+    overflow: hidden; }
   .card:focus, .card.focus { transform: scale(1.09); z-index: 2; }
   .card:focus .thumb, .card.focus .thumb { box-shadow: 0 0 0 4px #fff, 0 22px 48px rgba(0,0,0,.6); }
-  .card:focus .thumb:after, .card.focus .thumb:after { opacity: 1; }
+  .card:focus .thumb:after, .card.focus .thumb:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    border-radius: 20px; background: linear-gradient(155deg, rgba(255,255,255,.18), rgba(255,255,255,0) 40%); }
   .thumb .ph { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
     justify-content: center; font-size: 58px; font-weight: 700; color: rgba(255,255,255,.22); }
   .bar { position: absolute; left: 14px; right: 14px; bottom: 12px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.28); overflow: hidden; }
@@ -177,7 +171,7 @@
   .show-title { font-size: 58px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.6px; text-shadow: 0 2px 16px rgba(0,0,0,.5); }
   .show-sub { color: rgba(255,255,255,.65); font-size: 21px; }
   .ep { display: flex; align-items: center; padding: 16px 22px; margin: 8px 0; border-radius: 24px;
-    background: rgba(255,255,255,.06); outline: none; cursor: pointer; transition: transform .14s, background-color .14s, box-shadow .14s; }
+    background: rgba(255,255,255,.06); outline: none; cursor: pointer; transition: transform .14s; }
   .ep:focus, .ep.focus { background: rgba(255,255,255,.16); box-shadow: 0 0 0 3px #fff, 0 16px 40px rgba(0,0,0,.45); transform: scale(1.015); }
   .ep.remote { opacity: .5; }
   .ep.remote:focus, .ep.remote.focus { opacity: .9; }
