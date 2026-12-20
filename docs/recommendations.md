@@ -68,6 +68,14 @@ The engine shortlists 60 candidates (same film quota and variety). The model see
 - **Picks from the shortlist are restricted to it:** unknown keys are dropped; if it picks fewer than 18, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
 - **Live example:** the engine alone gave Black Panther and Doctor Strange 2 (from Marvel); the model chose Better Call Saul, From, Pulp Fiction and Dune: Part Three, each with a reason tied to what the viewer watched.
 
+## Themed rows
+
+The LLM also groups the shortlist into up to 4 themed rows with a short title in the content language, like a streaming service's home screen ("Криминальные миры, как у Сопрано и Фарго", "Анимация для взрослых: цинизм и абсурд"). Shown on the TV under "You might like".
+
+- **Only shortlist keys, 6–10 per row;** unknown keys are dropped, a row left with fewer than 4 is dropped. A title may be both in the main row and in a themed one: the rows are themes, not a split of one list.
+- **No LLM, no themed rows;** the main row stays.
+- Why: one long row of 24 read as a list; rows with a theme are easier to pick from and show the range of the taste. Same call as the picks, so the price barely moved (~$0.013 a recompute).
+
 ## Importing history and ratings
 
 `python3 recs.py import <file>...` or `POST /api/recs/history {text}` (from the Mac only). Stored in `state/recs.json`, never in git. Two kinds of file, told apart by their content:

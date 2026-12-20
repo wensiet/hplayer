@@ -290,7 +290,7 @@
   }
 
   // ---------------------------------------------------------------- recommendations (recs.py)
-  var recItems = [], recUnfinished = [], recsAt = 0;
+  var recItems = [], recUnfinished = [], recRows = [], recsAt = 0;
   function loadRecs() {
     if (Date.now() - recsAt < 600000) return;
     recsAt = Date.now();
@@ -299,6 +299,7 @@
       var had = recItems.length + recUnfinished.length;
       recItems = data.items || [];
       recUnfinished = data.unfinished || [];
+      recRows = data.rows || [];
       if (view === "home" && (had || recItems.length || recUnfinished.length)) { renderHome(); }
     });
   }
@@ -334,6 +335,7 @@
   }
   function recByKey(k) {
     var all = recItems.concat(recUnfinished);
+    for (var r = 0; r < recRows.length; r++) all = all.concat(recRows[r].items);
     for (var i = 0; i < all.length; i++) if (all[i].key === k) return all[i];
     return null;
   }
@@ -383,6 +385,11 @@
     keep = [];
     for (i = 0; i < recUnfinished.length; i++) if (recUnfinished[i].key !== k) keep.push(recUnfinished[i]);
     recUnfinished = keep;
+    for (var r = 0; r < recRows.length; r++) {
+      keep = [];
+      for (i = 0; i < recRows[r].items.length; i++) if (recRows[r].items[i].key !== k) keep.push(recRows[r].items[i]);
+      recRows[r].items = keep;
+    }
     if (heroIdx >= heroCount()) heroIdx = 0;
     toast(msg);
     back();
@@ -430,6 +437,12 @@
     if (recItems.length > heroN) {          // the carousel shows the best ones, the row the rest
       html += "<h2>You might like</h2><div class=\"row\">";
       for (i = heroN; i < recItems.length; i++) html += recCard(recItems[i]);
+      html += "</div>";
+    }
+    for (var t = 0; t < recRows.length; t++) {   // themed rows the LLM put together ("Crime with dark humour")
+      if (!recRows[t].items.length) continue;
+      html += "<h2>" + esc(recRows[t].title) + "</h2><div class=\"row\">";
+      for (i = 0; i < recRows[t].items.length; i++) html += recCard(recRows[t].items[i]);
       html += "</div>";
     }
     if (g.order.length) {

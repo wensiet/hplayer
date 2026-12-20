@@ -306,6 +306,21 @@ class RecsTest(unittest.TestCase):
         self.assertNotIn("Фильм, которого нет", [i["title"] for i in out])
         self.assertEqual(r.status()["llm"]["own"], 1)
 
+    def test_llm_themed_rows(self):
+        cand = ["tv:9013", "tv:9004", "tv:9015", "tv:9016", "tv:9008", "tv:9009", "tv:9000"]
+
+        def fake_chat(key, system, user):
+            self.assertIn("themed rows", system)
+            return (json.dumps({"picks": [{"key": "tv:9013", "why": "x"}], "rows": [
+                {"title": "Тема один", "keys": cand[:5] + ["tv:777777", "tv:9004"]},   # invented + repeated key
+                {"title": "Слишком коротко", "keys": cand[:2]}]}), {})                 # too short: dropped
+        r = recs.Recs(self.dir)
+        r.compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        rows = r.status()["rows"]
+        self.assertEqual([(x["title"], [i["key"] for i in x["items"]]) for x in rows], [("Тема один", cand[:5])])
+        r.hide("tv:9004")                                          # gone from the themed rows too
+        self.assertNotIn("tv:9004", [i["key"] for i in r.status()["rows"][0]["items"]])
+
     def test_llm_failure_falls_back(self):
         def broken(key, system, user):
             raise OSError("network down")

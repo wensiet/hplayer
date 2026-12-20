@@ -51,6 +51,7 @@ PEOPLE_TOP = 10          # favourite people whose other works become candidates
 PEOPLE_COEF = 0.6        # their works weigh less than "watched together" lists
 MAKER_JOBS = ("Director", "Creator")
 SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
+ROWS = 4                 # themed rows the LLM groups the candidates into ("Crime with dark humour")
 EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
 COEF = {"recommendations": 1.0, "similar": 0.5}
@@ -688,6 +689,7 @@ class Recs:
         with self.lock:
             self._load()
             return {"items": self.data["items"], "unfinished": self.data.get("unfinished") or [],
+                    "rows": self.data.get("rows") or [],
                     "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
@@ -736,11 +738,14 @@ class Recs:
         return next((i for lst in self._lists() for i in lst if i["key"] == key), None)
 
     def _lists(self):
-        return [self.data.get("items") or [], self.data.get("unfinished") or []]
+        return [self.data.get("items") or [], self.data.get("unfinished") or []] + \
+               [r["items"] for r in self.data.get("rows") or []]
 
     def _drop(self, key):
         self.data["items"] = [i for i in self.data.get("items") or [] if i["key"] != key]
         self.data["unfinished"] = [i for i in self.data.get("unfinished") or [] if i["key"] != key]
+        for r in self.data.get("rows") or []:
+            r["items"] = [i for i in r["items"] if i["key"] != key]
 
     def watched(self, key):
         """Already watched: out of the row now, and a positive seed on the next recompute. Not "hidden":
@@ -797,15 +802,15 @@ class Recs:
         Returns (row, info) where info says what happened (shown in the admin)."""
         key = llm.load_key(self.state_dir) if chat_fn is None else "test"
         if not key or not cands:
-            return engine_row, None
+            return engine_row, None, []
         t0 = time.time()
         try:
-            picks, own, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
-                                           media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn,
-                                           people=people)
+            picks, own, rows, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
+                                                 media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn,
+                                                 people=people, rows=ROWS)
         except Exception as e:      # network, quota, bad answer: the engine's row is fine too
             print("hplayer: recommendations: LLM failed, using the engine's row:", e)
-            return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}
+            return engine_row, {"model": llm.MODEL, "error": str(e)[:200], "at": time.time()}, []
         by_key = {c["key"]: c for c in cands}
         try:
             extras = verify_extras(api, own, seeds, hidden, have or set(), {p["key"] for p in picks})
@@ -820,12 +825,14 @@ class Recs:
                 row.append(c)
         for i, x in enumerate(extras):             # mixed in, not in a row of their own: 2nd, 6th, 10th...
             row.insert(min(len(row), 1 + i * 4), x)
+        themed = [{"title": r["title"], "items": [by_key[k] for k in r["keys"]]} for r in rows]
         info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
+                "rows": len(themed),
                 "seconds": round(time.time() - t0, 1),
                 "cost": usage.get("cost"), "at": time.time()}
-        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested) in %.0f s (%s)"
-              % (len(picks), len(extras), len(own), info["seconds"], llm.MODEL))
-        return row, info
+        print("hplayer: recommendations: LLM picked %d + %d of its own (%d suggested), %d themed rows in %.0f s (%s)"
+              % (len(picks), len(extras), len(own), len(themed), info["seconds"], llm.MODEL))
+        return row, info, themed
 
     def compute(self, items, progress, is_watched=None, api=None, chat_fn=None):
         api = api or TMDB(load_key(self.state_dir))
@@ -877,7 +884,7 @@ class Recs:
         cands = score(seeds + people_seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
-        picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people)
+        picked, llm_info, themed = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people)
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
         people_ids = {"person:%d" % p["id"] for p in people}
@@ -885,6 +892,7 @@ class Recs:
                  or k in people_ids or (k.startswith("credits2:") and k[len("credits2:"):] in live_ids)}
         with self.lock:
             self.data.update(items=[present(c) for c in picked], unfinished=[present(c) for c in unf],
+                             rows=[{"title": r["title"], "items": [present(c) for c in r["items"]]} for r in themed],
                              people=[{k: p[k] for k in ("name", "role", "titles")} for p in people],
                              matches=matches, lists=cache,
                              computed=time.time(), error=None, llm=llm_info)
