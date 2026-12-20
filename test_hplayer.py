@@ -28,7 +28,9 @@ class ClientOk(unittest.TestCase):
         for method, path in (("GET", "/"), ("GET", "/api/library"), ("GET", "/media/Show/a.mp4"),
                              ("GET", "/file/a.jpg"), ("GET", "/subs/a.srt"), ("GET", "/api/remote/poll"),
                              ("POST", "/api/progress"), ("POST", "/api/remote/status"),
-                             ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("GET", "/favicon.png")):
+                             ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("GET", "/favicon.png"),
+                             ("GET", "/api/search"), ("GET", "/api/find"), ("POST", "/api/find/voices"),
+                             ("POST", "/api/find/add")):
             self.assertTrue(server.client_ok(lan, method, path), path)
         for method, path in (("GET", "/admin"), ("GET", "/api/downloads"), ("GET", "/api/info"),
                              ("GET", "/api/remote/status"), ("GET", "/static/admin.html"),
@@ -115,7 +117,14 @@ class Sources(unittest.TestCase):
             f.write("def claims(url): return url.startswith('https://fake.example/')\n"
                     "def fetch(embed, page=None, cookie=None): return {'kind': 'film', 'voices': []}\n"
                     "def mp4_url(embed, data, quality, size_of, cookie=None): return ('https://cdn/1.mp4', quality)\n"
-                    "HINTS = {'frame': ['^https://fake.example/']}\n")
+                    "HINTS = {'frame': ['^https://fake.example/']}\n"
+                    "def search(q, year=None, media=None, cookie_for=None):\n"
+                    "    return [{'title': q, 'year': year, 'page': 'https://fake.example/p/1', 'kind': 'film', 'label': 'fake'},\n"
+                    "            {'title': 'no page'}]\n")
+        with open(os.path.join(self.dir, "nosearch.py"), "w") as f:
+            f.write("def claims(url): return False\n"
+                    "def fetch(embed, page=None, cookie=None): return {}\n"
+                    "def search(q, year=None, media=None, cookie_for=None): raise OSError('site down')\n")
         with open(os.path.join(self.dir, "broken.py"), "w") as f:
             f.write("raise RuntimeError('boom')\n")
         self._env = os.environ.get("HPLAYER_SOURCES")
@@ -138,6 +147,19 @@ class Sources(unittest.TestCase):
         self.assertEqual(playlist.mp4_url("https://fake.example/p/1", {}, 720, None), ("https://cdn/1.mp4", 720))
         self.assertIsNone(playlist.video_prefix("https://fake.example/p/1"))     # optional function missing
         self.assertEqual(playlist.hints(), [{"frame": ["^https://fake.example/"]}])
+
+    def test_search_skips_broken_sites_and_bad_results(self):
+        found = playlist.search("Title", 2020, "movie")
+        self.assertEqual([(m.__name__, r["title"]) for m, r in found], [("hplayer_source_fake", "Title")])
+        self.assertEqual(playlist.player(found[0][0], "https://fake.example/p/1"), "https://fake.example/p/1")
+
+    def test_tv_names_results_by_id_never_by_url(self):
+        items = server.find_on_sites("Title", year=2020)
+        self.assertEqual(len(items), 1)
+        self.assertNotIn("page", items[0])
+        self.assertEqual(server._found(items[0]["id"])["page"], "https://fake.example/p/1")
+        with self.assertRaises(ValueError):
+            server._found("https://evil.example/")
 
     def test_unknown_player(self):
         with self.assertRaises(ValueError):

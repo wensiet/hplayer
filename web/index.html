@@ -27,6 +27,40 @@
     background: rgba(255,255,255,.08); border: 3px solid transparent; outline: none; }
   .btn:focus, .btn.focus { border-color: #f2b84b; background: rgba(242,184,75,.16); color: #f2b84b; }
   .recbody .soon { font-size: 16px; color: #6f6e6a; margin-top: 18px; }
+  /* "Find on sites": the site's matches, then the voice-overs, in a panel over the right of the title page */
+  .findbox { position: absolute; right: 60px; top: 70px; bottom: 70px; width: 46%; max-width: 820px; display: none; flex-direction: column;
+    background: rgba(13,15,18,.9); border-radius: 14px; padding: 28px 28px 20px; box-sizing: border-box; }
+  .findbox.on { display: flex; }
+  #rec.finding .recbody { width: calc(54% - 150px); }   /* the panel takes the right half: the text wraps, never under it */
+  #rec.finding .recbody h1 { font-size: 44px; }
+  .findbox .k { font-size: 18px; color: #f2b84b; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 16px; }
+  .findbox .msg { font-size: 22px; color: #c9c6bf; line-height: 1.5; }
+  .findlist { overflow: hidden; flex: 1; margin: 0 -8px; padding: 0 8px; }
+  .fi { display: flex; align-items: center; padding: 12px 14px; margin-bottom: 8px; border-radius: 10px;
+    background: rgba(255,255,255,.05); border: 3px solid transparent; outline: none; cursor: pointer; }
+  .fi:focus, .fi.focus { border-color: #f2b84b; background: rgba(242,184,75,.12); }
+  .fi .pic { width: 56px; height: 80px; flex: none; margin-right: 16px; border-radius: 6px; background: #23272e center / cover no-repeat; }
+  .fi .t { font-size: 22px; font-weight: 600; }
+  .fi .s { font-size: 17px; color: #8d8b86; margin-top: 4px; }
+  /* search: the button in the header, the field and the results */
+  .tab.srch { margin-left: 28px; white-space: nowrap; }
+  .tab svg { width: 24px; height: 24px; margin-right: 10px; vertical-align: -3px; }
+  /* our own keyboard: the remote has no microphone, and the TV's keyboard does not reliably open for a page */
+  .sfield { width: 860px; font-size: 32px; padding: 14px 22px; border-radius: 12px; border: 3px solid #2c3038;
+    background: #181b20; min-height: 44px; line-height: 44px; white-space: nowrap; overflow: hidden; }
+  .sfield .ph { color: #5f5e5a; }
+  .sfield .caret { display: inline-block; width: 3px; height: 34px; background: #f2b84b; vertical-align: -6px; margin-left: 2px;
+    animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .kb { margin-top: 18px; }
+  .kbr { display: flex; margin-bottom: 8px; }
+  .key { width: 62px; height: 56px; margin-right: 8px; border-radius: 8px; background: #1c2026; color: #d6d3cc;
+    display: flex; align-items: center; justify-content: center; font-size: 26px; border: 3px solid transparent; outline: none; cursor: pointer; }
+  .key:focus, .key.focus { border-color: #f2b84b; color: #f2b84b; background: rgba(242,184,75,.12); }
+  .key.w { width: auto; padding: 0 20px; font-size: 20px; }
+  .key.sp { width: 280px; font-size: 20px; }
+  .key.on { color: #f2b84b; }
+  .shint { font-size: 19px; color: #6f6e6a; margin-top: 10px; }
   .view.on { display: block; }
   .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 48px 72px 120px; }
   header { display: flex; align-items: baseline; margin-bottom: 36px; }
@@ -152,7 +186,9 @@
 
 <div id="home" class="view"><div class="scroll" id="homeScroll"></div></div>
 <div id="show" class="view"><div class="scroll" id="showScroll"></div></div>
-<div id="rec" class="view"><div class="recbg" id="recBg"></div><div class="recbody" id="recBody"></div></div>
+<div id="rec" class="view"><div class="recbg" id="recBg"></div><div class="recbody" id="recBody"></div>
+  <div class="findbox" id="findBox"><div class="k" id="findHead"></div><div class="findlist" id="findList"></div></div></div>
+<div id="search" class="view"><div class="scroll" id="searchScroll"></div></div>
 <div id="player" class="view">
   <video id="v" preload="auto" crossorigin="anonymous"></video>
   <div class="spin" id="spin"></div>
@@ -289,13 +325,14 @@
       return renderShow();
     }
     if (h.indexOf("rec/") === 0) return renderRec(decodeURIComponent(h.slice(4)));
+    if (h === "search" || h.indexOf("search/") === 0) return renderSearch(decodeURIComponent(h.slice(7)));
     homeTab = h === "foryou" ? "foryou" : "home";
     renderHome();
   }
 
   function show(name) {
     view = name;
-    var vs = ["home", "show", "player", "rec"];
+    var vs = ["home", "show", "player", "rec", "search"];
     for (var i = 0; i < vs.length; i++) $(vs[i]).className = "view" + (vs[i] === name ? " on" : "");
   }
 
@@ -357,7 +394,7 @@
     heroTimer = setInterval(function () { if (view === "home") heroStep(1); }, 8000);
   }
   function recByKey(k) {
-    var all = recItems.concat(recUnfinished);
+    var all = recItems.concat(recUnfinished, srItems);
     for (var r = 0; r < recRows.length; r++) all = all.concat(recRows[r].items);
     for (var i = 0; i < all.length; i++) if (all[i].key === k) return all[i];
     return null;
@@ -385,7 +422,9 @@
     show("rec");
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
-    var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" : "You might like";
+    var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" :
+      r.source === "search" ? "Search" : "You might like";
+    var mine = r.source !== "search";   // feedback on the recommendations: not for a title the viewer looked up
     var stopped = r.stopped ? "You stopped after " + epLabel({ season: r.stopped[0], episode: r.stopped[1] }) + ". " +
       leftText(r) + (r.left_season && r.left_season !== r.left ? " (" + r.left_season + " in this season)" : "") : "";
     $("recBody").innerHTML = '<div class="k">' + label + '</div><h1>' + esc(r.title) + "</h1>" +
@@ -395,10 +434,13 @@
       (stopped ? '<div class="why2">' + esc(stopped) + "</div>" : "") +
       (r.why ? '<div class="why2">' + esc(r.why) + "</div>" : "") +
       (r.because && r.because.length ? '<div class="why">Because you watched: ' + esc(r.because.join(", ")) + "</div>" : "") +
-      '<div class="btns"><div class="btn f" tabindex="0" data-back="1">Back</div>' +
-      '<div class="btn f" tabindex="0" data-watched="' + esc(r.key) + '">' + (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
-      '<div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div></div>' +
-      '<div class="soon">Find and watch from a site: coming soon</div>';
+      '<div class="btns">' +
+      (r.have ? '<div class="btn f" tabindex="0" data-' + (r.have.show ? 'show="' + esc(r.have.show) : 'play="' + esc(r.have.id)) + '">▶ In the library</div>' : "") +
+      (sitesOn ? '<div class="btn f" tabindex="0" data-find="' + esc(r.key) + '">Find on sites</div>' : "") +
+      (mine ? '<div class="btn f" tabindex="0" data-watched="' + esc(r.key) + '">' + (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
+        '<div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div>' : "") +
+      '<div class="btn f" tabindex="0" data-back="1">Back</div></div>';
+    findClose();
     focusEl(focusables()[0]);
   }
   function dropRec(k, msg) {
@@ -426,6 +468,177 @@
     dropRec(k, "Marked as watched");
   }
 
+  // ---------------------------------------------------------------- search (TMDB) and "Find on sites" (local sources)
+  var LOUPE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">' +
+    '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>';
+  var srItems = [], srQuery = null, srState = "", sitesOn = false;
+  var KB = {
+    ru: ["1234567890", "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё"],
+    en: ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-:'"]
+  };
+  var kbLang = "ru", srText = "", srTimer = null;
+  function kbRender(keep) {
+    var rows = KB[kbLang], html = "";
+    for (var r = 0; r < rows.length; r++) {
+      html += '<div class="kbr">';
+      for (var i = 0; i < rows[r].length; i++) html += '<div class="key f" tabindex="0" data-k="' + esc(rows[r].charAt(i)) + '">' + esc(rows[r].charAt(i)) + "</div>";
+      html += "</div>";
+    }
+    html += '<div class="kbr"><div class="key w f' + (kbLang === "ru" ? " on" : "") + '" tabindex="0" data-kl="ru">RU</div>' +
+      '<div class="key w f' + (kbLang === "en" ? " on" : "") + '" tabindex="0" data-kl="en">EN</div>' +
+      '<div class="key sp f" tabindex="0" data-k=" ">Space</div>' +
+      '<div class="key w f" tabindex="0" data-kdel="1">⌫ Delete</div>' +
+      '<div class="key w f" tabindex="0" data-kclr="1">Clear</div></div>';
+    $("kb").innerHTML = html;
+    if (keep) focusEl($("kb").querySelector('[data-kl="' + kbLang + '"]'));
+  }
+  function kbField() {
+    $("stext").innerHTML = srText ? esc(srText) : "";
+    $("sph").style.display = srText ? "none" : "";
+  }
+  function kbType(ch) {   // ch: a letter, "\b" (delete) or "" (clear)
+    if (ch === "\b") srText = srText.slice(0, -1);
+    else if (ch === "") srText = "";
+    else if (srText.length < 60) srText += ch;
+    kbField();
+    clearTimeout(srTimer);   // searched as it is typed, once the typing pauses
+    srTimer = setTimeout(function () { searchRun(srText); }, 700);
+  }
+  function renderSearch(q) {
+    show("search");
+    var sc = $("searchScroll");
+    if (!sc.firstChild) {
+      sc.innerHTML = '<header><div class="brand">hplayer</div><div class="tab on" style="margin-left:36px">' + LOUPE + "Search</div></header>" +
+        '<div class="sfield"><span id="stext"></span><span class="caret"></span><span class="ph" id="sph">A film or a series</span></div>' +
+        '<div class="kb" id="kb"></div><div class="shint" id="shint">Type with the keys below: it searches as you type. Back — home</div><div id="sres"></div>';
+      kbRender();
+    }
+    if (q !== srQuery) {
+      srQuery = q;
+      if (srText.replace(/^\s+|\s+$/g, "") !== q) srText = q;
+      kbField();
+      if (q) searchFetch(q); else { srItems = []; $("sres").innerHTML = ""; }
+    }
+    var ae = document.activeElement;
+    if (ae && ae !== document.body && $("search").contains(ae)) return;   // typing: the focus stays on the keyboard
+    if (!restoreFocus("search")) focusEl($("kb").querySelector(".key"));
+  }
+  function searchRun(q) {
+    q = (q || "").replace(/^\s+|\s+$/g, "");
+    if (q.length === 1 || q === srQuery) return;
+    location.replace(q ? "#search/" + encodeURIComponent(q) : "#search");   // Back from a result comes back to these results
+  }
+  function searchFetch(q) {
+    $("shint").innerHTML = "Searching…";
+    xhr("GET", "/api/search?q=" + encodeURIComponent(q), null, function (err, data) {
+      if (q !== srQuery) return;
+      if (err) { $("shint").innerHTML = err === 503 ? "Search needs a TMDB key on the Mac (see the README)" : "Search failed (" + esc(String(err)) + ")"; return; }
+      srItems = data.items || [];
+      sitesOn = !!data.sites;
+      $("shint").innerHTML = srItems.length ? "▼ — to the results" : "Nothing found for “" + esc(q) + "”";
+      var html = "";
+      if (srItems.length) {
+        html = lineStart("Found", srItems.length);
+        for (var i = 0; i < srItems.length; i++) html += recCard(srItems[i]);
+        html += LINE_END;
+      }
+      $("sres").innerHTML = html;
+      allLineHints();
+    });
+  }
+  // the title page's "Find on sites": the matches, then the voice-overs, then add and go to it
+  var findFor = null, findRes = [], findPick = null, findVoicesList = [], findStage = "";
+  function findClose() { findStage = ""; $("findBox").className = "findbox"; $("rec").className = "view" + (view === "rec" ? " on" : ""); }
+  function findShow(head, html) {
+    $("findHead").innerHTML = esc(head);
+    $("findList").innerHTML = html;
+    $("findList").scrollTop = 0;
+    $("findBox").className = "findbox on";
+    $("rec").className = "view on finding";
+    var f = $("findList").querySelector(".f");
+    if (f) focusEl(f);
+  }
+  function findMsg(head, msg) { findShow(head, '<div class="msg">' + esc(msg) + "</div>"); }
+  function findStart(r) {
+    if (!r) return;
+    findFor = r; findStage = "wait";
+    findMsg("Find on sites", "Looking for “" + r.title + "”…");
+    xhr("GET", "/api/find?title=" + encodeURIComponent(r.title || "") + "&original=" + encodeURIComponent(r.original_title || "") +
+      "&year=" + (r.year || "") + "&media=" + (r.media || ""), null, function (err, data) {
+      if (findFor !== r || findStage !== "wait") return;
+      findRes = (data && data.items) || [];
+      if (err) { findStage = "msg"; return findMsg("Find on sites", "The search failed (" + err + ")"); }
+      findResults();
+    });
+  }
+  function findResults() {
+    findStage = "results";
+    if (!findRes.length) return findMsg("Find on sites", "Not found on the sites. Try the search with another spelling.");
+    var html = "";
+    for (var i = 0; i < findRes.length; i++) {
+      var x = findRes[i];
+      html += '<div class="fi f" tabindex="0" data-fid="' + esc(x.id) + '">' +
+        '<div class="pic"' + (x.poster ? ' style="background-image:url(\'' + esc(x.poster) + '\')"' : "") + "></div><div>" +
+        '<div class="t">' + esc(x.title) + (x.year ? " (" + x.year + ")" : "") + '</div><div class="s">' +
+        esc([x.kind === "series" ? "series" : "film", x.info, x.label].filter(Boolean).join(" · ")) + "</div></div></div>";
+    }
+    findShow("Find on sites · " + findRes.length, html);
+  }
+  function findVoices(id) {
+    for (var i = 0; i < findRes.length; i++) if (findRes[i].id === id) findPick = findRes[i];
+    findStage = "wait";
+    findMsg(findPick ? findPick.title : "", "Reading the voice-overs…");
+    xhr("POST", "/api/find/voices", { id: id }, function (err, data) {
+      if (findStage !== "wait") return;
+      if (err || !data) { findStage = "msg"; return findMsg(findPick.title, "Could not read this page (" + err + ")"); }
+      findStage = "voices";
+      findVoicesList = data.voices || [];
+      if (!findVoicesList.length) return findMsg(findPick.title, "The site lists no voice-over for it.");
+      var html = "";
+      for (var i = 0; i < findVoicesList.length; i++) {
+        var v = findVoicesList[i];
+        html += '<div class="fi f" tabindex="0" data-fv="' + (i + 1) + '"><div><div class="t">' + esc(v.title) + "</div>" +
+          (v.episodes ? '<div class="s">' + v.episodes + " episodes</div>" : "") + "</div></div>";
+      }
+      findShow((data.kind === "series" ? "Voice-over · " + data.seasons + " season" + (data.seasons === 1 ? "" : "s") : "Voice-over") +
+        " · " + findPick.title, html);
+    });
+  }
+  function findAdd(n) {
+    var v = findVoicesList[n - 1], r = findFor;
+    if (!v || !r || !findPick) return;
+    findStage = "wait";
+    findMsg(findPick.title, "Adding…");
+    xhr("POST", "/api/find/add", { id: findPick.id, voice: v.title,
+      meta: { title: r.title, year: r.year, overview: r.overview, poster: r.poster } }, function (err, data) {
+      if (findStage !== "wait") return;
+      if (err || !data) { findStage = "msg"; return findMsg(findPick.title, "Could not add it (" + err + ")"); }
+      findClose();
+      if (data.show) {
+        toast("Added: episodes download as you watch them");
+        return load(function () { go("#show/" + encodeURIComponent(data.show)); });
+      }
+      toast("Downloading, it starts in a few seconds…");
+      waitPlayable(data.id, Date.now());
+    });
+  }
+  function waitPlayable(id, since) {   // a film: the library lists it once the start of the file is in
+    load(function () {
+      var it = byId[id];
+      if (it && (!it.download || it.download.streamable)) return go("#play/" + encodeURIComponent(id));
+      if (Date.now() - since > 90000) return toast("Still downloading: it is in the library, try in a minute");
+      setTimeout(function () { waitPlayable(id, since); }, 2000);
+    });
+  }
+  function findStepBack() {   // Back inside the panel: voices → matches → closed
+    if (!findStage) return false;
+    if (findStage === "voices") { findResults(); return true; }
+    findClose();
+    var b = $("recBody").querySelector("[data-find]");
+    if (b) focusEl(b);
+    return true;
+  }
+
   // a home row: one line scrolled sideways by the focus, its size next to the title
   function lineStart(title, n) {
     return "<h2>" + title + (n > 1 ? ' <span class="cnt">· ' + n + "</span>" : "") + '</h2><div class="lw"><div class="row line">';
@@ -450,7 +663,8 @@
     var html = '<header><div class="brand">hplayer</div>' +
       '<div class="tab f' + (mine ? " on" : "") + '" tabindex="0" data-tab="home">Home</div>' +
       '<div class="tab f' + (mine ? "" : " on") + '" tabindex="0" data-tab="foryou">For you</div>' +
-      '<div class="brand-sub">' + items.length + " videos</div></header>";
+      '<div class="brand-sub">' + items.length + " videos</div>" +
+      '<div class="tab f srch" tabindex="0" data-search="1">' + LOUPE + "Search</div></header>";
     if (!items.length) {
       html += '<div class="empty">Empty. Drop an MP4 into the <b>inputs</b> folder on the Mac or upload it via <b>/admin</b>, then press OK to refresh.</div>';
       html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Refresh</div></div></div></div>';
@@ -584,6 +798,11 @@
       if (r.top < 120) sc.scrollTop += r.top - 120;
       else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
     }
+    var fl = el.parentNode;
+    if (fl && fl.id === "findList") {
+      if (el.offsetTop + el.offsetHeight > fl.scrollTop + fl.clientHeight) fl.scrollTop = el.offsetTop + el.offsetHeight - fl.clientHeight;
+      else if (el.offsetTop < fl.scrollTop) fl.scrollTop = el.offsetTop;
+    }
     var line = el.parentNode;
     if (line && /(^| )line( |$)/.test(line.className)) {   // keep the focused card in view, one card of lead
       var lr = line.getBoundingClientRect(), er = el.getBoundingClientRect(), lead = er.width * 0.6;
@@ -605,7 +824,7 @@
       }
     }
     if (!want && all.length && key.indexOf("home") === 0) {   // first visit of a tab: its first card, not the tabs
-      for (var j = 0; j < all.length; j++) if (!all[j].getAttribute("data-tab")) { focusEl(all[j]); return true; }
+      for (var j = 0; j < all.length; j++) if (!all[j].getAttribute("data-tab") && !all[j].getAttribute("data-search")) { focusEl(all[j]); return true; }
     }
     return false;
   }
@@ -641,6 +860,19 @@
     var wk = el.getAttribute("data-watched");
     if (wk) return markWatched(wk);
     if (el.getAttribute("data-back")) return back();
+    if (el.getAttribute("data-search")) return go("#search");
+    var kch = el.getAttribute("data-k");
+    if (kch) return kbType(kch);
+    if (el.getAttribute("data-kdel")) return kbType("\b");
+    if (el.getAttribute("data-kclr")) return kbType("");
+    var kl = el.getAttribute("data-kl");
+    if (kl) { kbLang = kl; return kbRender(true); }
+    var fk = el.getAttribute("data-find");
+    if (fk) return findStart(recByKey(fk));
+    var fid = el.getAttribute("data-fid");
+    if (fid) return findVoices(fid);
+    var fv = el.getAttribute("data-fv");
+    if (fv) return findAdd(+fv);
     var s = el.getAttribute("data-show"), p = el.getAttribute("data-play");
     if (s) go("#show/" + encodeURIComponent(s));
     else if (p) go("#play/" + encodeURIComponent(p));
@@ -954,6 +1186,11 @@
   document.addEventListener("keydown", function (e) {
     var k = e.keyCode, handled = true;
     if (k === K.OK && fsJustAsked()) { e.preventDefault(); return; }   // see goFullscreen
+    if (view === "search" && k === K.BKSP) { kbType("\b"); e.preventDefault(); return; }
+    if ((k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) && view === "rec" && findStepBack()) {
+      e.preventDefault();
+      return;
+    }
     if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) {
       if (view === "player" && nextTimer) hideNext(); else back();
     } else if (view === "player") {
@@ -1049,6 +1286,7 @@
   setInterval(function () { if (view !== "player") load(function () { if (view !== "player") route(); }); }, 30000);
 
   load(function () { route(); pollRemote(); });
+  xhr("GET", "/api/search", null, function (err, data) { if (!err && data) sitesOn = !!data.sites; });   // is there a site to search?
 })();
 </script>
 </body>

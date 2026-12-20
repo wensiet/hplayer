@@ -16,6 +16,9 @@ A source module provides (see docs/sources.md):
     resolve(embed, data) -> str               optional: the directory that holds <quality>.mp4 files
     video_prefix(url) -> str | None           optional: the part of a link that survives a token refresh
     HINTS = {...}                             optional: what the browser extension should look for
+    search(query, year=None, media=None, cookie_for=None) -> [{"title", "year", "page", "poster", "kind",
+                                                "info", "label"}]   optional: the TV's "Find on sites"
+    player(page, cookie=None) -> str          optional: the player link of a page search() found
 
 Only the Python standard library is used.
 """
@@ -102,3 +105,27 @@ def resolve(embed, data):
 def hints():
     """What the browser extension should look for, from every source: a list of HINTS dicts."""
     return [dict(getattr(m, "HINTS", None) or {}) for m in sources() if getattr(m, "HINTS", None)]
+
+
+def searchers():
+    """The sources that can search their site (the TV's "Find on sites")."""
+    return [m for m in sources() if callable(getattr(m, "search", None))]
+
+
+def search(query, year=None, media=None, cookie_for=None):
+    """[(module, result)] from every source that can search; one that fails is skipped (logged)."""
+    out = []
+    for m in searchers():
+        try:
+            for r in m.search(query, year, media, cookie_for) or []:
+                if isinstance(r, dict) and r.get("page") and r.get("title"):
+                    out.append((m, r))
+        except Exception as e:   # a site down or changed must not break the others
+            print("hplayer: search in %s failed: %s" % (m.__name__, e))
+    return out
+
+
+def player(module, page, cookie=None):
+    """The player link for a page that module's search() found: the page itself unless it says otherwise."""
+    f = getattr(module, "player", None)
+    return f(page, cookie) if callable(f) else page
