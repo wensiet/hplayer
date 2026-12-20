@@ -268,6 +268,81 @@
   .file { color: var(--dim); font-size: 12px; word-break: break-all; }
   .toast { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 1000px; display: none; z-index: 60; font-weight: 500; }
   .toast.on { display: block; } .toast.bad { color: #ff8a80; }
+
+  /* ---- Liquid Glass, the macOS 26 way -------------------------------------------------------------------------
+     What makes it read as glass: a specular rim (bright along the top and left, darker at the bottom), a soft inner
+     light, a blur of what passes under it, and content that does pass under it (the toolbar and the mini player
+     float over the scrolling library). */
+  body { background: linear-gradient(180deg, #1c1c1f, #121214 60%) fixed; }
+  .sidebar, .group, button:not(.ghost):not(.plain), .sheet, .dlcol { position: relative; isolation: isolate; }
+  .miniplayer, .bulk, .toast { isolation: isolate; }   /* already positioned (absolute / fixed) */
+  .sidebar::before, .group::before, button:not(.ghost):not(.plain)::before, .miniplayer::before, .bulk::before, .sheet::before, .dlcol::before, .toast::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 1;
+    background: linear-gradient(165deg, rgba(255,255,255,.55), rgba(255,255,255,.12) 28%, rgba(255,255,255,.04) 55%, rgba(255,255,255,.18) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .group button::before, .transport button::before, .hov button.play::before { display: none; }
+  .glass, .sidebar, .miniplayer, .bulk, .toast {
+    background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.015) 40%), rgba(38,38,42,.58);
+    -webkit-backdrop-filter: blur(34px) saturate(190%); backdrop-filter: blur(34px) saturate(190%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.12), inset 0 -1px 1px rgba(0,0,0,.25), 0 12px 40px rgba(0,0,0,.45); }
+  .sidebar { background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 35%), rgba(50,50,56,.5); border-radius: 24px; }
+  .nav a.on { background: rgba(255,255,255,.14); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+
+  /* buttons: glass capsules with a sheen; the prominent one is tinted blue glass */
+  button { height: 30px; padding: 0 14px; background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.05)) ;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.12), 0 2px 8px rgba(0,0,0,.25); }
+  button:hover { background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.08)); }
+  button.icon { width: 30px; }
+  button.acc { background: linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0) 55%), #0a84ff;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), 0 4px 14px rgba(10,132,255,.35); }
+  button.acc:hover { background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0) 55%), #2a95ff; }
+  button.plain { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--acc); padding: 0 8px; }
+  button.plain:hover { background: rgba(255,255,255,.06); }
+  button.plain.danger { color: var(--bad); }
+  .group { height: 34px; padding: 2px; background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.03)), rgba(40,40,44,.5);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.1), 0 4px 14px rgba(0,0,0,.3); }
+  .group button { height: 30px; background: transparent; }
+  .group button.on { background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.12)); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 1px 4px rgba(0,0,0,.3); }
+  .search { height: 34px !important; background-color: rgba(40,40,44,.5) !important;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.1), inset 0 0 0 .5px rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.3) !important; }
+  /* fields: rounded rectangles as on macOS (only the search is a capsule) */
+  input:not([type=checkbox]):not(.search), select { height: 30px; border-radius: 9px; }
+
+  /* the toolbar floats over the content, with Apple's scroll edge: what scrolls under it blurs and fades */
+  .view { position: relative; }
+  .toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 10; height: 64px; }
+  .toolbar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 92px; z-index: -1; pointer-events: none;
+    background: linear-gradient(180deg, rgba(20,20,22,.85), rgba(20,20,22,0));
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent); mask-image: linear-gradient(180deg, #000 55%, transparent); }
+  .scroll { padding-top: 72px; }
+  .dlcol { margin-top: 72px; background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), rgba(34,34,38,.6);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.08), 0 10px 30px rgba(0,0,0,.3); }
+  .miniplayer { border-radius: 26px; }
+
+  /* sheets: a thick, nearly opaque material (as macOS sheets), grouped form rows as in System Settings */
+  .modal-bg { background: rgba(0,0,0,.45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  .sheet { width: 560px; border-radius: 26px; padding: 18px 18px 16px;
+    background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 30%), rgba(36,36,40,.94);
+    -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.14), 0 30px 80px rgba(0,0,0,.6); }
+  .sheet-hd { display: flex; align-items: center; gap: 14px; margin: 2px 2px 16px; }
+  .sheet-hd b { display: block; font-size: 17px; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sheet-hd .file { margin-top: 2px; }
+  .sheet .poster { width: 46px; height: 68px; flex: none; border-radius: 8px; background: var(--fill) center/cover; box-shadow: 0 0 0 .5px rgba(255,255,255,.15), 0 4px 12px rgba(0,0,0,.4); }
+  .form { border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.08); margin-bottom: 12px; }
+  .frow { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 14px; }
+  .frow + .frow { border-top: .5px solid rgba(255,255,255,.08); }
+  .frow > label { width: 104px; flex: none; margin: 0; font-size: 13px; color: var(--text); }
+  .frow > label.l2 { width: auto; margin-left: 8px; }
+  .frow input, .frow select { flex: 1; background: rgba(255,255,255,.06); }
+  .frow input.num { flex: none; width: 90px; }
+  .frow .val { flex: 1; color: var(--dim); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frow.col { flex-direction: column; align-items: stretch; padding: 10px 10px 10px 14px; }
+  .frow.col > label { width: auto; margin-bottom: 6px; }
+  .frow textarea { background: rgba(255,255,255,.06); border-radius: 9px; min-height: 66px; resize: vertical; }
+  .sheet .ft { padding: 6px 0 0; display: flex; gap: 8px; align-items: center; }
 </style>
 </head>
 <body>
@@ -352,39 +427,42 @@
 <datalist id="seriesList"></datalist>
 
 <div class="modal-bg" id="modalBg">
-  <div class="modal">
-    <div class="hd"><b id="mTitle"></b><button class="ghost" id="mClose">✕</button></div>
-    <div class="bd">
-      <div class="full"><label>Title</label><input id="fTitle"></div>
-      <div class="full"><label>Series (empty: it is a film)</label><input id="fSeries" list="seriesList"></div>
-      <div><label>Season</label><input id="fSeason" type="number"></div>
-      <div><label>Episode</label><input id="fEpisode" type="number"></div>
-      <div><label>Year</label><input id="fYear" type="number"></div>
-      <div class="full"><label>Description</label><textarea id="fDesc" rows="3"></textarea></div>
-      <div class="full" id="fAudioRow"><label>Default audio track (on the TV the green button switches it)</label><select id="fAudio"></select></div>
-      <div class="two side"><div class="thumb" id="fPoster"></div><div><button id="fPosterBtn">Poster…</button><div class="file" id="fPosterName"></div></div></div>
-      <div class="side"><div><button id="fSubsBtn">Subtitles…</button><div class="file" id="fSubsName"></div></div></div>
-      <div class="full file" id="fFile"></div>
+  <div class="modal sheet">
+    <div class="sheet-hd"><div class="poster" id="fPoster"></div>
+      <div style="min-width:0;flex:1"><b id="mTitle"></b><div class="file" id="fFile"></div></div>
+      <button class="icon" id="mClose" title="Close (Esc)">✕</button></div>
+    <div class="form">
+      <div class="frow"><label for="fTitle">Title</label><input id="fTitle"></div>
+      <div class="frow"><label for="fSeries">Series</label><input id="fSeries" list="seriesList" placeholder="none: it is a film"></div>
+      <div class="frow"><label for="fSeason">Season</label><input id="fSeason" type="number" class="num"><label for="fEpisode" class="l2">Episode</label><input id="fEpisode" type="number" class="num"></div>
+      <div class="frow"><label for="fYear">Year</label><input id="fYear" type="number" class="num"></div>
+    </div>
+    <div class="form"><div class="frow col"><label for="fDesc">Description</label><textarea id="fDesc" rows="3"></textarea></div></div>
+    <div class="form">
+      <div class="frow" id="fAudioRow"><label for="fAudio">Audio track</label><select id="fAudio" title="The default; on the TV the green button switches it"></select></div>
+      <div class="frow"><label>Poster</label><span class="val" id="fPosterName"></span><button id="fPosterBtn">Choose…</button></div>
+      <div class="frow"><label>Subtitles</label><span class="val" id="fSubsName"></span><button id="fSubsBtn">Choose…</button></div>
     </div>
     <div class="ft">
-      <button class="danger" id="mDelete">Delete</button>
-      <button class="ghost" id="mReset">Reset progress</button>
+      <button class="plain danger" id="mDelete">Delete…</button>
+      <button class="plain" id="mReset">Reset progress</button>
       <div class="sp"></div>
-      <button class="ghost" id="mCancel">Cancel</button>
+      <button id="mCancel">Cancel</button>
       <button class="acc" id="mSave">Save</button>
     </div>
   </div>
 </div>
 <div class="modal-bg" id="groupBg">
-  <div class="modal glass" style="width:440px">
-    <div class="hd"><b id="gTitle">Group into a series</b><button class="ghost icon" id="gClose">✕</button></div>
-    <div class="bd" style="grid-template-columns:1fr 1fr">
-      <div class="full hintbox">The selected videos become episodes of one series, in the order they are shown. Leave a field empty to keep what each video has.</div>
-      <div class="full"><label>Series</label><input id="bSeries" placeholder="for example: Breaking Bad" list="seriesList"></div>
-      <div><label>Season</label><input id="bSeason" type="number" min="0" placeholder="keep"></div>
-      <div><label>Number episodes from</label><input id="bStart" type="number" min="0" placeholder="keep"></div>
+  <div class="modal sheet" style="width:460px">
+    <div class="sheet-hd"><div style="flex:1"><b id="gTitle">Group into a series</b>
+      <div class="file">The selected videos become episodes of one series, in the order they are shown. An empty field keeps what each video has.</div></div>
+      <button class="icon" id="gClose" title="Close (Esc)">✕</button></div>
+    <div class="form">
+      <div class="frow"><label for="bSeries">Series</label><input id="bSeries" placeholder="for example: Breaking Bad" list="seriesList"></div>
+      <div class="frow"><label for="bSeason">Season</label><input id="bSeason" type="number" min="0" class="num" placeholder="keep"></div>
+      <div class="frow"><label for="bStart">Number from</label><input id="bStart" type="number" min="0" class="num" placeholder="keep"><span class="val" style="flex:1">episode 1, 2, 3… in order</span></div>
     </div>
-    <div class="ft"><div class="sp"></div><button class="ghost" id="gCancel">Cancel</button><button class="acc" id="bApply">Apply</button></div>
+    <div class="ft"><div class="sp"></div><button id="gCancel">Cancel</button><button class="acc" id="bApply">Apply</button></div>
   </div>
 </div>
 <input type="file" id="posterIn" accept=".jpg,.jpeg,.png,.webp" hidden>
@@ -739,7 +817,7 @@ function openEdit(id) {
     $("fAudio").value = it.audio ?? "";
   }
   $("fPoster").style.backgroundImage = it.poster ? `url('${it.poster}?${Date.now()}')` : "";
-  $("fPosterName").textContent = it.poster ? "yes" : "none";
+  $("fPosterName").textContent = it.poster ? "set" : "none";
   $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "none";
   $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · metadata guessed from the file name"}`;
   $("modalBg").classList.add("on"); $("fTitle").focus();
