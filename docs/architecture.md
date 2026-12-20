@@ -28,6 +28,7 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 
 - An episode that is not downloaded has exactly the same id in the library as its file path will be (`Show/Show.S01E03.mp4`). So progress, ordering and "next episode" work the same before and after the download.
 - When the TV requests `/media/<id>`, the server gets a fresh link from the player (`playlist.py`), starts the download and responds as soon as the beginning of the file is in place.
+- **One download per episode, however many requests.** Starting an episode is locked per episode: a second request waits for the first one's job. Why: the TV asks again while a slow CDN is still picking a link, and both requests used to start a download ("S01E05" and "S01E05 [2]" side by side, twice the traffic). The video key also drops a `:<token>` after `<hash>:<time>` in the path, so a fresh link to the same file is recognised as the same video.
 
 ## Video sources (`playlist.py`)
 
