@@ -822,14 +822,15 @@ function renderRecs() {
   const has = !!d.has_key, running = !!d.running;
   $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : "idle";
   const bits = [];
-  if (d.computed) bits.push(`${d.items.length} titles, computed ${secs(Date.now() / 1000 - d.computed)} ago`);
+  if (d.computed) bits.push(`${d.items.length} titles + ${(d.rows || []).length} rows, computed ${secs(Date.now() / 1000 - d.computed)} ago`);
   else bits.push("not computed yet");
   if (!has) bits.push("put a TMDB key in state/tmdb_key.txt and restart the server");
   if (d.hidden) bits.push(`${d.hidden} not interested`);
   if (d.watched) bits.push(`${d.watched} already watched`);
   const llm = d.llm;
   if (llm && llm.error) bits.push(`AI pick failed: ${llm.error}`);
-  else if (llm && llm.model) bits.push(`AI pick: ${llm.picked} picks + ${llm.own} of its own, ${llm.seconds} s` +
+  else if (llm && llm.model) bits.push(`AI pick: ${llm.picked} picks + ${llm.own} of its own, ${llm.rows || 0} themes` +
+    (llm.row_own ? ` (+${llm.row_own} of its own)` : "") + `, ${llm.seconds} s` +
     (llm.cost != null ? `, $${llm.cost.toFixed(3)}` : ""));
   let html = esc(bits.join(" · "));
   if (d.error) html += `<div class="warn">⚠ ${esc(d.error)}</div>`;

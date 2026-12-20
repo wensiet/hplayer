@@ -59,22 +59,37 @@ A row of series from the watch history with episodes left after where the viewer
 
 ## The LLM pick (`llm.py`)
 
-The engine shortlists 60 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 18 and writes a reason for each, shown on the TV.
+The engine shortlists 120 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 18 and writes a reason for each, shown on the TV.
 
 - **Model:** `deepseek/deepseek-v4-pro` through OpenRouter (key in `state/openrouter_key.txt` or `OPENROUTER_API_KEY`, model via `HPLAYER_LLM_MODEL`). The user's choice: this is a matter of taste, and the price difference to flash models is cents a month.
 - **Reasoning is off** (`reasoning.enabled = false`). Measured on the real prompt: with reasoning on, V4 Pro spent the whole token budget thinking and returned nothing; `effort: low` and `reasoning.max_tokens` were both ignored by the provider. Without reasoning it answers in ~14 s, and the picks are good.
 - **Cost:** ~$0.016 per recompute (~8k input tokens), so about $0.5 a month at one recompute a day.
-- **The model also adds titles of its own** (up to 6, "✦ AI pick" on the card), mixed into the row (2nd, 6th, 10th…) on top of the 18 picks, so they do not take their slots. A separate "AI picks" row was tried and rejected by the user: the mixed row read better; what was missing was simply more recommendations (12 → 18 picks, shortlist 40 → 60). The user asked for it: the engine only sees TMDB's "watched together" lists, the model can bring a director's new film or a cult classic the lists never connect to the history. Every one is checked on TMDB before it is shown: it must exist under that title or original title with the year within one, not be watched, not be hidden, not already be in the row, and pass the rating floor. Unknown titles are dropped and logged. Live: 4 suggested, 3 passed (Parasite, Barry, Patriot).
+- **The model also adds titles of its own** (up to 12, "✦ AI pick" on the card), mixed into the row (2nd, 6th, 10th…) on top of the 18 picks, so they do not take their slots. A separate "AI picks" row was tried and rejected by the user: the mixed row read better; what was missing was simply more recommendations (12 → 18 picks, shortlist 40 → 60 → 120). The user asked for it: the engine only sees TMDB's "watched together" lists, the model can bring a director's new film or a cult classic the lists never connect to the history. Every one is checked on TMDB before it is shown: it must exist under that title or original title with the year within one, not be watched, not be hidden, not already be in the row, and pass the rating floor. Unknown titles are dropped and logged. Lookups are remembered for a month (`looked` in `state/recs.json`): the model names the same titles day after day. Live: 12 suggested, 9 passed.
 - **Picks from the shortlist are restricted to it:** unknown keys are dropped; if it picks fewer than 18, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
 - **Live example:** the engine alone gave Black Panther and Doctor Strange 2 (from Marvel); the model chose Better Call Saul, From, Pulp Fiction and Dune: Part Three, each with a reason tied to what the viewer watched.
 
-## Themed rows
+## The "For you" screen: many rows
 
-The LLM also groups the shortlist into up to 4 themed rows with a short title in the content language, like a streaming service's home screen ("Криминальные миры, как у Сопрано и Фарго", "Анимация для взрослых: цинизм и абсурд"). Shown on the TV under "You might like".
+**Up to 18 rows, the LLM's themes and the engine's rows taken in turn, about 150 different titles.** The user's call: 4 themes of 8 cards read as "meagre", and they asked to lean on the LLM harder. Before: ~50 titles.
 
-- **Only shortlist keys, 6–10 per row;** unknown keys are dropped, a row left with fewer than 4 is dropped. A title may be both in the main row and in a themed one: the rows are themes, not a split of one list.
-- **No LLM, no themed rows;** the main row stays.
-- Why: one long row of 24 read as a list; rows with a theme are easier to pick from and show the range of the taste. Same call as the picks, so the price barely moved (~$0.013 a recompute).
+**The LLM's themed rows (up to 10).** The model groups the shortlist into rows with a short title in the content language, like a streaming service's home screen ("Криминальные саги и семейный бизнес", "Аниме с тёмной изнанкой"): moods, eras, countries, makers, plot ideas, not only genres.
+
+- **Mostly shortlist keys, 6–12 per row; each row may bring up to 3 titles of its own**, checked on TMDB like the extras and spread over the row. Unknown keys are dropped; a row left with fewer than 5 is dropped. The model is asked to keep the rows apart from its picks, so the screen does not repeat itself.
+- **The model gets today's date**, so one row may be seasonal (December: something for the holidays), only with titles that fit the taste.
+- **Cost:** ~$0.04 and ~35 s a recompute (was ~$0.013 and 16 s with 4 rows), about $1.2 a month at one a day. The user accepted it: "do not be afraid to use the LLM".
+
+**The engine's rows** (free, no LLM, from the candidates it has anyway):
+
+- **"Because you watched X"** for the 3 most recently watched of the 15 most liked titles: changes as the viewer watches, and says why at a glance.
+- **"More from <maker>" / "With <actor>"** for the 3 strongest favourite people.
+- **"New for you":** this year's and last year's titles. New releases have too few "watched together" neighbours to come up, so TMDB `discover` adds the popular new films and series in the 3 favourite genres (a disliked genre never counts), with a small weight and no reason, once a day.
+- **"Continue the franchise":** the released parts of TMDB collections the viewer has started and not watched, in release order, 2 per franchise (one more call per collection, cached for a week). Shown from 3 titles.
+- **"Hidden gems":** rated 7.3+ by 50–1500 voters.
+- **"Best of <genre>"** for the top genres, only when the LLM gave fewer than 3 themes (no key, an error): the screen is not left with one row.
+
+**Repeats:** one title is in 2 rows at most; the engine's rows leave out the main row's titles and show what is not on the screen yet first. The TV leaves out of "You might like" what a themed row already shows, as before. Why: with 18 rows the same hit in five of them looked like a short catalogue.
+
+**Card pictures are TMDB's `w300` backdrops** (cards are 270 px wide): ~200 cards of `w780` would have loaded ~20 MB into the old TV browser.
 
 ## Importing history and ratings
 
@@ -93,7 +108,7 @@ Deleting a video or a series in the admin page deletes its progress too, and wit
 
 ## Load
 
-Recomputed at most once a day, in the background, when the TV opens the home screen. TMDB neighbour lists are cached for a week (trimmed to the fields used). Live on 125 titles: the first run made 250 TMDB calls and took ~80 s in the background; a repeat run 0 calls and 0.2 s (plus ~14 s for the LLM, once a day). Otherwise the engine costs nothing.
+Recomputed at most once a day, in the background, when the TV opens the home screen. TMDB neighbour lists are cached for a week (trimmed to the fields used). Live on 125 titles: the first run made 250 TMDB calls and took ~80 s in the background; a repeat run 0 calls and 0.2 s (plus ~35 s for the LLM and ~20–70 TMDB calls to check its own titles, the new releases and the franchises, once a day). Otherwise the engine costs nothing.
 
 ## Access
 
