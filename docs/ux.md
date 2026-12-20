@@ -33,6 +33,7 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 - **Focus on the series page:** the episode where you stopped, then the last selected one, then the first unwatched one.
 - **Download badges on cards:** ☁ means not downloaded yet (it downloads when you start it), ⬇ N% means it is downloading. When you move to an episode that is not downloaded, "downloading…" pops up, so that the pause before the start does not look like a failure.
 - **The home page is not rebuilt when its content has not changed, and a carousel repaint never moves the page.** The list is refreshed every 30 s, so it used to be re-rendered whole each time; the old TV browser drops keyboard focus when `innerHTML` is replaced and the next arrow press landed back at the top. Now `renderHome()` compares the HTML and only re-renders on a change; the carousel refocuses itself after switching a slide (without scrolling), and after a rebuild the scroll stays where the viewer was unless the focused card is out of view from there.
+- **The 30 s library refresh redraws only the home and series pages, never a title page or the search.** Redrawing the title page closed an open "Find on sites" panel at a random moment, and the viewer had to press it again (the user's feedback).
 - **Errors are shown as a toast with a code** (for example "The TV could not open the video (4)"), so that a photo of the screen makes it clear what happened.
 - **Progress is stored on the Mac, not in the TV.** It survives clearing the TV browser and is visible in the admin page.
 
