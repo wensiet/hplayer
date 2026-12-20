@@ -6,184 +6,241 @@
 <title>hplayer</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
+  /* Liquid Glass: content runs under floating glass controls; the background takes its colour from the
+     focused title. Real blur (backdrop-filter) only on the few floating things, never on the ~200 cards:
+     the TV's GPU would not keep up while scrolling. */
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0d0f12; color: #e9e6df;
-    font-family: "LG Smart UI", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
-  body { font-size: 22px; }
+  html, body { margin: 0; height: 100%; background: #08090c; color: #f2f1ee;
+    font-family: "LG Smart UI", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow: hidden; }
+  body { font-size: 22px; -webkit-font-smoothing: antialiased; }
+
+  /* the glass, from Apple's iOS 27 UI kit (Materials, "Liquid Glass - Regular", dark): a dark #1a1a1a fill over a
+     blur, a hairline #a6a6a6 rim a little brighter on the sides, a soft drop shadow, darker top and bottom edges.
+     Sizes scaled ~1.6x from the kit's points to the TV's 1920 px. */
+  .glass, .hero .txt, .findbox, .kb, .osd, .next, .center, .toast {
+    background-color: rgba(26,26,26,.62);
+    -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55),
+      0 13px 77px rgba(0,0,0,.45), inset 0 40px 10px -40px #1a1a1a, inset 0 -40px 10px -40px #1a1a1a; }
+  /* small controls (buttons, the tab bar, the search field): the kit's small glass, #999 at 17% */
+  header nav, .btn, .sfield, .nextbtn {
+    background-color: rgba(38,38,40,.52);
+    -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.5), 0 13px 24px rgba(0,0,0,.18); }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass, .hero .txt, .findbox, .kb, .osd, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
+    header nav, .btn, .sfield, .nextbtn { background-color: rgba(60,60,60,.94); }
+  }
+
+  /* the ambient background: the focused title's picture, blurred. Drawn at 1/8 size and scaled up,
+     so the blur is cheap for the TV */
+  #amb { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; background: #08090c; }
+  #amb i { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; transform: scale(8); transform-origin: 0 0;
+    background: #08090c center / cover no-repeat; filter: blur(2.5px) saturate(1.6) brightness(.62);
+    opacity: 0; transition: opacity .7s; }
+  #amb i.on { opacity: 1; }
+  #amb:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: radial-gradient(ellipse at 30% 20%, rgba(8,9,12,.15), rgba(8,9,12,.72) 75%), linear-gradient(to bottom, rgba(8,9,12,0) 40%, rgba(8,9,12,.6)); }
+
   .view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: none; }
+  .view.on { display: block; }
+  .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 28px 72px 120px; }
+
+  /* the top bar: the tabs in a glass capsule in the middle, as on Apple TV; the clock on the right */
+  header { position: -webkit-sticky; position: sticky; top: 28px; z-index: 20; height: 80px; display: flex; align-items: center;
+    justify-content: center; margin: 0 0 36px; }
+  header.over { margin-bottom: -108px; }          /* the carousel runs under the bar */
+  header .brand { position: absolute; left: 0; top: 50%; margin-top: -18px; }
+  header .clock { position: absolute; right: 0; top: 50%; margin-top: -16px; font-size: 26px; font-weight: 600; color: rgba(255,255,255,.88);
+    font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  header nav { display: flex; align-items: center; padding: 6px; border-radius: 1000px; }
+  .tab { font-size: 24px; font-weight: 600; letter-spacing: -.3px; color: rgba(255,255,255,.72); padding: 13px 29px; border-radius: 1000px; margin: 0;
+    outline: none; white-space: nowrap; transition: background-color .15s, color .15s, transform .15s; }
+  .tab.on { color: #0091ff; background: rgba(255,255,255,.1); }
+  .tab:focus, .tab.focus { background: #f5f5f7; color: #111; transform: scale(1.06); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .tab.srch { padding: 13px 22px; }
+  .tab svg { width: 26px; height: 26px; vertical-align: -5px; }
+  .tab.srch span { margin-left: 10px; }
+  .brand { font-size: 28px; font-weight: 700; letter-spacing: .3px; color: #f2b84b; text-shadow: 0 1px 10px rgba(0,0,0,.45); }
+
+  /* the carousel: full bleed under the bar, the text on a glass panel */
+  .hero { position: relative; height: 640px; margin: 0 -72px 6px; background: #111 center / cover no-repeat; outline: none; overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent); }
+  .hero .shade { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(to right, rgba(8,9,12,.55), rgba(8,9,12,0) 60%), linear-gradient(to bottom, rgba(8,9,12,.5), rgba(8,9,12,0) 22%); }
+  .hero .txt { position: absolute; left: 72px; bottom: 110px; width: 780px; padding: 30px 36px 32px; border-radius: 34px;
+    transition: transform .2s, background-color .2s; }
+  .hero:focus .txt, .hero.focus .txt { transform: scale(1.025); background-color: rgba(60,64,74,.5); border-color: rgba(255,255,255,.4); }
+  .hero .k { font-size: 17px; color: rgba(255,255,255,.75); letter-spacing: 1.5px; text-transform: uppercase; font-weight: 600; }
+  .hero h1 { font-size: 54px; margin: 8px 0 6px; line-height: 1.08; letter-spacing: -.5px; }
+  .hero .m { font-size: 21px; color: rgba(255,255,255,.78); }
+  .hero .w { font-size: 23px; color: #fff; margin-top: 14px; line-height: 1.4; max-height: 98px; overflow: hidden; }
+  .hero .dots { position: absolute; left: 0; right: 0; bottom: 70px; text-align: center; font-size: 13px; letter-spacing: 8px; color: rgba(255,255,255,.35); }
+  .hero .dots b { color: #fff; }
+  .hero .nav { position: absolute; right: 72px; bottom: 120px; font-size: 18px; color: rgba(255,255,255,.6); }
+  .hero:focus .nav, .hero.focus .nav { color: #fff; }
+
+  /* rows */
+  h2 { font-size: 27px; font-weight: 700; color: #f2f1ee; margin: 30px 0 14px; letter-spacing: -.2px; text-shadow: 0 1px 8px rgba(0,0,0,.4); }
+  h2 .cnt { color: rgba(255,255,255,.4); font-weight: 500; }
+  .row { display: flex; flex-wrap: wrap; margin: 0 -12px; }
+  .row.line { flex-wrap: nowrap; overflow: hidden; margin: -24px -12px; padding: 24px 0; }
+  .row.line .card { flex: none; }
+  /* a line runs to the screen edges: the next card peeks out from under the edge, an arrow says "more" */
+  .lw { position: relative; margin: 0 -72px; }
+  .lw .row.line { margin: -24px 0; padding: 24px 0 24px 60px; }
+  .lw .row.line:after { content: ""; flex: none; width: 60px; }
+  .lw:before, .lw:after { position: absolute; top: 0; bottom: 64px; width: 120px; z-index: 3; pointer-events: none;
+    display: flex; align-items: center; font-size: 64px; font-weight: 300; color: rgba(255,255,255,.9);
+    opacity: 0; transition: opacity .2s; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+  .lw:before { content: "\2039"; left: 0; padding-left: 22px; background: linear-gradient(to left, rgba(8,9,12,0), rgba(8,9,12,.7)); }
+  .lw:after { content: "\203A"; right: 0; justify-content: flex-end; padding-right: 22px; background: linear-gradient(to right, rgba(8,9,12,0), rgba(8,9,12,.7)); }
+  .lw.more-l:before, .lw.more-r:after { opacity: 1; }
+
+  /* cards: the picture is the card; the title sits under it. Focus lifts it with a white ring */
+  .card { width: 288px; margin: 12px; outline: none; position: relative; cursor: pointer; transition: transform .16s; }
+  .card .thumb { height: 162px; border-radius: 20px; background: rgba(255,255,255,.07) center / cover no-repeat; position: relative;
+    overflow: hidden; box-shadow: 0 8px 22px rgba(0,0,0,.35); transition: box-shadow .16s; }
+  .card .thumb:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 20px;
+    background: linear-gradient(155deg, rgba(255,255,255,.18), rgba(255,255,255,0) 40%); opacity: 0; transition: opacity .16s; }
+  .card:focus, .card.focus { transform: scale(1.09); z-index: 2; }
+  .card:focus .thumb, .card.focus .thumb { box-shadow: 0 0 0 4px #fff, 0 22px 48px rgba(0,0,0,.6); }
+  .card:focus .thumb:after, .card.focus .thumb:after { opacity: 1; }
+  .thumb .ph { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
+    justify-content: center; font-size: 58px; font-weight: 700; color: rgba(255,255,255,.22); }
+  .bar { position: absolute; left: 14px; right: 14px; bottom: 12px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.28); overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 3px; }
+  .card .meta { padding: 12px 4px 0; }
+  .card .t { font-size: 21px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .s { font-size: 17px; color: rgba(255,255,255,.55); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card:focus .s, .card.focus .s { color: rgba(255,255,255,.8); }
+  .badge { position: absolute; top: 10px; right: 10px; background: rgba(20,22,27,.62); color: #fff; font-weight: 600;
+    font-size: 15px; padding: 4px 11px; border-radius: 14px; border: 1px solid rgba(255,255,255,.18); z-index: 1; }
+  .card.remote .thumb { opacity: .5; }
+  .card.remote:focus .thumb, .card.remote.focus .thumb { opacity: .9; }
+  .empty { color: rgba(255,255,255,.6); font-size: 24px; line-height: 1.6; margin: 80px auto 0; max-width: 900px; text-align: center; }
+  .empty b { color: #fff; }
+
+  /* buttons: glass capsules; the focused one turns white */
+  .btn { display: inline-block; font-size: 22px; font-weight: 600; padding: 16px 32px; margin: 0 14px 14px 0; border-radius: 34px;
+    outline: none; color: #fff; transition: transform .15s, background-color .15s, color .15s; }
+  .btn:focus, .btn.focus { background: #f5f5f7; color: #111; transform: scale(1.06); border-color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+
+  /* title page: the picture full screen, the text on it, the buttons in a row */
   .recbg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000 center / cover no-repeat; }
   .recbg:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    background: linear-gradient(to right, rgba(15,17,20,.97) 35%, rgba(15,17,20,.55) 70%, rgba(15,17,20,.2)); }
-  .recbody { position: absolute; left: 96px; top: 0; bottom: 0; width: 820px; display: flex; flex-direction: column; justify-content: center; }
-  .recbody .k { font-size: 18px; color: #f2b84b; letter-spacing: 2px; text-transform: uppercase; }
-  .recbody h1 { font-size: 56px; margin: 10px 0 6px; line-height: 1.1; }
-  .recbody .o { font-size: 20px; color: #8d8b86; }
-  .recbody .m { font-size: 22px; color: #d6d3cc; margin-top: 14px; }
-  .recbody .d { font-size: 22px; line-height: 1.5; color: #c9c6bf; margin-top: 22px; max-height: 270px; overflow: hidden; }
-  .recbody .why { font-size: 19px; color: #8d8b86; margin-top: 18px; }
-  .recbody .why2 { font-size: 23px; color: #f2b84b; margin-top: 20px; line-height: 1.4; }
+    background: linear-gradient(to right, rgba(8,9,12,.9) 25%, rgba(8,9,12,.45) 60%, rgba(8,9,12,.1)), linear-gradient(to top, rgba(8,9,12,.85), rgba(8,9,12,0) 50%); }
+  .recbody { position: absolute; left: 96px; top: 0; bottom: 0; width: 860px; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 80px; }
+  .recbody .k { font-size: 18px; color: rgba(255,255,255,.7); letter-spacing: 1.5px; text-transform: uppercase; font-weight: 600; }
+  .recbody h1 { font-size: 64px; margin: 10px 0 6px; line-height: 1.05; letter-spacing: -.8px; }
+  .recbody .o { font-size: 21px; color: rgba(255,255,255,.55); }
+  .recbody .m { font-size: 22px; color: rgba(255,255,255,.85); margin-top: 14px; }
+  .recbody .d { font-size: 22px; line-height: 1.5; color: rgba(255,255,255,.78); margin-top: 20px; max-height: 232px; overflow: hidden; }
+  .recbody .why { font-size: 19px; color: rgba(255,255,255,.55); margin-top: 16px; }
+  .recbody .why2 { font-size: 23px; color: #64b5ff; margin-top: 18px; line-height: 1.4; }
   .recbody .btns { margin-top: 34px; }
-  .btn { display: inline-block; font-size: 22px; font-weight: 600; padding: 14px 26px; margin-right: 16px; border-radius: 10px;
-    background: rgba(255,255,255,.08); border: 3px solid transparent; outline: none; }
-  .btn:focus, .btn.focus { border-color: #f2b84b; background: rgba(242,184,75,.16); color: #f2b84b; }
-  .recbody .soon { font-size: 16px; color: #6f6e6a; margin-top: 18px; }
-  /* "Find on sites": the site's matches, then the voice-overs, in a panel over the right of the title page */
-  .findbox { position: absolute; right: 60px; top: 70px; bottom: 70px; width: 46%; max-width: 820px; display: none; flex-direction: column;
-    background: rgba(13,15,18,.9); border-radius: 14px; padding: 28px 28px 20px; box-sizing: border-box; }
+  .recbody .soon { font-size: 16px; color: rgba(255,255,255,.4); margin-top: 18px; }
+  /* "Find on sites": a glass panel over the right of the title page */
+  .findbox { position: absolute; right: 60px; top: 60px; bottom: 60px; width: 46%; max-width: 820px; display: none; flex-direction: column;
+    border-radius: 36px; padding: 32px 30px 22px; }
   .findbox.on { display: flex; }
   #rec.finding .recbody { width: calc(54% - 150px); }   /* the panel takes the right half: the text wraps, never under it */
-  #rec.finding .recbody h1 { font-size: 44px; }
-  .findbox .k { font-size: 18px; color: #f2b84b; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 16px; }
-  .findbox .msg { font-size: 22px; color: #c9c6bf; line-height: 1.5; }
-  .findlist { overflow: hidden; flex: 1; margin: 0 -8px; padding: 0 8px; }
-  .fi { display: flex; align-items: center; padding: 12px 14px; margin-bottom: 8px; border-radius: 10px;
-    background: rgba(255,255,255,.05); border: 3px solid transparent; outline: none; cursor: pointer; }
-  .fi:focus, .fi.focus { border-color: #f2b84b; background: rgba(242,184,75,.12); }
-  .fi .pic { width: 56px; height: 80px; flex: none; margin-right: 16px; border-radius: 6px; background: #23272e center / cover no-repeat; }
+  #rec.finding .recbody h1 { font-size: 46px; }
+  .findbox .k { font-size: 18px; color: rgba(255,255,255,.7); letter-spacing: 1.5px; text-transform: uppercase; font-weight: 600; margin-bottom: 18px; }
+  .findbox .msg { font-size: 22px; color: rgba(255,255,255,.85); line-height: 1.5; }
+  .findlist { overflow: hidden; flex: 1; margin: 0 -10px; padding: 4px 10px; }
+  .fi { display: flex; align-items: center; padding: 12px 16px; margin-bottom: 8px; border-radius: 22px;
+    background: rgba(255,255,255,.06); outline: none; cursor: pointer; transition: background-color .15s, color .15s, transform .15s; }
+  .fi:focus, .fi.focus { background: #f5f5f7; color: #111; transform: scale(1.02); }
+  .fi:focus .s, .fi.focus .s { color: #555; }
+  .fi .pic { width: 56px; height: 80px; flex: none; margin-right: 16px; border-radius: 10px; background: rgba(255,255,255,.1) center / cover no-repeat; }
   .fi .t { font-size: 22px; font-weight: 600; }
-  .fi .s { font-size: 17px; color: #8d8b86; margin-top: 4px; }
-  /* search: the button in the header, the field and the results */
-  .tab.srch { margin-left: 28px; white-space: nowrap; }
-  .tab svg { width: 24px; height: 24px; margin-right: 10px; vertical-align: -3px; }
-  /* our own keyboard: the remote has no microphone, and the TV's keyboard does not reliably open for a page */
-  .sfield { width: 860px; font-size: 32px; padding: 14px 22px; border-radius: 12px; border: 3px solid #2c3038;
-    background: #181b20; min-height: 44px; line-height: 44px; white-space: nowrap; overflow: hidden; }
-  .sfield .ph { color: #5f5e5a; }
-  .sfield .caret { display: inline-block; width: 3px; height: 34px; background: #f2b84b; vertical-align: -6px; margin-left: 2px;
+  .fi .s { font-size: 17px; color: rgba(255,255,255,.55); margin-top: 4px; }
+
+  /* search: the field and our own keyboard on one glass panel (the remote has no microphone, and the TV's
+     keyboard does not reliably open for a page) */
+  .sbox { display: flex; flex-direction: column; align-items: center; }
+  .sfield { width: 980px; font-size: 32px; padding: 16px 30px; border-radius: 40px; min-height: 44px; line-height: 44px; white-space: nowrap; overflow: hidden; }
+  .sfield .ph { color: rgba(255,255,255,.4); }
+  .sfield .caret { display: inline-block; width: 3px; height: 34px; background: #fff; vertical-align: -6px; margin-left: 2px;
     animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
-  .kb { margin-top: 18px; }
-  .kbr { display: flex; margin-bottom: 8px; }
-  .key { width: 62px; height: 56px; margin-right: 8px; border-radius: 8px; background: #1c2026; color: #d6d3cc;
-    display: flex; align-items: center; justify-content: center; font-size: 26px; border: 3px solid transparent; outline: none; cursor: pointer; }
-  .key:focus, .key.focus { border-color: #f2b84b; color: #f2b84b; background: rgba(242,184,75,.12); }
-  .key.w { width: auto; padding: 0 20px; font-size: 20px; }
-  .key.sp { width: 280px; font-size: 20px; }
-  .key.on { color: #f2b84b; }
-  .shint { font-size: 19px; color: #6f6e6a; margin-top: 10px; }
-  .view.on { display: block; }
-  .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 48px 72px 120px; }
-  header { display: flex; align-items: baseline; margin-bottom: 36px; }
-  .tab { font-size: 24px; font-weight: 600; color: #7c7d80; margin-left: 36px; padding: 6px 16px; border-radius: 8px;
-    border: 3px solid transparent; outline: none; }
-  .tab.on { color: #e8e5de; }
-  .tab:focus, .tab.focus { border-color: #f2b84b; color: #f2b84b; }
-  header .brand-sub { margin-left: auto; }
-  /* recommendation carousel: one big title at a time */
-  .hero { position: relative; height: 460px; border-radius: 14px; background: #181b20 center / cover no-repeat;
-    border: 3px solid transparent; outline: none; overflow: hidden; margin-bottom: 8px; transition: background-image .4s; }
-  .hero:focus, .hero.focus { border-color: #f2b84b; }
-  .hero .shade { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    background: linear-gradient(to right, rgba(15,17,20,.95) 30%, rgba(15,17,20,.45) 65%, rgba(15,17,20,.05)); }
-  .hero .txt { position: absolute; left: 56px; bottom: 48px; width: 860px; }
-  .hero .k { font-size: 17px; color: #f2b84b; letter-spacing: 2px; text-transform: uppercase; }
-  .hero h1 { font-size: 52px; margin: 8px 0 4px; line-height: 1.1; }
-  .hero .m { font-size: 21px; color: #d6d3cc; }
-  .hero .w { font-size: 23px; color: #f2b84b; margin-top: 16px; line-height: 1.4; max-height: 98px; overflow: hidden; }
-  .hero .dots { position: absolute; right: 40px; bottom: 30px; font-size: 14px; letter-spacing: 6px; color: #6f6e6a; }
-  .hero .dots b { color: #f2b84b; }
-  .hero .nav { position: absolute; right: 40px; top: 30px; font-size: 16px; color: #8d8b86; }
-  .brand { font-size: 30px; font-weight: 700; letter-spacing: .5px; color: #f2b84b; }
-  .brand-sub { margin-left: 18px; color: #7c7d80; font-size: 20px; }
-  h2 { font-size: 24px; font-weight: 600; color: #9c9a95; margin: 34px 0 16px; text-transform: uppercase; letter-spacing: 2px; }
-  .row { display: flex; flex-wrap: wrap; margin: 0 -10px; }
-  /* home rows: one line each, the focus scrolls it sideways (no wrapping into a wall of cards) */
-  .row.line { flex-wrap: nowrap; overflow: hidden; margin: -14px -10px; padding: 14px 0; }
-  .row.line .card { flex: none; }
-  /* A line runs to the screen edges, so the next card peeks out from under the edge instead of being
-     cut at the page margin (which looked like a glitch), and a fade with an arrow says "more this way". */
-  .lw { position: relative; margin: 0 -72px; }
-  .lw .row.line { margin: -14px 0; padding: 14px 0 14px 62px; }
-  .lw .row.line:after { content: ""; flex: none; width: 62px; }   /* the last card stops at the margin too */
-  .lw:before, .lw:after { position: absolute; top: 0; bottom: 0; width: 150px; z-index: 3; pointer-events: none;
-    display: flex; align-items: center; font-size: 72px; font-weight: 300; color: rgba(233,230,223,.85);
-    opacity: 0; transition: opacity .2s; }
-  .lw:before { content: "\2039"; left: 0; padding-left: 18px;
-    background: linear-gradient(to left, rgba(13,15,18,0), rgba(13,15,18,.92) 70%); }
-  .lw:after { content: "\203A"; right: 0; justify-content: flex-end; padding-right: 18px;
-    background: linear-gradient(to right, rgba(13,15,18,0), rgba(13,15,18,.92) 70%); }
-  .lw.more-l:before, .lw.more-r:after { opacity: 1; }
-  h2 .cnt { color: #5f5e5a; letter-spacing: 1px; }
-  .card { width: 270px; margin: 10px; border-radius: 10px; background: #181b20; outline: none;
-    border: 4px solid transparent; overflow: hidden; position: relative; cursor: pointer;
-    transition: transform .12s, border-color .12s; }
-  .card:focus, .card.focus { border-color: #f2b84b; transform: scale(1.06); z-index: 2; background: #20242b; }
-  .thumb { height: 152px; background: #23272e center / cover no-repeat; position: relative; }
-  .thumb .ph { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center;
-    justify-content: center; font-size: 58px; font-weight: 700; color: #3a3f48; }
-  .bar { position: absolute; left: 0; bottom: 0; height: 6px; background: #f2b84b; }
-  .card .meta { padding: 12px 14px 14px; }
-  .card .t { font-size: 21px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card .s { font-size: 17px; color: #8d8b86; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .badge { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.7); color: #f2b84b;
-    font-size: 15px; padding: 3px 9px; border-radius: 12px; }
-  .empty { color: #8d8b86; font-size: 24px; line-height: 1.6; margin-top: 80px; max-width: 900px; }
-  .empty b { color: #e9e6df; }
+  .kb { margin-top: 18px; padding: 18px 18px 10px; border-radius: 32px; }
+  .kbr { display: flex; justify-content: center; margin-bottom: 8px; }
+  .key { width: 64px; height: 58px; margin: 0 4px; border-radius: 18px; background: rgba(255,255,255,.08); color: #f2f1ee;
+    display: flex; align-items: center; justify-content: center; font-size: 26px; outline: none; cursor: pointer; transition: transform .12s; }
+  .key:focus, .key.focus { background: #f5f5f7; color: #111; transform: scale(1.1); }
+  .key.w { width: auto; padding: 0 22px; font-size: 20px; }
+  .key.sp { width: 300px; font-size: 20px; }
+  .key.on { color: #0091ff; }
+  .key.on:focus, .key.on.focus { color: #111; }
+  .shint { font-size: 19px; color: rgba(255,255,255,.5); margin-top: 14px; text-align: center; }
 
   /* show page */
-  .ep { display: flex; align-items: center; padding: 14px 18px; margin: 6px 0; border-radius: 10px;
-    background: #15181c; border: 4px solid transparent; outline: none; cursor: pointer; }
-  .ep:focus, .ep.focus { border-color: #f2b84b; background: #20242b; }
-  .ep.remote, .card.remote { opacity: .45; }
-  .ep.current { background: #1f2329; border-left-color: #f2b84b; }
-  .ep .w.cur { color: #f2b84b; margin-right: 18px; }   /* not downloaded yet: fetched when played */
-  .ep.remote:focus, .ep.remote.focus, .card.remote:focus, .card.remote.focus { opacity: .85; }
-  .ep .n { width: 90px; font-size: 26px; font-weight: 700; color: #f2b84b; }
+  .show-head { padding: 20px 0 10px; }
+  .show-title { font-size: 58px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.6px; text-shadow: 0 2px 16px rgba(0,0,0,.5); }
+  .show-sub { color: rgba(255,255,255,.65); font-size: 21px; }
+  .ep { display: flex; align-items: center; padding: 16px 22px; margin: 8px 0; border-radius: 24px;
+    background: rgba(255,255,255,.06); outline: none; cursor: pointer; transition: transform .14s, background-color .14s, box-shadow .14s; }
+  .ep:focus, .ep.focus { background: rgba(255,255,255,.16); box-shadow: 0 0 0 3px #fff, 0 16px 40px rgba(0,0,0,.45); transform: scale(1.015); }
+  .ep.remote { opacity: .5; }
+  .ep.remote:focus, .ep.remote.focus { opacity: .9; }
+  .ep.current { background: rgba(0,145,255,.16); }
+  .ep .w.cur { color: #64b5ff; margin-right: 18px; }
+  .ep .n { width: 80px; font-size: 28px; font-weight: 700; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
+  .ep.current .n, .ep:focus .n { color: #fff; }
   .ep .body { flex: 1; min-width: 0; }
   .ep .t { font-size: 23px; font-weight: 600; }
-  .ep .d { font-size: 17px; color: #8d8b86; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ep .pr { width: 160px; height: 6px; background: #2b2f36; border-radius: 3px; margin-left: 20px; position: relative; overflow: hidden; }
-  .ep .pr i { position: absolute; left: 0; top: 0; bottom: 0; background: #f2b84b; }
-  .ep .w { width: 160px; margin-left: 20px; text-align: right; color: #6f9e6a; font-size: 18px; }
-  .show-title { font-size: 46px; font-weight: 700; margin: 0 0 8px; }
-  .show-sub { color: #8d8b86; font-size: 20px; }
+  .ep .d { font-size: 17px; color: rgba(255,255,255,.55); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ep .pr { width: 160px; height: 6px; background: rgba(255,255,255,.2); border-radius: 3px; margin-left: 20px; position: relative; overflow: hidden; }
+  .ep .pr i { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 3px; }
+  .ep .w { width: 160px; margin-left: 20px; text-align: right; color: #8fd18a; font-size: 18px; }
+  .scroll h2.season { margin-top: 36px; }
 
-  /* player */
+  /* player: one glass panel floating at the bottom, the next episode as a capsule at the top right */
   #player { background: #000; }
   #player, #player * { cursor: none !important; }   /* a TV browser in pointer mode keeps its arrow over the film */
   video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
   video::cue { font-size: 34px; background: rgba(0,0,0,.55); }
-  .osd { position: absolute; left: 0; right: 0; bottom: 0; padding: 120px 72px 52px;
-    background: linear-gradient(to top, rgba(0,0,0,.88), rgba(0,0,0,0)); transition: opacity .3s; }
-  .osd.hide { opacity: 0; }
-  .osd .t { font-size: 34px; font-weight: 700; }
-  .osd .s { font-size: 20px; color: #b4b1aa; margin-top: 4px; }
-  .track { position: relative; height: 10px; background: rgba(255,255,255,.18); border-radius: 5px; margin: 26px 0 12px; overflow: hidden; }
-  .track .buf { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.32); }
-  .track .pos { position: absolute; left: 0; top: 0; bottom: 0; background: #f2b84b; }
-  .times { display: flex; font-size: 20px; color: #d6d3cc; }
+  .osd { position: absolute; left: 60px; right: 60px; bottom: 44px; padding: 28px 40px 24px; border-radius: 40px;
+    background-color: rgba(22,24,29,.5); transition: opacity .3s, transform .3s; }
+  .osd.hide { opacity: 0; transform: translateY(24px); }
+  .osd .t { font-size: 34px; font-weight: 700; letter-spacing: -.3px; }
+  .osd .s { font-size: 20px; color: rgba(255,255,255,.7); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track { position: relative; height: 8px; background: rgba(255,255,255,.2); border-radius: 4px; margin: 24px 0 12px; overflow: hidden; }
+  .track .buf { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.3); }
+  .track .pos { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 4px; }
+  .times { display: flex; font-size: 20px; color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; }
   .times .sp { flex: 1; }
-  .hint { font-size: 16px; color: #7c7d80; margin-top: 14px; }
-  /* top-right, away from the title and description at the bottom */
-  .osdtop { position: absolute; top: 0; left: 0; right: 0; padding: 44px 72px 90px; text-align: right;
-    background: linear-gradient(to bottom, rgba(0,0,0,.65), rgba(0,0,0,0)); transition: opacity .3s; }
+  .times .ends { color: rgba(255,255,255,.6); margin-right: 28px; }
+  .hint { font-size: 16px; color: rgba(255,255,255,.45); margin-top: 12px; }
+  .osdtop { position: absolute; top: 0; left: 0; right: 0; padding: 44px 60px 0; text-align: right; transition: opacity .3s; }
   .osdtop.hide { opacity: 0; }
   .osdtop.empty { display: none; }
-  .nextbtn { display: inline-block; font-size: 22px; font-weight: 600; padding: 12px 22px;
-    border-radius: 10px; background: rgba(242,184,75,.16); color: #f2b84b; border: 2px solid rgba(242,184,75,.5); cursor: pointer; }
+  .nextbtn { display: inline-block; font-size: 22px; font-weight: 600; padding: 14px 28px; border-radius: 32px; color: #fff; cursor: pointer; }
   .nextbtn.off { display: none; }
-  .center { position: absolute; top: 50%; left: 50%; margin: -60px 0 0 -160px; width: 320px; height: 120px;
+  .center { position: absolute; top: 50%; left: 50%; margin: -64px 0 0 -170px; width: 340px; height: 128px; border-radius: 64px;
     display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700;
-    background: rgba(0,0,0,.6); border-radius: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-  .center.on { opacity: 1; }
+    opacity: 0; transition: opacity .2s, transform .2s; transform: scale(.92); pointer-events: none; font-variant-numeric: tabular-nums; }
+  .center.on { opacity: 1; transform: scale(1); }
   .spin { position: absolute; top: 50%; left: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px;
-    border: 6px solid rgba(255,255,255,.15); border-top-color: #f2b84b; border-radius: 50%;
+    border: 5px solid rgba(255,255,255,.18); border-top-color: #fff; border-radius: 50%;
     animation: sp 0.9s linear infinite; display: none; }
   .spin.on { display: block; }
   @keyframes sp { to { transform: rotate(360deg); } }
-  .next { position: absolute; right: 72px; top: 48px; z-index: 5; background: rgba(20,22,26,.95); padding: 22px 28px;
-    border-radius: 12px; border: 3px solid #f2b84b; display: none; max-width: 520px; }
+  .next { position: absolute; right: 60px; top: 44px; z-index: 5; padding: 24px 30px; border-radius: 32px; display: none; max-width: 560px; }
   .next.on { display: block; }
-  .next .s { color: #8d8b86; font-size: 18px; }
-  .next .k { display: block; font-size: 15px; color: #6f6e6a; margin-top: 4px; }
-  .next .t { font-size: 26px; font-weight: 700; margin-top: 6px; }
-  .toast { position: absolute; top: 40px; left: 50%; width: 600px; margin-left: -300px; text-align: center;
-    background: rgba(20,22,26,.95); padding: 16px; border-radius: 10px; font-size: 20px; display: none; z-index: 10; }
+  .next .s { color: rgba(255,255,255,.7); font-size: 18px; }
+  .next .k { display: block; font-size: 15px; color: rgba(255,255,255,.5); margin-top: 4px; }
+  .next .t { font-size: 27px; font-weight: 700; margin-top: 6px; }
+  .toast { position: absolute; top: 40px; left: 50%; width: 680px; margin-left: -340px; text-align: center;
+    padding: 18px 26px; border-radius: 34px; font-size: 21px; display: none; z-index: 30; }
   .toast.on { display: block; }
 </style>
 </head>
 <body>
 
+<div id="amb"><i></i><i></i></div>
 <div id="home" class="view"><div class="scroll" id="homeScroll"></div></div>
 <div id="show" class="view"><div class="scroll" id="showScroll"></div></div>
 <div id="rec" class="view"><div class="recbg" id="recBg"></div><div class="recbody" id="recBody"></div>
@@ -199,7 +256,7 @@
     <div class="t" id="osdTitle"></div>
     <div class="s" id="osdSub"></div>
     <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div></div>
-    <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span id="dur">0:00</span></div>
+    <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span class="ends" id="ends"></span><span id="dur">0:00</span></div>
     <div class="hint">OK — pause · ◀ ▶ — 10 s · ▲ ▼ — 1 min · CH ▲▼ — episodes · Green — audio · Yellow — subtitles · Back — exit</div>
   </div>
 </div>
@@ -345,7 +402,7 @@
     return '<div class="card f' + (it.download && it.download.remote && !opts.show ? " remote" : "") + '" tabindex="0" data-' + (opts.show ? 'show="' + esc(opts.show) : 'play="' + esc(it.id)) + '">' +
       '<div class="thumb"' + bg + '>' + (it.poster ? "" : '<div class="ph">' + initial + "</div>") +
       (opts.badge ? '<span class="badge">' + esc(opts.badge) + "</span>" : dlBadge(it) ? '<span class="badge">' + dlBadge(it) + "</span>" : "") +
-      (f > 0.01 && !opts.show ? '<div class="bar" style="width:' + (f * 100).toFixed(1) + '%"></div>' : "") +
+      (f > 0.01 && !opts.show ? '<div class="bar"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : "") +
       '</div><div class="meta"><div class="t">' + esc(opts.title || it.title) + '</div><div class="s">' + esc(opts.sub || "") + "</div></div></div>";
   }
 
@@ -380,6 +437,7 @@
       "<h1>" + esc(r.title) + '</h1><div class="m">' + esc(meta) + "</div>" +
       (r.why ? '<div class="w">' + esc(r.why) + "</div>" : "") + '</div><div class="dots">' + dots + "</div>";
     if (had && document.activeElement !== el) el.focus();
+    if (had) ambient(r.backdrop);
     if (sc && sc.scrollTop !== top) sc.scrollTop = top;
   }
   function heroStep(d) {
@@ -421,6 +479,7 @@
     if (!r) return go("#");
     show("rec");
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
+    ambient(r.backdrop || r.thumb);
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
     var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" :
       r.source === "search" ? "Search" : "You might like";
@@ -508,11 +567,13 @@
     show("search");
     var sc = $("searchScroll");
     if (!sc.firstChild) {
-      sc.innerHTML = '<header><div class="brand">hplayer</div><div class="tab f" tabindex="0" data-back="1">‹ Back</div>' +
-        '<div class="tab on" style="margin-left:20px">' + LOUPE + "Search</div></header>" +
-        '<div class="sfield"><span id="stext"></span><span class="caret"></span><span class="ph" id="sph">A film or a series</span></div>' +
-        '<div class="kb" id="kb"></div><div class="shint" id="shint">Type with the keys below: it searches as you type. ▲ to “‹ Back” or the Back key — home</div><div id="sres"></div>';
+      sc.innerHTML = '<header><nav><div class="tab f" tabindex="0" data-back="1">‹ Back</div>' +
+        '<div class="tab srch on">' + LOUPE + "<span>Search</span></div></nav>" +
+        '<div class="clock"></div></header>' +
+        '<div class="sbox"><div class="sfield"><span id="stext"></span><span class="caret"></span><span class="ph" id="sph">A film or a series</span></div>' +
+        '<div class="kb" id="kb"></div><div class="shint" id="shint">Type with the keys: it searches as you type. ▲ to “‹ Back” or the Back key — home</div></div><div id="sres"></div>';
       kbRender();
+      clocks();
     }
     if (q !== srQuery) {
       srQuery = q;
@@ -685,17 +746,17 @@
     loadRecs();
     show("home");
     var g = groups(), mine = homeTab === "home";
-    var html = '<header><div class="brand">hplayer</div>' +
+    var heroN = mine ? Math.min(HERO_N, recItems.length) : 0;   // the carousel: on Home only, under the bar
+    var html = '<header' + (heroN ? ' class="over"' : "") + '><nav>' +
       '<div class="tab f' + (mine ? " on" : "") + '" tabindex="0" data-tab="home">Home</div>' +
       '<div class="tab f' + (mine ? "" : " on") + '" tabindex="0" data-tab="foryou">For you</div>' +
-      '<div class="brand-sub">' + items.length + " videos</div>" +
-      '<div class="tab f srch" tabindex="0" data-search="1">' + LOUPE + "Search</div></header>";
+      '<div class="tab f srch" tabindex="0" data-search="1">' + LOUPE + "</div>" +
+      '</nav><div class="clock"></div></header>';
     if (!items.length) {
       html += '<div class="empty">Empty. Drop an MP4 into the <b>inputs</b> folder on the Mac or upload it via <b>/admin</b>, then press OK to refresh.</div>';
       html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Refresh</div></div></div></div>';
     }
     // continue watching: in progress, most recently updated
-    var heroN = mine ? Math.min(HERO_N, recItems.length) : 0;   // the carousel: on Home only
     if (heroN) html += '<div class="hero f" tabindex="0" data-hero="1" id="hero"></div>';
     var cont = [];
     for (var i = 0; i < items.length; i++) {
@@ -762,6 +823,7 @@
     }
     homeSig = sig;
     sc.innerHTML = html;
+    clocks();
     if (heroN) { heroIdx = heroIdx % heroN; paintHero(); startHero(); }
     restoreFocus("home:" + homeTab);
     if (top) keepTop(sc, top);
@@ -774,19 +836,20 @@
     if (!eps) return go("#");
     show("show");
     var rs = resumeOf(eps);
-    var html = '<div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
-      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>";
+    var html = '<div class="show-head"><div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
+      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div></div>";
     var season = -1;
     for (var i = 0; i < eps.length; i++) {
       var e = eps[i];
-      if (e.season !== season) { season = e.season; html += "<h2>" + (season != null ? "Season " + season : "No season") + "</h2>"; }
+      if (e.season !== season) { season = e.season; html += '<h2 class="season">' + (season != null ? "Season " + season : "No season") + "</h2>"; }
       var f = frac(e);
       html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
-        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:#f2b84b;font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
+        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
         (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "stopped at " + fmt(rs.at) : "this one next") + "</div>" : "") +
         (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
     $("showScroll").innerHTML = html;
+    for (i = 0; i < eps.length; i++) if (eps[i].poster) { ambient(eps[i].poster); break; }
     // focus: where we stopped, else remembered, else first unwatched
     var all = focusables();
     if (rs) focusEl(all[eps.indexOf(rs.it)]);
@@ -794,6 +857,41 @@
       for (i = 0; i < eps.length; i++) if (!watched(eps[i])) { focusEl(all[i]); break; }
     }
   }
+
+  // ---------------------------------------------------------------- ambient background and clock
+  // The page's background is the focused title's picture, blurred (see #amb in the styles). Two layers
+  // cross-fade; a short delay keeps a fast run along a row from swapping pictures on every card.
+  var ambUrl = null, ambTimer = null, ambLayer = 0;
+  function ambient(url) {
+    if (!url || url === ambUrl) return;
+    ambUrl = url;
+    clearTimeout(ambTimer);
+    ambTimer = setTimeout(function () {
+      var ls = $("amb").getElementsByTagName("i");
+      ambLayer = 1 - ambLayer;
+      ls[ambLayer].style.backgroundImage = "url('" + ambUrl.replace(/'/g, "%27") + "')";
+      ls[ambLayer].className = "on";
+      ls[1 - ambLayer].className = "";
+    }, 220);
+  }
+  function ambientOf(el) {
+    var rk = el.getAttribute("data-rec"), r;
+    if (rk) { r = recByKey(rk); if (r) ambient(r.thumb || r.backdrop || r.poster); return; }
+    if (el.getAttribute("data-hero")) { r = recItems[heroIdx % (heroCount() || 1)]; if (r) ambient(r.backdrop); return; }
+    var id = el.getAttribute("data-play");
+    if (id && byId[id]) { ambient(byId[id].poster); return; }
+    var sh = el.getAttribute("data-show"), eps = sh && groups().shows[sh];
+    for (var i = 0; eps && i < eps.length; i++) if (eps[i].poster) { ambient(eps[i].poster); return; }
+  }
+  function clockText(t) {
+    var d = t ? new Date(t) : new Date();
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function clocks() {     // filled after a render, so the minute changing never makes the home page differ
+    var cs = document.querySelectorAll(".clock");
+    for (var i = 0; i < cs.length; i++) cs[i].innerHTML = clockText();
+  }
+  setInterval(clocks, 15000);
 
   // ---------------------------------------------------------------- spatial navigation
   var lastFocus = {}, homeSig = "", homeTab = "home";   // home view tabs: "home" (mine) and "foryou" (recommendations)
@@ -812,7 +910,7 @@
     var el = document.activeElement;
     if (!el || el === document.body || el === document.documentElement) { sc.scrollTop = top; return; }
     var r = el.getBoundingClientRect(), H = window.innerHeight;
-    if (r.top >= top + 120 && r.bottom <= top + H - 80) sc.scrollTop = top;
+    if (r.top >= top + 140 && r.bottom <= top + H - 80) sc.scrollTop = top;
   }
   function focusEl(el) {
     if (!el) return;
@@ -820,7 +918,7 @@
     var sc = scrollParent(el);
     if (sc) {
       var r = el.getBoundingClientRect(), H = window.innerHeight;
-      if (r.top < 120) sc.scrollTop += r.top - 120;
+      if (r.top < 140) sc.scrollTop += r.top - 140;     // clear of the floating bar
       else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
     }
     var fl = el.parentNode;
@@ -835,6 +933,7 @@
       else if (er.left < lr.left + lead) line.scrollLeft = Math.max(0, line.scrollLeft - (lr.left + lead - er.left));
       if (line.parentNode && line.parentNode.className.indexOf("lw") === 0) lineHints(line);
     }
+    ambientOf(el);
     var key = view === "show" ? "show:" + currentShow : view === "home" ? "home:" + homeTab : view;
     lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") ||
       (el.getAttribute("data-hero") ? "hero" : "");
@@ -864,11 +963,18 @@
       var el = all[i]; if (el === cur) continue;
       var b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
       var ddx = bx - ax, ddy = by - ay;
-      var primary = dx ? ddx * dx : ddy * dy, secondary = dx ? Math.abs(ddy) : Math.abs(ddx);
+      // across: how far the element is from our centre line, 0 when it spans it (the full-width carousel
+      // is right above a card at the left edge, whatever its own centre is)
+      var primary = dx ? ddx * dx : ddy * dy,
+        secondary = dx ? Math.max(0, b.top - ay, ay - b.bottom) : Math.max(0, b.left - ax, ax - b.right);
       if (primary <= 2) continue;
       if (dx && secondary > a.height * 0.6) continue;  // left/right: stay in the row
       var score = primary + secondary * 3;
       if (score < bestScore) { bestScore = score; best = el; }
+    }
+    if (best && best.getAttribute("data-tab") != null && cur.parentNode !== best.parentNode) {
+      var on = best.parentNode.querySelector(".tab.on.f");   // into the tab bar: on the current tab, as on Apple TV
+      if (on) best = on;
     }
     if (best) focusEl(best);
   }
@@ -968,7 +1074,8 @@
     return "Audio " + (a + 1) + "/" + it.audio_tracks.length + " · " + (tr.name || tr.lang || "?");
   }
   function subLine(it) {
-    return (it.series ? it.series + " · " + epLabel(it) : it.year || "") + (it.audio_tracks ? " · " + audioLabel(it) : "") + (it.description ? " — " + it.description : "");
+    return [it.series ? it.series + " · " + epLabel(it) : it.year, it.audio_tracks ? audioLabel(it) : ""].filter(Boolean).join(" · ") +
+      (it.description ? " — " + it.description : "");
   }
   function currentAudio() {
     if (!playing || !playing.audio_tracks) return null;
@@ -1179,6 +1286,7 @@
     } else { $("buf").style.width = "0"; $("bufInfo").innerHTML = ""; }
     $("cur").innerHTML = fmt(t);
     $("dur").innerHTML = fmt(d);
+    $("ends").innerHTML = "ends at " + clockText(Date.now() + (d - t) * 1000 / (v.playbackRate || 1));
   }
 
   var centerTimer;
