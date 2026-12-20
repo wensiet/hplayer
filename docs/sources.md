@@ -33,7 +33,8 @@ def mp4_url(embed, data, quality, size_of, cookie=None) -> tuple: ...
 
 def resolve(embed, data) -> str: ...          # optional
     # The directory that holds <quality>.mp4 files: lets a slow download switch to a fresh link
-    # of the same quality (grab.py).
+    # of the same quality (grab.py). Raise NotImplementedError for a link that has no such
+    # directory: hplayer then looks for the same file name among the links mp4_url gives.
 
 def video_prefix(url) -> str | None: ...      # optional
     # The part of a player link that names the video and survives a token refresh. When a player

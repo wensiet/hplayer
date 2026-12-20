@@ -95,8 +95,8 @@ def mp4_url(embed, data, quality, size_of, cookie=None):
 def resolve(embed, data):
     m = _need(embed)
     if not callable(getattr(m, "resolve", None)):
-        raise ValueError("this source has no quality directory")
-    return m.resolve(embed, data)
+        raise NotImplementedError("this source has no quality directory")
+    return m.resolve(embed, data)   # a source may raise NotImplementedError for some of its links
 
 
 def hints():

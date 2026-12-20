@@ -39,6 +39,9 @@ LAG_RETRY = 120              # at most one automatic fresh link per this many se
 # their balancer hands out a free node, while we kept downloading from the node we got hours ago.
 SLOW_BPS = float(os.environ.get("HPLAYER_SLOW_MBPS", "3")) * 1e6   # below this a series download is "slow"
 SPEED_CHECK = 30             # seconds between speed checks
+# queued series episodes downloading at once: a CDN warms its cache per file, so one slow file leaves
+# the line idle; the episode being watched is not counted, it never waits for the queue
+QUEUE_PARALLEL = max(1, int(os.environ.get("HPLAYER_QUEUE_PARALLEL", "3")))
 SWITCH_FACTOR = 1.5          # after a switch, back to the old link if the new one is this much slower
 WAIT = object()              # _pick: nothing to fetch right now, but not finished
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -799,7 +802,7 @@ class Grabber:
         name = job.url.rsplit("/", 1)[-1]           # "1080.mp4": the same quality, never a fallback to a lower one
         for _ in range(tries):
             try:
-                url = playlist.resolve(job.source["embed"], job.source["data"]) + "/" + name
+                url = self._same_name_url(job, name)
             except (OSError, ValueError) as e:
                 seen.append("no link (%s)" % str(e)[:40])
                 continue
@@ -812,6 +815,19 @@ class Grabber:
         print("hplayer: grab %s: no fresh link to the same file (%d bytes): %s"
               % (job.key, job.total or 0, ", ".join(seen)))
         return None
+
+    def _same_name_url(self, job, name):
+        """A fresh link to the file called `name`: from the source's quality directory if it has one,
+        else among the links it gives (those keep the file name and change only the token)."""
+        src = job.source
+        try:
+            return playlist.resolve(src["embed"], src["data"]) + "/" + name
+        except NotImplementedError:
+            pass
+        url, _q = playlist.mp4_url(src["embed"], src["data"], src.get("quality") or 2160,
+                                   lambda u: u.rsplit("/", 1)[-1] == name and remote_size(u, job.referer),
+                                   src.get("cookie"))
+        return url
 
     def swap_link(self, job):
         """CDN lags on a series episode (or the server just started): a fresh link from the player,
@@ -901,7 +917,7 @@ class Grabber:
                 print("hplayer: queue:", e)
 
     def _pump(self):
-        if any(j.source and j.status in ("queued", "downloading", "expired") for j in self.jobs.values()):
+        if sum(1 for j in self.jobs.values() if j.source and j.status in ("queued", "downloading")) >= QUEUE_PARALLEL:
             return
         with self.lock:
             if not self.queue:
@@ -924,6 +940,7 @@ class Grabber:
             if self.queue and self.queue[0] is q:
                 self.queue.pop(0)
             self._save_queue()
+        self.wake.set()   # a free slot left? the next episode starts now, not in 5 s
         print("hplayer: queue: started %s S%02dE%02d (%dp), %d left" % (q["series"], q["season"], q["episode"], got_q, len(self.queue)))
 
     def queue_info(self):
