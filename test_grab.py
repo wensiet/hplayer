@@ -58,5 +58,44 @@ class FasterLinkTest(unittest.TestCase):
         self.assertFalse(getattr(self.job, "_ab", None))
 
 
+class KeyTest(unittest.TestCase):
+    def test_token_does_not_change_the_key(self):   # every fresh link carries a new token
+        a = "https://cdn1.example/9cc8924bdabc1e8be8bb992d6f7fc08a:2026122110:LzJN==/4/3/6/f3oar.mp4"
+        b = "https://cdn2.example/e4f2b83ad06d80afaec0dc2d82db0a90:2026122111:QmFy==/4/3/6/f3oar.mp4"
+        c = "https://cdn1.example/e4f2b83ad06d80afaec0dc2d82db0a90:2026122111/4/3/6/f3oar.mp4"
+        self.assertEqual(grab.key_for(a), grab.key_for(b))
+        self.assertEqual(grab.key_for(a), grab.key_for(c))
+        self.assertNotEqual(grab.key_for(a), grab.key_for(a.replace("f3oar", "zzzzz")))
+
+
+class OneDownloadPerEpisode(unittest.TestCase):
+    def test_parallel_requests_start_one_job(self):
+        import threading, time, types
+        import series
+        with tempfile.TemporaryDirectory() as d:
+            added = []
+
+            def add(url, ref, meta, source=None):
+                added.append(url)
+                return types.SimpleNamespace(status="downloading", name=grab.series_rel("Show", 1, 1)), True
+
+            def fresh(src):
+                time.sleep(0.2)   # a slow CDN while the link is picked
+                return "https://c.example/%d.mp4" % len(added), 1080
+
+            grabs = types.SimpleNamespace(on_stale=None, jobs={}, lock=threading.Lock(), queue=[], add=add, _fresh_url=fresh)
+            S = series.Series(os.path.join(d, "s.json"), d, grabs)
+            S.subs = [{"id": "1", "name": "Show", "embed": "x", "seasons": [
+                {"season": 1, "episodes": [{"episode": 1, "title": "E1", "voices": [{"title": "V", "data": "d"}]}]}]}]
+            grabs.add = lambda *a, **k: (grabs.jobs.setdefault("k", add(*a, **k)[0]), True)
+            ts = [threading.Thread(target=lambda: self.assertRaises(ValueError, S.ensure, "Show/Show.S01E01.mp4", 0.3))
+                  for _ in range(2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            self.assertEqual(len(added), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ const SKIP_TYPES = new Set(["main_frame", "sub_frame", "image", "stylesheet", "s
 // same idea as grab.key_for on the server: one entry per video, whatever the token
 function videoKey(base) {
   try {
-    return new URL(base).pathname.replace(/\/md5\([^)]*\)/, "").replace(/\/[0-9a-f]{16,}:\d+(?=\/)/, "");
+    return new URL(base).pathname.replace(/\/md5\([^)]*\)/, "").replace(/\/[0-9a-f]{16,}:\d+(?::[^/]*)?(?=\/)/, "");
   } catch { return base; }
 }
 

@@ -79,7 +79,7 @@ def key_for(mp4_url):
     """Stable id of a video across expiring links: path without host, tokens and timestamps."""
     path = urlparse(mp4_url).path
     path = re.sub(r"/md5\([^)]*\)", "", path)
-    path = re.sub(r"/[0-9a-f]{16,}:\d+(?=/)", "", path)
+    path = re.sub(r"/[0-9a-f]{16,}:\d+(?::[^/]*)?(?=/)", "", path)   # /<hash>:<time>[:<token>]/
     return hashlib.sha1(path.encode()).hexdigest()[:16]
 
 

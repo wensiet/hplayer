@@ -43,6 +43,7 @@ class Series:
         self.note = {}            # series id -> problem to show (expired player page, ...)
         self.refreshed = threading.Condition()   # notified when the extension sends a fresh player link
         self._opened = {}         # page -> time we last opened it in Chrome
+        self._starting = {}       # episode path -> lock: one download per episode, however many requests
         grabs.on_stale = self.reopen
 
     # -- storage
@@ -220,20 +221,24 @@ class Series:
         dest = os.path.join(self.inputs, grab.series_rel(sub["name"], s, e))
         if os.path.lexists(dest):
             return dest
-        job = next((j for j in self.grabs.jobs.values()
-                    if j.name == grab.series_rel(sub["name"], s, e) and j.status not in ("cancelled", "done")), None)
-        if not job:
-            src = self._source(sub, s, e, v)
-            try:
-                url, _q = self.grabs._fresh_url(src)
-            except (OSError, ValueError) as err:
-                self.note[sub["id"]] = "the player link expired: open the series page in the browser"
-                raise ValueError("could not get a link (%s). Open the series page in the browser." % str(err)[:80])
-            meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description")}
-            with self.grabs.lock:   # it was queued: it starts right now instead
-                self.grabs.queue = [q for q in self.grabs.queue
-                                    if not (q["series"] == sub["name"] and q["season"] == s and q["episode"] == e)]
-            job, _ = self.grabs.add(url, None, meta, source=src)
+        rel = grab.series_rel(sub["name"], s, e)
+        # The TV asks again while a slow CDN is still picking a link: the second request must wait
+        # for the first one's download, not start another copy ("S01E05 [2]").
+        with self._starting.setdefault(rel, threading.Lock()):
+            job = next((j for j in self.grabs.jobs.values()
+                        if j.name == rel and j.status not in ("cancelled", "done")), None)
+            if not job:
+                src = self._source(sub, s, e, v)
+                try:
+                    url, _q = self.grabs._fresh_url(src)
+                except (OSError, ValueError) as err:
+                    self.note[sub["id"]] = "the player link expired: open the series page in the browser"
+                    raise ValueError("could not get a link (%s). Open the series page in the browser." % str(err)[:80])
+                meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description")}
+                with self.grabs.lock:   # it was queued: it starts right now instead
+                    self.grabs.queue = [q for q in self.grabs.queue
+                                        if not (q["series"] == sub["name"] and q["season"] == s and q["episode"] == e)]
+                job, _ = self.grabs.add(url, None, meta, source=src)
         deadline = time.time() + timeout
         while time.time() < deadline:
             if os.path.lexists(dest):
