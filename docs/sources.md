@@ -11,6 +11,10 @@ hplayer plays files from `inputs/` and downloads direct video links the browser 
 
 `playlist.py` loads every `*.py` in `local_sources/` (git-ignored) and in the folders listed in `HPLAYER_SOURCES` (separated by `:`). Files starting with `test_` or `_` are skipped. A module that fails to import is logged and skipped; the server keeps running.
 
+## Keeping them in your own private repository
+
+Clone a private repository of your own straight into the folder: `git clone <your private repo> local_sources`. `local_sources/` is git-ignored here, so its own `.git` works inside it (`git -C local_sources pull`). Not a submodule, on purpose: a submodule writes the private repository's address into this public one.
+
 ## The interface
 
 ```python
