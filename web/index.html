@@ -32,25 +32,19 @@
     header nav, .btn, .sfield, .chip { background-color: rgba(60,60,60,.94); }
   }
 
-  /* the ambient background: the focused title's picture, blurred. Drawn at 1/8 size and scaled up,
-     so the blur is cheap for the TV */
-  #amb { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; background: #08090c; }
-  #amb i { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; transform: scale(8); transform-origin: 0 0;
-    background: #08090c center / cover no-repeat; filter: blur(2.5px) saturate(1.6) brightness(.62);
-    opacity: 0; transition: opacity .7s; }
-  #amb i.on { opacity: 1; }
-  #amb:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    background: radial-gradient(ellipse at 30% 20%, rgba(8,9,12,.15), rgba(8,9,12,.72) 75%), linear-gradient(to bottom, rgba(8,9,12,0) 40%, rgba(8,9,12,.6)); }
+  /* one calm background on every screen: graphite with a soft light from the top. A background tinted by the
+     focused title's picture changed with every move and read as noise (the user's feedback). */
+  #amb { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: radial-gradient(ellipse 90% 60% at 50% -10%, rgba(120,130,150,.22), rgba(120,130,150,0) 70%), #0c0d10; }
 
   .view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; display: none; }
   .view.on { display: block; }
   .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 28px 72px 120px; }
 
-  /* the top bar: the tabs in a glass capsule exactly in the middle, the clock on the right on the same line.
-     It scrolls away with the page (as on Apple TV), so it never sits over the carousel or the rows. */
-  header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 76px; margin: 0 0 28px; }
-  header nav { grid-column: 2; }
-  header .clock { grid-column: 3; justify-self: end; font-size: 26px; font-weight: 600; color: rgba(255,255,255,.88);
+  /* the top bar: the tabs in a glass capsule on the left, in line with the cards and the carousel, the clock on the
+     right on the same line. It scrolls away with the page, so it never sits over the carousel or the rows. */
+  header { display: flex; align-items: center; height: 76px; margin: 0 0 28px; }
+  header .clock { margin-left: auto; font-size: 26px; font-weight: 600; color: rgba(255,255,255,.88);
     font-variant-numeric: tabular-nums; }
   header nav { display: flex; align-items: center; padding: 6px; border-radius: 1000px; }
   .tab { font-size: 24px; font-weight: 600; letter-spacing: -.3px; color: rgba(255,255,255,.72); padding: 13px 29px; border-radius: 1000px; margin: 0;
@@ -250,7 +244,7 @@
 </head>
 <body>
 
-<div id="amb"><i></i><i></i></div>
+<div id="amb"></div>
 <div id="home" class="view"><div class="scroll" id="homeScroll"></div></div>
 <div id="show" class="view"><div class="scroll" id="showScroll"></div></div>
 <div id="rec" class="view"><div class="recbg" id="recBg"></div><div class="recbody" id="recBody"></div>
@@ -448,7 +442,6 @@
       "<h1>" + esc(r.title) + '</h1><div class="m">' + esc(meta) + "</div>" +
       (r.why ? '<div class="w">' + esc(r.why) + "</div>" : "") + '</div><div class="dots">' + dots + "</div>";
     if (had && document.activeElement !== el) el.focus();
-    if (had) ambient(r.backdrop);
     if (sc && sc.scrollTop !== top) sc.scrollTop = top;
   }
   function heroStep(d) {
@@ -490,7 +483,6 @@
     if (!r) return go("#");
     show("rec");
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
-    ambient(r.backdrop || r.thumb);
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
     var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" :
       r.source === "search" ? "Search" : "You might like";
@@ -860,7 +852,6 @@
         (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
     $("showScroll").innerHTML = html;
-    for (i = 0; i < eps.length; i++) if (eps[i].poster) { ambient(eps[i].poster); break; }
     // focus: where we stopped, else remembered, else first unwatched
     var all = focusables();
     if (rs) focusEl(all[eps.indexOf(rs.it)]);
@@ -869,31 +860,7 @@
     }
   }
 
-  // ---------------------------------------------------------------- ambient background and clock
-  // The page's background is the focused title's picture, blurred (see #amb in the styles). Two layers
-  // cross-fade; a short delay keeps a fast run along a row from swapping pictures on every card.
-  var ambUrl = null, ambTimer = null, ambLayer = 0;
-  function ambient(url) {
-    if (!url || url === ambUrl) return;
-    ambUrl = url;
-    clearTimeout(ambTimer);
-    ambTimer = setTimeout(function () {
-      var ls = $("amb").getElementsByTagName("i");
-      ambLayer = 1 - ambLayer;
-      ls[ambLayer].style.backgroundImage = "url('" + ambUrl.replace(/'/g, "%27") + "')";
-      ls[ambLayer].className = "on";
-      ls[1 - ambLayer].className = "";
-    }, 220);
-  }
-  function ambientOf(el) {
-    var rk = el.getAttribute("data-rec"), r;
-    if (rk) { r = recByKey(rk); if (r) ambient(r.thumb || r.backdrop || r.poster); return; }
-    if (el.getAttribute("data-hero")) { r = recItems[heroIdx % (heroCount() || 1)]; if (r) ambient(r.backdrop); return; }
-    var id = el.getAttribute("data-play");
-    if (id && byId[id]) { ambient(byId[id].poster); return; }
-    var sh = el.getAttribute("data-show"), eps = sh && groups().shows[sh];
-    for (var i = 0; eps && i < eps.length; i++) if (eps[i].poster) { ambient(eps[i].poster); return; }
-  }
+  // ---------------------------------------------------------------- clock
   function clockText(t) {
     var d = t ? new Date(t) : new Date();
     return pad(d.getHours()) + ":" + pad(d.getMinutes());
@@ -944,7 +911,6 @@
       else if (er.left < lr.left + lead) line.scrollLeft = Math.max(0, line.scrollLeft - (lr.left + lead - er.left));
       if (line.parentNode && line.parentNode.className.indexOf("lw") === 0) lineHints(line);
     }
-    ambientOf(el);
     var key = view === "show" ? "show:" + currentShow : view === "home" ? "home:" + homeTab : view;
     lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") ||
       (el.getAttribute("data-hero") ? "hero" : "");
