@@ -22,19 +22,19 @@ def show(i, name, genres, votes=5000, rating=8.0, year="2015"):
 
 
 CATALOG = {
-    "Рик и Морти": show(60625, "Рик и Морти", [ANIM, COMEDY, SCIFI]),
-    "Во все тяжкие": show(1396, "Во все тяжкие", [DRAMA, CRIME]),
-    "Скучный сериал": show(500, "Скучный сериал", [DRAMA], votes=300, rating=6.0),
-    "Хороший новый": show(4242, "Хороший новый", [DRAMA, CRIME], year="2019"),
+    "Сериал Альфа": show(9014, "Сериал Альфа", [ANIM, COMEDY, SCIFI]),
+    "Сериал Бета": show(9006, "Сериал Бета", [DRAMA, CRIME]),
+    "Скучный сериал": show(9001, "Скучный сериал", [DRAMA], votes=300, rating=6.0),
+    "Хороший новый": show(9010, "Хороший новый", [DRAMA, CRIME], year="2019"),
 }
 LISTS = {
-    60625: {"recommendations": [show(615, "Футурама", [ANIM, COMEDY, SCIFI]), show(61222, "Конь БоДжек", [ANIM, COMEDY, DRAMA]),
-                                show(73021, "Разочарование", [ANIM, COMEDY]), show(1434, "Гриффины", [ANIM, COMEDY]),
-                                show(2190, "Южный парк", [ANIM, COMEDY]), show(456, "Симпсоны", [ANIM, COMEDY])],
-            "similar": [show(615, "Футурама", [ANIM, COMEDY, SCIFI]), show(9999, "Непонятный мульт", [ANIM], votes=3, rating=10)]},
-    1396: {"recommendations": [show(60059, "Лучше звоните Солу", [DRAMA, CRIME]), show(1408, "Доктор Хаус", [DRAMA])],
-           "similar": [show(46648, "Настоящий детектив", [DRAMA, CRIME])]},
-    500: {"recommendations": [show(501, "Ещё скучнее", [DRAMA])], "similar": []},
+    9014: {"recommendations": [show(9004, "Сериал Гамма", [ANIM, COMEDY, SCIFI]), show(9015, "Сериал Дельта", [ANIM, COMEDY, DRAMA]),
+                                show(9016, "Сериал Эпсилон", [ANIM, COMEDY]), show(9008, "Сериал Дзета", [ANIM, COMEDY]),
+                                show(9009, "Сериал Эта", [ANIM, COMEDY]), show(9000, "Сериал Тета", [ANIM, COMEDY])],
+            "similar": [show(9004, "Сериал Гамма", [ANIM, COMEDY, SCIFI]), show(9011, "Непонятный мульт", [ANIM], votes=3, rating=10)]},
+    9006: {"recommendations": [show(9013, "Сериал Бета-2", [DRAMA, CRIME]), show(9007, "Сериал Йота", [DRAMA])],
+           "similar": [show(9012, "Сериал Каппа", [DRAMA, CRIME])]},
+    9001: {"recommendations": [show(9002, "Ещё скучнее", [DRAMA])], "similar": []},
 }
 
 
@@ -51,7 +51,7 @@ class FakeTMDB:
             return {"genres": [{"id": ANIM, "name": "Мультфильм"}, {"id": COMEDY, "name": "Комедия"},
                                {"id": DRAMA, "name": "Драма"}, {"id": CRIME, "name": "Криминал"}]}
         if path == "/trending/all/week":
-            return {"results": [dict(show(777, "Хит недели", [DRAMA]), media_type="tv")]}
+            return {"results": [dict(show(9005, "Хит недели", [DRAMA]), media_type="tv")]}
         _, _media, i, kind = path.split("/")
         return {"results": LISTS.get(int(i), {}).get(kind, [])}
 
@@ -68,8 +68,8 @@ class RecsTest(unittest.TestCase):
     def setUp(self):
         os.environ.pop("OPENROUTER_API_KEY", None)    # never call a real LLM from tests
         self.dir = tempfile.mkdtemp()
-        self.items = [ep("Рик и Морти", 9, e) for e in range(1, 7)] + \
-                     [ep("Во все тяжкие", 1, e) for e in range(1, 4)] + [ep("Скучный сериал", 1, 1)]
+        self.items = [ep("Сериал Альфа", 9, e) for e in range(1, 7)] + \
+                     [ep("Сериал Бета", 1, e) for e in range(1, 4)] + [ep("Скучный сериал", 1, 1)]
         self.progress = {self.items[i]["id"]: watched(NOW - i * 3600) for i in range(5)}      # 5 eps of R&M
         self.progress[self.items[6]["id"]] = watched(NOW - 200 * DAY)                         # BB, long ago
         self.progress[self.items[9]["id"]] = {"position": 30, "duration": 1300, "updated": NOW - 10 * DAY}  # dropped
@@ -82,17 +82,17 @@ class RecsTest(unittest.TestCase):
 
     def test_seeds(self):
         seeds = {s["title"]: s for s in recs.seeds_from(self.items, self.progress, now=NOW)}
-        self.assertGreater(seeds["Рик и Морти"]["weight"], seeds["Во все тяжкие"]["weight"])   # more and fresher
+        self.assertGreater(seeds["Сериал Альфа"]["weight"], seeds["Сериал Бета"]["weight"])   # more and fresher
         self.assertLess(seeds["Скучный сериал"]["weight"], 0)                                 # abandoned
 
     def test_ranking(self):
         _, out = self.run_engine()
         titles = [i["title"] for i in out]
-        self.assertEqual(titles[0], "Футурама")              # recommended twice by the strongest seed
-        self.assertNotIn("Рик и Морти", titles)              # already watched
+        self.assertEqual(titles[0], "Сериал Гамма")              # recommended twice by the strongest seed
+        self.assertNotIn("Сериал Альфа", titles)              # already watched
         self.assertNotIn("Ещё скучнее", titles)              # only an abandoned seed leads there
-        self.assertIn("Лучше звоните Солу", titles)          # the second seed still gets a say
-        self.assertIn("Рик и Морти", out[0]["because"])
+        self.assertIn("Сериал Бета-2", titles)          # the second seed still gets a say
+        self.assertIn("Сериал Альфа", out[0]["because"])
 
     def test_quality_beats_tiny_vote_count(self):
         hit = {"vote_count": 5000, "vote_average": 8.0}
@@ -121,7 +121,7 @@ class RecsTest(unittest.TestCase):
 
     def test_already_watched(self):
         r, out = self.run_engine()
-        target = next(i for i in out if i["title"] == "Футурама")
+        target = next(i for i in out if i["title"] == "Сериал Гамма")
         self.assertTrue(r.watched(target["key"]))
         self.assertNotIn(target["key"], [i["key"] for i in r.status()["items"]])
         self.assertFalse(r.watched(target["key"]))                      # already gone: nothing to mark
@@ -132,16 +132,16 @@ class RecsTest(unittest.TestCase):
 
         def fake_chat(key, system, user):
             seen["user"] = user
-            return json.dumps({"picks": [{"key": "tv:60059", "why": "Сол"}], "extras": []}), {}
+            return json.dumps({"picks": [{"key": "tv:9013", "why": "Бета-2"}], "extras": []}), {}
 
         again = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
         self.assertNotIn(target["key"], [i["key"] for i in again])      # not back in the row
-        self.assertIn("Футурама", seen["user"].split("Started and dropped")[0])   # now a watched seed
+        self.assertIn("Сериал Гамма", seen["user"].split("Started and dropped")[0])   # now a watched seed
 
     def test_marked_seed_has_a_known_match(self):
-        seeds = recs.marked_seeds({"tv:615": {"title": "Футурама", "year": 1999, "media": "tv", "tmdb": 615,
+        seeds = recs.marked_seeds({"tv:9004": {"title": "Сериал Гамма", "year": 1999, "media": "tv", "tmdb": 9004,
                                               "genres": [ANIM], "at": NOW - 30 * DAY}}, now=NOW)
-        self.assertEqual(seeds[0]["match"]["id"], 615)                  # no TMDB search needed
+        self.assertEqual(seeds[0]["match"]["id"], 9004)                  # no TMDB search needed
         self.assertGreater(seeds[0]["weight"], 0)                       # a positive signal
 
     def test_cold_start(self):
@@ -151,49 +151,49 @@ class RecsTest(unittest.TestCase):
 
     def test_parse_history(self):
         text = """Дата    Название    Последняя информация
-вчера    Рик и Морти (2013 - ...)    8 сезон 6 серия (Studio)
+вчера    Сериал Альфа (2013 - ...)    8 сезон 6 серия (Studio)
 смотреть ещё 4 серии в 8 сезоне
-18-12-2026    Терминатор: Да придёт спаситель (2009)    Дубляж
-30-10-2026    Побег / Побег из тюрьмы (2005-2009, проект завершен)    2 сезон 17 серия (Дубляж)
-10-06-2025    Астартес (2018-2020, проект завершен)    1 сезон 1-5 серия (Studio)
-27-07-2026    ДМБ (2000)
+18-12-2026    Фильм Альфа: часть вторая (2009)    Дубляж
+30-10-2026    Сериал Кси / Сериал Кси: другое название (2005-2009, проект завершен)    2 сезон 17 серия (Дубляж)
+10-06-2025    Сериал Омикрон (2018-2020, проект завершен)    1 сезон 1-5 серия (Studio)
+27-07-2026    Фильм Эпсилон (2000)
 """
         e = {x["title"]: x for x in recs.parse_history(text, now=NOW)}
-        self.assertEqual(set(e), {"Рик и Морти", "Терминатор: Да придёт спаситель", "Побег", "Астартес", "ДМБ"})
-        self.assertEqual((e["Рик и Морти"]["media"], e["Рик и Морти"]["season"], e["Рик и Морти"]["episode"]), ("tv", 8, 6))
-        self.assertEqual(e["Терминатор: Да придёт спаситель"]["media"], "movie")
-        self.assertEqual(e["Астартес"]["episode"], 5)
-        self.assertEqual(e["Побег"]["year"], 2005)
+        self.assertEqual(set(e), {"Сериал Альфа", "Фильм Альфа: часть вторая", "Сериал Кси", "Сериал Омикрон", "Фильм Эпсилон"})
+        self.assertEqual((e["Сериал Альфа"]["media"], e["Сериал Альфа"]["season"], e["Сериал Альфа"]["episode"]), ("tv", 8, 6))
+        self.assertEqual(e["Фильм Альфа: часть вторая"]["media"], "movie")
+        self.assertEqual(e["Сериал Омикрон"]["episode"], 5)
+        self.assertEqual(e["Сериал Кси"]["year"], 2005)
 
     def test_history_seeds(self):
-        hist = [{"title": "Во все тяжкие", "year": 2008, "media": "tv", "season": 5, "episode": 6, "at": NOW - 100 * DAY},
-                {"title": "Эйфория", "year": 2019, "media": "tv", "season": 1, "episode": 1, "at": NOW - 40 * DAY},
-                {"title": "Семь", "year": 1995, "media": "movie", "season": None, "episode": None, "at": NOW - 700 * DAY}]
+        hist = [{"title": "Сериал Бета", "year": 2008, "media": "tv", "season": 5, "episode": 6, "at": NOW - 100 * DAY},
+                {"title": "Сериал Мю", "year": 2019, "media": "tv", "season": 1, "episode": 1, "at": NOW - 40 * DAY},
+                {"title": "Фильм Бета", "year": 1995, "media": "movie", "season": None, "episode": None, "at": NOW - 700 * DAY}]
         seeds = {s["title"]: s for s in recs.seeds_from(self.items, self.progress, now=NOW, history=hist)}
-        self.assertGreater(seeds["Во все тяжкие"]["weight"], 1.0)       # history beats the stale library entry
-        self.assertLess(seeds["Эйфория"]["weight"], 0)                  # one episode, a month ago: dropped
-        self.assertGreaterEqual(seeds["Семь"]["weight"], recs.RECENCY_FLOOR)   # old taste still counts
+        self.assertGreater(seeds["Сериал Бета"]["weight"], 1.0)       # history beats the stale library entry
+        self.assertLess(seeds["Сериал Мю"]["weight"], 0)                  # one episode, a month ago: dropped
+        self.assertGreaterEqual(seeds["Фильм Бета"]["weight"], recs.RECENCY_FLOOR)   # old taste still counts
 
     RATED = json.dumps([
-        {"title": "Гладиатор", "year": 2000, "rating": 7, "date": "2025-02-01", "original": "Gladiator"},
-        {"title": "Шерлок", "year": "2010", "media": "tv", "rating": 10, "date": "2025-02-02"},
+        {"title": "Фильм Гамма", "year": 2000, "rating": 7, "date": "2025-02-01", "original": "Gladiator"},
+        {"title": "Сериал Ню", "year": "2010", "media": "tv", "rating": 10, "date": "2025-02-02"},
         {"title": "Без оценки", "rating": 77},
         {"year": 1999}, "junk"], ensure_ascii=False)
 
     def test_parse_import_json(self):
         got = recs.parse_import(self.RATED)
         self.assertEqual([(h["title"], h["year"], h["media"], h["rating"], h["original"]) for h in got],
-                         [("Гладиатор", 2000, "movie", 7.0, "Gladiator"), ("Шерлок", 2010, "tv", 10.0, None),
+                         [("Фильм Гамма", 2000, "movie", 7.0, "Gladiator"), ("Сериал Ню", 2010, "tv", 10.0, None),
                           ("Без оценки", None, "movie", None, None)])
         self.assertEqual(time.strftime("%Y-%m-%d", time.localtime(got[0]["at"])), "2025-02-01")
-        self.assertEqual(len(recs.parse_import("18-12-2026\tНаследники (2018-2023, проект завершен)\t1 сезон 4 серия")), 1)
+        self.assertEqual(len(recs.parse_import("18-12-2026\tСериал Лямбда (2018-2023, проект завершен)\t1 сезон 4 серия")), 1)
 
     def test_match_falls_back_to_the_original_title(self):
         class Api:
             def get(self, path, **params):   # like TMDB: nothing for a title typed with "е" for "ё"
-                return {"results": [{"id": 7, "title": "Зелёная книга", "original_title": "Green Book"}]
-                        if params["query"] == "Green Book" else []}
-        seed = {"key": "movie:зеленая книга", "title": "Зеленая книга", "year": 2018, "media": "movie", "original": "Green Book"}
+                return {"results": [{"id": 7, "title": "Фильм Ёжик", "original_title": "Film Hedgehog"}]
+                        if params["query"] == "Film Hedgehog" else []}
+        seed = {"key": "movie:фильм ежик", "title": "Фильм Ежик", "year": 2018, "media": "movie", "original": "Film Hedgehog"}
         self.assertEqual(recs.match(Api(), seed, {})["id"], 7)
 
     def test_rating_sets_the_weight_and_does_not_fade(self):
@@ -217,7 +217,7 @@ class RecsTest(unittest.TestCase):
         self.assertEqual([s["key"] for s in recs.merge_same(same)], ["movie:плохой"])
 
     def test_same_title_under_two_names_counts_once(self):
-        m = {"id": 550, "media": "movie", "title": "Бойцовский клуб", "genres": []}
+        m = {"id": 9003, "media": "movie", "title": "Фильм Дельта", "genres": []}
         seeds = [{"key": "movie:бойцовский клуб", "weight": 0.78, "match": m},
                  {"key": "movie:fight club", "weight": 1.0, "match": dict(m)},
                  {"key": "movie:unmatched a", "weight": 0.5, "match": None},
@@ -243,25 +243,25 @@ class RecsTest(unittest.TestCase):
 
         def fake_chat(key, system, user):
             seen["user"] = user
-            return ('```json\n{"picks": [{"key": "tv:60059", "why": "Тот же мир, что «Во все тяжкие»"},'
-                    ' {"key": "tv:999999", "why": "выдумано"}, {"key": "tv:615", "why": "Ещё безумнее"}]}\n```',
+            return ('```json\n{"picks": [{"key": "tv:9013", "why": "Тот же мир, что «Сериал Бета»"},'
+                    ' {"key": "tv:9017", "why": "выдумано"}, {"key": "tv:9004", "why": "Ещё безумнее"}]}\n```',
                     {"cost": 0.001})
         r = recs.Recs(self.dir)
         out = r.compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
-        self.assertEqual([i["title"] for i in out[:2]], ["Лучше звоните Солу", "Футурама"])   # LLM order
-        self.assertEqual(out[0]["why"], "Тот же мир, что «Во все тяжкие»")
-        self.assertNotIn("tv:999999", [i["key"] for i in out])         # invented keys are dropped
+        self.assertEqual([i["title"] for i in out[:2]], ["Сериал Бета-2", "Сериал Гамма"])   # LLM order
+        self.assertEqual(out[0]["why"], "Тот же мир, что «Сериал Бета»")
+        self.assertNotIn("tv:9017", [i["key"] for i in out])         # invented keys are dropped
         self.assertGreater(len(out), 2)                                 # the engine tops up the row
-        self.assertIn("Рик и Морти", seen["user"])                      # the profile went to the model
+        self.assertIn("Сериал Альфа", seen["user"])                      # the profile went to the model
         self.assertIn("Скучный сериал", seen["user"].split("dropped")[1])  # and what was dropped
         self.assertEqual(r.status()["llm"]["picked"], 2)
 
     def test_llm_own_titles_are_checked(self):
         def fake_chat(key, system, user):
-            return (json.dumps({"picks": [{"key": "tv:60059", "why": "Сол"}], "extras": [
+            return (json.dumps({"picks": [{"key": "tv:9013", "why": "Бета-2"}], "extras": [
                 {"title": "Хороший новый", "year": 2019, "type": "series", "why": "Свежая находка"},     # real
                 {"title": "Фильм, которого нет", "year": 2021, "type": "film", "why": "выдумка"},       # invented
-                {"title": "Во все тяжкие", "year": 2008, "type": "series", "why": "уже смотрел"},       # watched
+                {"title": "Сериал Бета", "year": 2008, "type": "series", "why": "уже смотрел"},       # watched
                 {"title": "Хороший новый", "year": 1990, "type": "series", "why": "не тот год"}]}),    # wrong year
                     {})
         r = recs.Recs(self.dir)
@@ -269,7 +269,7 @@ class RecsTest(unittest.TestCase):
         own = [i for i in out if i["source"] == "llm"]
         self.assertEqual([i["title"] for i in own], ["Хороший новый"])
         self.assertEqual(own[0]["why"], "Свежая находка")
-        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own titles mixed in
+        self.assertEqual(out[0]["title"], "Сериал Бета-2")       # picks first, its own titles mixed in
         self.assertEqual(out[1]["title"], "Хороший новый")
         self.assertEqual(len([i for i in out if i["source"] != "llm"]), len(set(i["key"] for i in out)) - 1)
         self.assertNotIn("Фильм, которого нет", [i["title"] for i in out])
@@ -279,7 +279,7 @@ class RecsTest(unittest.TestCase):
         def broken(key, system, user):
             raise OSError("network down")
         out = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=broken)
-        self.assertEqual(out[0]["title"], "Футурама")                   # the engine's own row
+        self.assertEqual(out[0]["title"], "Сериал Гамма")                   # the engine's own row
 
     def test_remember_deleted(self):
         r = recs.Recs(self.dir)

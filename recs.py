@@ -114,9 +114,9 @@ HIST_EP = re.compile(r"(\d+)\s+сезон\s+(\d+)(?:-(\d+))?\s+серия", re.I
 
 def parse_history(text, now=None):
     """Watch history copied from a site's "history" page, one title per line:
-        18-12-2026    Наследники (2018-2023, проект завершен)    1 сезон 4 серия (Субтитры)
-        вчера    Рик и Морти (2013 - ...)    8 сезон 6 серия (Studio)
-        07-12-2026    Голодные игры (2012)    Дубляж
+        18-12-2026    Сериал Лямбда (2018-2023, проект завершен)    1 сезон 4 серия (Субтитры)
+        вчера    Сериал Альфа (2013 - ...)    8 сезон 6 серия (Studio)
+        07-12-2026    Фильм Бета (2012)    Дубляж
     Other lines (headers, "смотреть ещё 4 серии") are skipped. Alternative titles after " / " are
     dropped. Returns [{title, year, media, season, episode, at}]."""
     now = now or time.time()
