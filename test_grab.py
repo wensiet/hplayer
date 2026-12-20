@@ -147,18 +147,22 @@ class QueueAndSameFile(unittest.TestCase):
         g._fresh_url = lambda q: ("https://c.example/%d.mp4" % q["episode"], 1080)
         return g, types
 
-    def test_queue_fills_free_slots_only(self):
+    def test_queue_waits_for_every_running_download(self):
         g, types = self.grabber()
         busy = lambda: types.SimpleNamespace(source={"x": 1}, status="downloading")
         g.add = lambda url, ref, meta, poster=None, source=None: (g.added.append(meta["episode"]),
                                                                  g.jobs.__setitem__(url, busy()))
         g.queue = [{"series": "S", "season": 1, "episode": n} for n in (1, 2, 3, 4)]
-        g.jobs = {"watched": busy(), "stuck": types.SimpleNamespace(source={"x": 1}, status="expired")}
-        for _ in range(5):
+        film = types.SimpleNamespace(source=None, status="downloading")   # a film from the extension counts too
+        g.jobs = {"watched": busy(), "film": film, "stuck": types.SimpleNamespace(source={"x": 1}, status="expired")}
+        for _ in range(3):
             g._pump()
-        # the watched episode takes one slot, an expired download none
-        self.assertEqual(g.added, list(range(1, grab.QUEUE_PARALLEL)))
-        self.assertEqual(len(g.queue), 5 - grab.QUEUE_PARALLEL)
+        self.assertEqual(g.added, [])                     # the episode being watched and the film are still coming in
+        g.jobs["watched"].status = g.jobs["film"].status = "done"
+        for _ in range(3):
+            g._pump()
+        self.assertEqual(g.added, [1])                    # one at a time: the next waits for this one (an expired one does not count)
+        self.assertEqual(len(g.queue), 3)
 
     def test_same_file_without_quality_directory(self):
         from unittest import mock
