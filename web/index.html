@@ -508,9 +508,10 @@
     show("search");
     var sc = $("searchScroll");
     if (!sc.firstChild) {
-      sc.innerHTML = '<header><div class="brand">hplayer</div><div class="tab on" style="margin-left:36px">' + LOUPE + "Search</div></header>" +
+      sc.innerHTML = '<header><div class="brand">hplayer</div><div class="tab f" tabindex="0" data-back="1">‹ Back</div>' +
+        '<div class="tab on" style="margin-left:20px">' + LOUPE + "Search</div></header>" +
         '<div class="sfield"><span id="stext"></span><span class="caret"></span><span class="ph" id="sph">A film or a series</span></div>' +
-        '<div class="kb" id="kb"></div><div class="shint" id="shint">Type with the keys below: it searches as you type. Back — home</div><div id="sres"></div>';
+        '<div class="kb" id="kb"></div><div class="shint" id="shint">Type with the keys below: it searches as you type. ▲ to “‹ Back” or the Back key — home</div><div id="sres"></div>';
       kbRender();
     }
     if (q !== srQuery) {
