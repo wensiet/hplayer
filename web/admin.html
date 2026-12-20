@@ -125,6 +125,10 @@
   .dli .meta { color: var(--dim); font-size: 12px; }
   .dli .meta.live { color: var(--acc); } .dli .meta.bad { color: var(--bad); }
   .dli .pbar { margin-top: 4px; }
+  .dli .x { padding: 3px 8px; }
+  .gq { margin-top: 8px; font-size: 12px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .gq span { flex: 1; } .gq .bad { color: var(--bad); }
+  #grabs { display: flex; flex-direction: column; gap: 8px; }
   .dl-empty { color: var(--dim); font-size: 13px; }
   .pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(242,184,75,.15); color: var(--acc); margin-left: 6px; }
 
@@ -198,6 +202,11 @@
           <div id="tvAudioRow"><label>Audio track</label><select id="tvAudio"></select></div>
           <div class="ctl"><button id="tvLaunch">Open the player on the TV</button></div>
         </div>
+      </div>
+
+      <div class="panel" id="grabsBox" hidden>
+        <div class="hd"><h3>Downloading</h3><div class="sp"></div><span class="hintbox" id="grabsSum"></span></div>
+        <div class="bd"><div id="grabs"></div><div id="grabsQueue"></div></div>
       </div>
 
       <div class="panel">
@@ -657,6 +666,57 @@ async function loadDownloads() {
   } catch (e) { $("dl").innerHTML = `<div class="dl-empty">Error: ${esc(e.message)}</div>`; }
 }
 $("dlRefresh").onclick = loadDownloads;
+
+// ------------------------------------------------------------------ downloads in progress (from the extension and series)
+// Same figures as the extension's popup: done of total, speed, time left; every 2 s while something runs.
+let grabsTimer, grabsActive = new Set();
+const GRAB_STATUS = { queued: "waiting to start", expired: "link expired: open the page and press Play" };
+async function loadGrabs() {
+  clearTimeout(grabsTimer);
+  let r;
+  try { r = await api("/api/grabs"); } catch { grabsTimer = setTimeout(loadGrabs, 10000); return; }
+  const live = r.items.filter((j) => !["done", "cancelled"].includes(j.status));
+  const queue = (r.queue && r.queue.items) || [];
+  const now = new Set(live.map((j) => j.key));
+  if ([...grabsActive].some((k) => !now.has(k))) load();   // one finished or was cancelled: refresh the library
+  grabsActive = now;
+  $("grabsBox").hidden = !live.length && !queue.length;
+  const speed = live.reduce((s, j) => s + (j.status === "downloading" ? j.speed : 0), 0);
+  $("grabsSum").textContent = live.length ? `${live.length}${speed > 0 ? " · " + (speed / 1048576).toFixed(1) + " MB/s" : ""}` : "";
+  $("grabs").innerHTML = live.map((j) => {
+    const f = j.total ? j.have / j.total : 0;
+    const going = j.status === "downloading";
+    const eta = going && j.total && j.speed > 256 * 1024 ? Math.round((j.total - j.have) / j.speed / 60) : null;
+    // a film by its title; an episode by its file name ("Show.S01E05"), its own title is often just "Episode 5"
+    const name = j.series ? j.id.split("/").pop().replace(/\.[^.]+$/, "") : j.title;
+    const bits = going
+      ? [j.total ? `${size(j.have)} of ${size(j.total)}` : "connecting to the CDN…",
+         j.speed > 0 ? (j.speed / 1048576).toFixed(1) + " MB/s" : "",
+         eta != null ? (eta < 1 ? "under a minute left" : `~${eta} min left`) : "",
+         j.total && !j.streamable ? "can be watched soon" : ""]
+      : [j.status === "error" ? "error: " + (j.error || "") : GRAB_STATUS[j.status] || j.status, j.total ? `${size(j.have)} of ${size(j.total)}` : ""];
+    const bad = j.status === "error" || j.status === "expired";
+    return `<div class="dli"><div class="nm"><div title="${esc(j.id)}">${esc(name)}</div>
+      <div class="meta ${bad ? "bad" : going ? "live" : ""}">${esc(bits.filter(Boolean).join(" · "))}${j.page && (bad || j.lag) ? ` <a class="laglink" href="${esc(j.page)}" target="_blank">open the page ↗</a>` : ""}</div>
+      ${j.note ? `<div class="meta bad">${esc(j.note)}</div>` : ""}
+      <div class="pbar"><i style="width:${(f * 100).toFixed(1)}%"></i></div></div>
+      <button class="ghost x" data-gcancel="${esc(j.key)}" title="Cancel and delete what was downloaded">✕</button></div>`;
+  }).join("");
+  const pad = (n) => String(n).padStart(2, "0");
+  $("grabsQueue").innerHTML = queue.length ? `<div class="gq"><span>Queued: ${queue.slice(0, 6).map((q) => `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.length > 6 ? ` and ${queue.length - 6} more` : ""}${r.queue.note ? `<br><span class="bad">${esc(r.queue.note)}</span>` : ""}</span>
+    <button class="ghost x" id="gqClear" title="Clear the queue">✕</button></div>` : "";
+  grabsTimer = setTimeout(loadGrabs, live.length || queue.length ? 2000 : 10000);
+}
+$("grabsBox").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-gcancel]");
+  if (c) {
+    if (!confirm("Cancel the download and delete what was downloaded?")) return;
+    await api("/api/grab/cancel", { key: c.dataset.gcancel }).catch((err) => toast(err.message, true));
+  } else if (e.target.id === "gqClear") {
+    await api("/api/queue/clear", {}).catch((err) => toast(err.message, true));
+  } else return;
+  loadGrabs(); load();
+});
 $("dl").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-imp],[data-impplay]"); if (!b) return;
   const name = b.dataset.imp || b.dataset.impplay;
@@ -807,7 +867,7 @@ $("recsRun").onclick = async () => {
     window.__lanUrl = (info.urls[0] || "").replace(/^http:\/\//, "");
     $("urls").innerHTML = "TV: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
   } catch {}
-  await load(); pollTv(); loadDownloads(); loadRecs();
+  await load(); pollTv(); loadDownloads(); loadGrabs(); loadRecs();
   setInterval(() => { if (!uploading && !editing) { load(); loadRecs(); } }, 15000);
   window.addEventListener("focus", loadDownloads);
 })();
