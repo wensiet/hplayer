@@ -23,6 +23,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.request
 import base64
 import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -646,9 +647,11 @@ class Remote:
 REMOTE = Remote()
 
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
-TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs")
+TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs", "/api/search",
+          "/api/find")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
-TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched")   # feedback on the TV
+TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched",   # feedback on the TV
+           "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
 
 
 def client_ok(addr, method, path):
@@ -851,6 +854,152 @@ def tv_open_fullscreen(path):
     return r
 
 
+# --------------------------------------------------------------------------- search (the TV)
+
+FOUND = {}             # result id -> (source module, result): the TV names a result by id, never by URL
+FOUND_LOCK = threading.Lock()
+FOUND_N = [0]
+COOKIES = os.path.join(STATE_DIR, "cookies.json")   # per site, as the extension last sent them (owner-only)
+
+
+def remember_cookie(url, cookie):
+    host = urlparse(url or "").netloc
+    if not host or not cookie:
+        return
+    with FOUND_LOCK:
+        try:
+            with open(COOKIES, encoding="utf-8") as f:
+                jar = json.load(f)
+        except (OSError, ValueError):
+            jar = {}
+        if jar.get(host) == cookie:
+            return
+        jar[host] = cookie
+        tmp = COOKIES + ".tmp"
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            json.dump(jar, f)
+        os.replace(tmp, COOKIES)
+
+
+def site_cookie(url):
+    """The site's cookies (a source may need the account to search or to get links): what the extension
+    sent last for that host, else what a series from that site was added with."""
+    host = urlparse(url or "").netloc
+    try:
+        with open(COOKIES, encoding="utf-8") as f:
+            c = json.load(f).get(host)
+        if c:
+            return c
+    except (OSError, ValueError):
+        pass
+    for sub in reversed(SERIES.subs):
+        if sub.get("cookie") and urlparse(sub.get("page") or sub.get("embed") or "").netloc == host:
+            return sub["cookie"]
+    return None
+
+
+def tmdb_search(q):
+    """Titles for the TV's search, shaped like the recommendations (the same card and title page);
+    "have" says where it already is in the library."""
+    api = recs.TMDB(recs.load_key(STATE_DIR))
+    res = api.get("/search/multi", query=q, include_adult="false").get("results") or []
+    lib = {}
+    for it in library_items():
+        name = it.get("series") or it.get("title")
+        lib.setdefault(recs._norm(name), {"show": it["series"]} if it.get("series") else {"id": it["id"]})
+    out = []
+    for r in res:
+        media = r.get("media_type")
+        if media not in ("movie", "tv"):
+            continue
+        it = recs.present({"key": "%s:%d" % (media, r["id"]), "media": media, "id": r["id"], "raw": r, "because": {},
+                           "genres": r.get("genre_ids") or [], "score": 0.0, "source": "search"})
+        have = lib.get(recs._norm(it["title"])) or lib.get(recs._norm(it["original_title"]))
+        if have:
+            it["have"] = have
+        out.append(it)
+    return out[:24]
+
+
+def find_on_sites(title, original=None, year=None, media=None):
+    """The title on the sites local sources can search (docs/sources.md), by the title, else the original one."""
+    found = []
+    for q in [t for t in (title, original) if t]:
+        found = playlist.search(q, year, media, site_cookie)
+        if found:
+            break
+    out = []
+    with FOUND_LOCK:
+        for mod, r in found:
+            FOUND_N[0] += 1
+            rid = str(FOUND_N[0])
+            FOUND[rid] = (mod, dict(r))
+            out.append({"id": rid, "title": r.get("title"), "year": r.get("year"), "kind": r.get("kind"),
+                        "info": r.get("info") or "", "label": r.get("label") or "", "poster": r.get("poster")})
+        for old in sorted(FOUND, key=int)[:-300]:
+            del FOUND[old]
+    return out
+
+
+def _found(rid):
+    with FOUND_LOCK:
+        hit = FOUND.get(str(rid))
+    if not hit:
+        raise ValueError("search again: this result is gone")
+    mod, r = hit
+    if "_embed" not in r:
+        r["_cookie"] = site_cookie(r["page"])
+        r["_embed"] = playlist.player(mod, r["page"], r["_cookie"])
+    return r
+
+
+def find_voices(rid):
+    """What the TV offers before adding: the voice-overs (for a series: with how many episodes each)."""
+    r = _found(rid)
+    pl = playlist.fetch(r["_embed"], r["page"], r["_cookie"])
+    r["_pl"] = pl
+    count = {}
+    if pl["kind"] == "series":
+        for s in pl["seasons"]:
+            for e in s["episodes"]:
+                for v in e["voices"]:
+                    count[v["title"]] = count.get(v["title"], 0) + 1
+        voices = sorted(count, key=lambda t: -count[t])
+        return {"kind": "series", "seasons": len(pl["seasons"]),
+                "voices": [{"title": t, "episodes": count[t]} for t in voices]}
+    return {"kind": "film", "voices": [{"title": v["title"]} for v in pl.get("voices") or []]}
+
+
+def _tmdb_poster(url):
+    """The TMDB poster the TV showed (only from TMDB's image host), as (bytes, ext)."""
+    if not str(url or "").startswith(recs.IMG):
+        return None
+    try:
+        with urllib.request.urlopen(url, timeout=15) as r:
+            return r.read(), ".jpg"
+    except OSError:
+        return None
+
+
+def find_add(rid, voice, meta):
+    """Add what the viewer picked: a series as a lazy series (episodes download as they are watched),
+    a film as a download. Returns where the TV goes: {"show": name} or {"id": library id}."""
+    r = _found(rid)
+    pl = r.get("_pl") or playlist.fetch(r["_embed"], r["page"], r["_cookie"])
+    title = safe_name(str(meta.get("title") or r["title"])) or "Video"
+    poster = _tmdb_poster(meta.get("poster"))
+    if pl["kind"] == "series":
+        sub = SERIES.add(r["_embed"], r["page"], title, str(voice or ""), 1080, poster, meta.get("overview"), r["_cookie"])
+        return {"ok": True, "show": sub["name"]}
+    v = next((x for x in pl.get("voices") or [] if x["title"] == voice), None) or (pl.get("voices") or [None])[0]
+    if not v:
+        raise ValueError("the site lists no voice-over for this film")
+    url, _q = playlist.mp4_url(r["_embed"], v["data"], 1080, lambda u: grab.remote_size(u, r["page"]), r["_cookie"])
+    m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None}
+    job, _created = GRABS.add(url, r["page"], {k: x for k, x in m.items() if x}, poster, page=r["page"])
+    return {"ok": True, "id": job.info()["id"]}
+
+
 # --------------------------------------------------------------------------- http
 
 def srt_to_vtt(text):
@@ -917,6 +1066,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
                 return self._json(recs_status())
+            if path in ("/api/search", "/api/find"):
+                qs = parse_qs(urlparse(self.path).query)
+                arg = lambda k: (qs.get(k) or [""])[0].strip()
+                try:
+                    if path == "/api/search":
+                        return self._json({"items": tmdb_search(arg("q")) if arg("q") else [],
+                                           "sites": bool(playlist.searchers())})
+                    return self._json({"items": find_on_sites(arg("title"), arg("original"), _int_or_none(arg("year")),
+                                                              arg("media") or None)})
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
+                except (OSError, ValueError) as e:
+                    return self._err(502, str(e))
             if path == "/api/remote/poll":
                 return self._json(REMOTE.poll())
             if path == "/api/remote/status":
@@ -1117,7 +1279,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "job": job.info() if job else None})
             if path == "/api/grab":
                 return self._grab(data)
+            if path == "/api/find/voices":
+                return self._json(find_voices(data.get("id")))
+            if path == "/api/find/add":
+                return self._json(find_add(data.get("id"), data.get("voice"), dict(data.get("meta") or {})))
             if path == "/api/playlist":
+                remember_cookie(data.get("page") or data.get("embed"), data.get("cookie"))
                 return self._json(playlist.fetch(str(data["embed"]), data.get("page"), data.get("cookie")))
             if path == "/api/queue":
                 if not playlist.is_embed(str(data["embed"])):
@@ -1133,6 +1300,7 @@ class Handler(BaseHTTPRequestHandler):
                 embed, page = str(data["embed"]), data.get("page")
                 return self._json({"ok": True, "updated": GRABS.refresh_embed(embed, page) + SERIES.refresh_embed(embed, page)})
             if path == "/api/series/add":
+                remember_cookie(data.get("page") or data.get("embed"), data.get("cookie"))
                 sub = SERIES.add(str(data["embed"]), data.get("page"), safe_name(str(data["name"])) or "Series",
                                  str(data.get("voice") or ""), int(data.get("quality") or 1080), self._poster(data),
                                  data.get("description"), data.get("cookie"))

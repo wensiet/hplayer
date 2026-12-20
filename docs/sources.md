@@ -40,6 +40,16 @@ def video_prefix(url) -> str | None: ...      # optional
     # The part of a player link that names the video and survives a token refresh. When a player
     # link expires, hplayer reopens the page in the browser and matches the new link by this prefix.
 
+def search(query, year=None, media=None, cookie_for=None) -> list: ...   # optional: the TV's "Find on sites"
+    # The site's own search for a title the viewer picked on the TV (media: "movie" or "tv", a hint):
+    # [{"title", "year", "page", "poster", "kind": "series" | "film", "info": "a line to tell them apart",
+    #   "label": "what the TV calls this site"}], best match first. cookie_for(url) gives the cookies the
+    # extension last sent for that site (None if it never did). `page` must be a link the server can turn
+    # into a player: claimed by claims(), or by player() below.
+
+def player(page, cookie=None) -> str: ...     # optional
+    # The player link for a page search() found, when the page is not a player itself.
+
 HINTS = {                                     # optional: what the browser extension looks for
     "frame": [r"regex"],          # iframes that are players
     "capture": [r"regex"],        # a POST whose JSON body is the item being played
