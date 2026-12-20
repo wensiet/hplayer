@@ -198,6 +198,34 @@ class SeriesVoice(unittest.TestCase):
         self.assertEqual(self.eps("Renamed"), [(1, "Voice A"), (2, "Voice A"), (3, "Voice B")])
 
 
+class OriginalTrack(unittest.TestCase):
+    # the site's "English (Original)" file: the Russian dub first and enabled, the original second (seen live)
+    TRACKS = [{"lang": "rus", "default": True}, {"lang": "eng", "default": False}]
+
+    def test_original_voice_plays_the_original_track(self):
+        self.assertEqual(server.original_track(self.TRACKS, "English (Original)"), 1)
+        self.assertEqual(server.original_track(self.TRACKS, "Оригинал"), 1)
+
+    def test_the_server_serves_it_without_being_asked(self):
+        # the TV started the episode before it was downloaded: it knows no tracks and asks without ?a=
+        tracks = [{"type": "vide"}, {"type": "soun", "lang": "rus", "enabled": True}, {"type": "soun", "lang": "eng"}]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "mp4_tracks", return_value=tracks):
+            path = os.path.join(d, "Show.S15E01.mp4")
+            open(path, "wb").close()
+            with open(os.path.join(d, "Show.S15E01.json"), "w") as f:
+                json.dump({"series": "Show", "voice": "English (Original)"}, f)
+            self.assertEqual(server.default_audio(path), 1)
+            with open(os.path.join(d, "Show.S15E01.json"), "w") as f:
+                json.dump({"series": "Show", "voice": "English (Original)", "audio": 0}, f)
+            self.assertEqual(server.default_audio(path), 0)          # chosen in the admin page: it wins
+
+    def test_a_dub_keeps_the_file_default(self):
+        self.assertIsNone(server.original_track(self.TRACKS, "HDrezka Studio (Проф. многоголосый)"))
+        self.assertIsNone(server.original_track(self.TRACKS, None))
+        self.assertIsNone(server.original_track([{"lang": "rus"}, {"lang": "und"}], "English (Original)"))   # nothing else to pick
+        self.assertIsNone(server.original_track(None, "English (Original)"))                                 # one track only
+
+
 class WebOSApp(unittest.TestCase):
     """The LG app: an IPK that opkg on the TV reads, and the server choosing it over the browser."""
 

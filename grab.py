@@ -1065,7 +1065,7 @@ class Grabber:
             return
         self.queue_note = None
         meta = {"series": q["series"], "season": q["season"], "episode": q["episode"],
-                "title": q.get("title") or "Episode %d" % q["episode"], "description": q.get("description")}
+                "title": q.get("title") or "Episode %d" % q["episode"], "description": q.get("description"), "voice": q.get("voice")}
         src = {k: q.get(k) for k in ("embed", "page", "data", "quality", "voice", "season", "episode", "cookie")}
         self.add(url, None, meta, poster=q.get("poster"), source=src)
         with self.lock:

@@ -258,7 +258,8 @@ class Series:
                 except (OSError, ValueError) as err:
                     self.note[sub["id"]] = "the player link expired: open the series page in the browser"
                     raise ValueError("could not get a link (%s). Open the series page in the browser." % str(err)[:80])
-                meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description")}
+                meta = {"series": sub["name"], "season": s, "episode": e, "title": title, "description": sub.get("description"),
+                        "voice": v["title"]}   # the server picks the matching audio track by it (original_track)
                 with self.grabs.lock:   # it was queued: it starts right now instead
                     self.grabs.queue = [q for q in self.grabs.queue
                                         if not (q["series"] == sub["name"] and q["season"] == s and q["episode"] == e)]
