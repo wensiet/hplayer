@@ -1090,8 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/recs/watched":       # "Already watched": out of the row, a seed later
                 return self._json({"ok": RECS.watched(str(data["key"]))})
-            if path == "/api/recs/history":       # {text}: watch history copied from a site, see recs.parse_history
-                n = RECS.import_history(recs.parse_history(str(data.get("text") or "")))
+            if path == "/api/recs/history":       # {text}: a history page copied from a site or a JSON list, see recs.parse_import
+                n = RECS.import_history(recs.parse_import(str(data.get("text") or "")))
                 return self._json({"ok": True, "imported": n})
             if path == "/api/recs/refresh":
                 return self._json(recs_status(force=True))

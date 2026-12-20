@@ -16,7 +16,8 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
    - Film: `0.3 + 0.7 × share watched`; from history it counts as finished.
    - **Dropped** is negative, and what it leads to sinks: in hplayer, under 20% of one episode and not back for 3 days (`−0.5`); in history, a single episode over a month ago (`−0.3`).
    - Watched both here and elsewhere: the stronger signal wins.
-2. **Matching to TMDB** by title and year, cached in `state/recs.json`. Renamed or deleted titles drop out of the cache.
+   - **Rated elsewhere:** an imported title that carries the viewer's own rating takes its weight from the rating alone: 10 → `1`, 5.5 → `0`, 1 → `−0.5` (a dislike counts half: it says less about taste than a like). No time decay: a rating is a stated opinion, and its date is when it was typed in (often dozens in one evening), not when the film was watched.
+2. **Matching to TMDB** by title and year, cached in `state/recs.json`. Renamed or deleted titles drop out of the cache. A title that finds nothing (typed with "е" for "ё") is searched again by its original name when the import has one. Then one seed per TMDB title: a film rated on two sites under two names is merged and the stronger opinion stays, so nothing counts twice.
 3. **Candidates:** for every watched title, TMDB "recommendations" (watched together). "similar" (keyword overlap) is used only when there are no recommendations: live it is noise (Terminator → Pokémon 2000, Hellraiser 5).
 4. **Score:** `Σ weight / (1 + rank in that list)`, times
    - a genre-profile bonus (up to ×1.5);
@@ -41,9 +42,16 @@ The engine shortlists 60 candidates (same film quota and variety). The model see
 - **Picks from the shortlist are restricted to it:** unknown keys are dropped; if it picks fewer than 18, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
 - **Live example:** the engine alone gave Black Panther and Doctor Strange 2 (from Marvel); the model chose Better Call Saul, From, Pulp Fiction and Dune: Part Three, each with a reason tied to what the viewer watched.
 
-## Importing history
+## Importing history and ratings
 
-A watch history page from a site, copied as text: `python3 recs.py import history.txt` or `POST /api/recs/history {text}` (from the Mac only). Stored in `state/recs.json`, never in git. Lines like `18-12-2026  Title (2018-2023, …)  1 сезон 4 серия (…)`; everything else is skipped.
+`python3 recs.py import <file>...` or `POST /api/recs/history {text}` (from the Mac only). Stored in `state/recs.json`, never in git. Two kinds of file, told apart by their content:
+
+- a watch history page from a site, copied as text: lines like `18-12-2026  Title (2018-2023, …)  1 сезон 4 серия (…)`, everything else is skipped;
+- a JSON list of entries: `[{"title": …, "year": …, "media": "movie" | "tv", "rating": 1–10, "date": "YYYY-MM-DD", "original": …}]`, only `title` is required.
+
+**Formats of particular sites stay out of the repository.** Ratings pages and exports differ from site to site and concern one viewer; whoever has them writes a small converter to the JSON list and keeps it next to the data in `state/`. The engine only knows the list.
+
+**All files go in one command**, because an import replaces the one before it: importing a second source alone would drop the first. The command works while the server runs: the server re-reads the state file when another process has changed it (it used to save its older copy over the import).
 
 ## Load
 
