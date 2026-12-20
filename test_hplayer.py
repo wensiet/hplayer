@@ -7,6 +7,7 @@ from unittest import mock
 
 import grab
 import playlist
+import series
 import server
 import tv
 
@@ -135,6 +136,24 @@ class Sources(unittest.TestCase):
     def test_unknown_player(self):
         with self.assertRaises(ValueError):
             playlist.fetch("https://other.example/p/1")
+
+
+class SeriesVoice(unittest.TestCase):
+    """An episode not out in the chosen voice yet is left out, not taken in another voice."""
+
+    def sub(self, voice):
+        ep = lambda n, voices: {"episode": n, "title": "E%d" % n, "voices": [{"title": v, "data": v + str(n)} for v in voices]}
+        return {"name": "Show", "voice": voice, "seasons": [{"season": 1, "episodes": [
+            ep(1, ["Voice A", "Voice B"]), ep(2, ["Voice A", "Voice B"]), ep(3, ["Voice B"])]}]}
+
+    def eps(self, voice):
+        return [(e, v["title"]) for _s, e, _t, v in series.Series._episodes(None, self.sub(voice))]
+
+    def test_chosen_voice_only(self):
+        self.assertEqual(self.eps("Voice A"), [(1, "Voice A"), (2, "Voice A")])      # episode 3 waits for Voice A
+
+    def test_voice_gone_falls_back(self):
+        self.assertEqual(self.eps("Renamed"), [(1, "Voice A"), (2, "Voice A"), (3, "Voice B")])
 
 if __name__ == "__main__":
     unittest.main()

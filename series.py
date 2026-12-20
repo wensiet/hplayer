@@ -34,6 +34,8 @@ def is_watched(p):
     return bool(d) and (p.get("position") or 0) >= d - min(90, 0.1 * d)
 
 
+REFETCH_EVERY = 6 * 3600   # playlists of series are re-read this often (new episodes, voices catching up)
+
 class Series:
     def __init__(self, path, inputs, grabs):
         self.path = path
@@ -145,14 +147,26 @@ class Series:
         except (OSError, ValueError) as e:
             self.note[sub["id"]] = "the playlist cannot be read (%s)" % str(e)[:60]
             return
+        before = len(self._episodes(sub))
         with self.lock:
             sub["seasons"], sub["fetched"] = pl["seasons"], time.time()
             self._save()
+        self.note.pop(sub["id"], None)
+        added = len(self._episodes(sub)) - before
+        if added > 0:
+            print("hplayer: series %s: %d new episode(s) in its voice" % (sub["name"], added))
+
+    def refetch_stale(self, max_age=REFETCH_EVERY):
+        """Re-read the playlists not read for max_age: new episodes, and episodes now out in the
+        chosen voice, show up without opening the site again."""
+        for sub in list(self.subs):
+            if time.time() - (sub.get("fetched") or 0) > max_age:
+                self._refetch(sub)
 
     def info(self):
         out = []
         for s in self.subs:
-            eps = [(se["season"], e["episode"]) for se in s["seasons"] for e in se["episodes"]]
+            eps = [(se, ep) for se, ep, _t, _v in self._episodes(s)]   # in its voice only
             have = sum(1 for k in eps if os.path.lexists(os.path.join(self.inputs, grab.series_rel(s["name"], *k))))
             out.append({"id": s["id"], "name": s["name"], "voice": s.get("voice"), "quality": s.get("quality"),
                         "page": s.get("page"),
@@ -161,11 +175,18 @@ class Series:
 
     # -- episodes
     def _episodes(self, sub):
-        """[(season, episode, title, voice data)] in watch order, with the chosen voice (or the first)."""
+        """[(season, episode, title, voice data)] in watch order, in the chosen voice only: an episode
+        not out in that voice yet is left out until it is (the playlist is re-read, refetch_stale),
+        instead of coming in another voice. Only if the chosen voice is in no episode at all (renamed
+        on the site, or none chosen) does each episode fall back to its first voice."""
+        want = sub.get("voice")
+        strict = bool(want) and any(v["title"] == want for se in sub["seasons"] for e in se["episodes"] for v in e["voices"])
         out = []
         for se in sub["seasons"]:
             for e in se["episodes"]:
-                v = next((v for v in e["voices"] if v["title"] == sub.get("voice")), None) or (e["voices"] or [None])[0]
+                v = next((v for v in e["voices"] if v["title"] == want), None)
+                if v is None and not strict:
+                    v = (e["voices"] or [None])[0]
                 if v:
                     out.append((se["season"], e["episode"], e.get("title") or "Episode %d" % e["episode"], v))
         return out
