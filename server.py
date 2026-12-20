@@ -1390,6 +1390,10 @@ def retention_loop():
             SERIES.cleanup(load_progress(), retention_protect())
         except Exception as e:   # never let it kill the server
             print("hplayer: retention failed:", e)
+        try:
+            SERIES.refetch_stale()
+        except Exception as e:
+            print("hplayer: series refresh failed:", e)
         time.sleep(3600)
 
 
