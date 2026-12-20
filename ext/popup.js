@@ -160,7 +160,15 @@ async function loadSeries(embed, current) {
     $("seriesBody").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
     return;
   }
-  if (pl.kind !== "series") { $("seriesBox").hidden = true; return; }
+  if (pl.kind !== "series") {
+    // the page itself lists episodes, yet the source read no series: say so instead of hiding the box
+    if (page.episodes && embed === tab.url.split("#")[0]) {
+      $("seriesBody").innerHTML = `<span class="bad">This page lists episodes, but hplayer could not read them. Reload the extension and open the page again.</span>`;
+      return;
+    }
+    $("seriesBox").hidden = true;
+    return;
+  }
   const eps = [];   // flat watch order
   const voiceCount = new Map();
   let cur = null;
