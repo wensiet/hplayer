@@ -23,6 +23,9 @@ function scrapePage() {
     docTitle: document.title, og: meta("og:title"), h1: h1 ? h1.innerText : "",
     image: meta("og:image") || (img && img.src) || "",
     description: meta("og:description") || meta("description"),
+    // a player that lives on the page itself, with its seasons and voice-overs in the markup
+    episodes: !!document.querySelector("[data-season_id][data-episode_id]"),
+    voice: ((document.querySelector("[data-translator_id].active") || {}).textContent || "").replace(/\s+/g, " ").trim(),
   };
 }
 
@@ -54,13 +57,13 @@ async function loadCapture() {
   const k = "tab:" + tab.id;
   const data = (await chrome.storage.session.get(k))[k];
   videos = data ? data.videos.slice().sort((a, b) => b.hls - a.hls || b.seen - a.seen) : [];
-  if (data && (videos.length || data.embed)) {
-    try {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scrapePage });
-      page = res.result || {};
-    } catch { page = {}; }
-  }
-  if (data && data.embed && !seriesLoaded) { seriesLoaded = true; loadSeries(data); }
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scrapePage });
+    page = res.result || {};
+  } catch { page = {}; }
+  // an iframe player was seen, or the page itself is the player (then its URL is the player link)
+  const embed = (data && data.embed) || (page.episodes ? tab.url.split("#")[0] : null);
+  if (embed && !seriesLoaded) { seriesLoaded = true; loadSeries(embed, data && data.current); }
   if (!videos.length) {
     $("found").innerHTML = `<div class="mut">No video seen yet. Press <b>Play</b> in the player on the page, the link is caught by itself.</div>`;
     return;
@@ -131,11 +134,21 @@ async function startGrab() {
 }
 
 // ---------------------------------------------------------------- series: add the whole show
-async function loadSeries(data) {
+// The site's cookies go to hplayer only for a page player: with them it asks the site for links as
+// the logged-in user, so a paid account's qualities and voice-overs work in hplayer too.
+async function siteCookie(embed) {
+  if (embed !== tab.url.split("#")[0]) return null;
+  try {
+    return (await chrome.cookies.getAll({ url: embed })).map((c) => c.name + "=" + c.value).join("; ") || null;
+  } catch { return null; }
+}
+
+async function loadSeries(embed, current) {
   $("seriesBox").hidden = false;
+  const cookie = await siteCookie(embed);
   let pl;
   try {
-    pl = await api("/api/playlist", { embed: data.embed, page: tab.url });
+    pl = await api("/api/playlist", { embed, page: tab.url, cookie });
   } catch (e) {
     $("seriesBody").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
     return;
@@ -148,7 +161,7 @@ async function loadSeries(data) {
     eps.push({ season: s.season, episode: e.episode, title: e.title });
     for (const v of e.voices) {
       voiceCount.set(v.title, (voiceCount.get(v.title) || 0) + 1);
-      if (data.current && v.data === data.current) cur = { season: s.season, episode: e.episode, voice: v.title };
+      if (current && v.data === current) cur = { season: s.season, episode: e.episode, voice: v.title };
     }
   }
   const voices = [...voiceCount.entries()].sort((a, b) => b[1] - a[1]);
@@ -157,8 +170,8 @@ async function loadSeries(data) {
     <div class="mut">${pl.seasons.length} seasons, ${eps.length} episodes. All episodes show up in hplayer (greyed); an episode is downloaded when you play it or the player moves on to it.</div>
     <label class="f">Series name</label><input type="text" id="sName" value="${esc(name)}">
     <label class="f">Voice-over</label><select id="sVoice">${voices.map(([t, n]) =>
-      `<option ${cur ? (t === cur.voice ? "selected" : "") : ""} value="${esc(t)}">${esc(t)} · ${n} ep.</option>`).join("")}</select>
-    <label class="f">Quality</label><select id="sQ"><option>1080</option><option>720</option><option>480</option></select>
+      `<option ${t === (cur ? cur.voice : page.voice) ? "selected" : ""} value="${esc(t)}">${esc(t)} · ${n} ep.</option>`).join("")}</select>
+    <label class="f">Quality</label><select id="sQ"><option>2160</option><option selected>1080</option><option>720</option><option>480</option></select>
     <button class="acc big" id="sAdd">➕ Add series to hplayer</button>
     <div id="sMsg" class="mut" style="margin-top:6px"></div>`;
   $("sAdd").onclick = async () => {
@@ -166,7 +179,7 @@ async function loadSeries(data) {
     $("sMsg").textContent = "Adding…";
     try {
       const r = await api("/api/series/add", {
-        embed: data.embed, page: tab.url, name: $("sName").value.trim() || name, voice: $("sVoice").value,
+        embed, page: tab.url, cookie, name: $("sName").value.trim() || name, voice: $("sVoice").value,
         quality: +$("sQ").value, description: parseTitle(page).description, poster: await posterDataUrl(page.image),
       });
       $("sMsg").textContent = `Done: ${r.episodes} episodes in hplayer. Play any of them on the TV.`;

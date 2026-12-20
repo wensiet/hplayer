@@ -776,10 +776,10 @@ class Grabber:
         # size check in time, and one timeout silently dropped a 1080p episode to 720p or 480p (seen live).
         size = lambda u: remote_size(u, None) or remote_size(u, None)
         try:
-            return playlist.mp4_url(src["embed"], src["data"], src["quality"], size)
+            return playlist.mp4_url(src["embed"], src["data"], src["quality"], size, src.get("cookie"))
         except (OSError, ValueError) as first:
             try:
-                pl = playlist.fetch(src["embed"], src.get("page"))
+                pl = playlist.fetch(src["embed"], src.get("page"), src.get("cookie"))
             except (OSError, ValueError):
                 raise first
             for s in pl.get("seasons", []):
@@ -788,7 +788,7 @@ class Grabber:
                         v = next((v for v in e["voices"] if v["title"] == src.get("voice")), None) or (e["voices"] or [None])[0]
                         if v:
                             src["data"] = v["data"]
-                            return playlist.mp4_url(src["embed"], v["data"], src["quality"], size)
+                            return playlist.mp4_url(src["embed"], v["data"], src["quality"], size, src.get("cookie"))
             raise first
 
     def fresh_same_file(self, job, tries=3):

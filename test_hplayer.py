@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import grab
+import playlist
 import server
 import tv
 
@@ -96,6 +97,35 @@ class GrabOneFile(unittest.TestCase):
         fresh = self.job(None)
         with mock.patch.object(grab, "_request", return_value=self.Resp(10, b"0123456789")):
             self.assertEqual(fresh._fetch(0, 9, attempts=1), (b"0123456789", 10))
+
+
+class PagePlayer(unittest.TestCase):
+    """A player that lives on the site page: its stream list, best quality first, no ad clip."""
+    STREAMS = ("[480p]https://c/a/480.mp4:hls:manifest.m3u8 or https://c/a/480.mp4,"
+               "[1080p]https://c/a/1080.mp4:hls:manifest.m3u8 or https://c/a/1080.mp4,"
+               '[<span class="pjs-prem-quality">1080p Ultra<img src="x" alt=""></span>]'
+               "https://c/a/ultra.mp4:hls:manifest.m3u8 or https://c/a/ultra.mp4")
+    PAGE = "https://site.example/series/comedy/123-show-2020.html"
+
+    def test_parse(self):
+        self.assertEqual(playlist.parse_streams(self.STREAMS), [
+            (480, False, "https://c/a/480.mp4"), (1080, False, "https://c/a/1080.mp4"),
+            (1080, True, "https://c/a/ultra.mp4")])
+        self.assertTrue(playlist.is_embed(self.PAGE))
+        self.assertIsNone(playlist.video_prefix(self.PAGE))   # never reopened in the browser
+
+    def pick(self, sizes, quality=1080):
+        with mock.patch.object(playlist, "_ajax", return_value={"url": self.STREAMS}):
+            return playlist.mp4_url(self.PAGE, {"id": "1"}, quality, lambda u: sizes.get(u.rsplit("/", 1)[1]))
+
+    def test_paid_quality_first(self):
+        self.assertEqual(self.pick({"ultra.mp4": 900 << 20, "1080.mp4": 500 << 20}), ("https://c/a/ultra.mp4", 1080))
+
+    def test_ad_clip_skipped(self):   # no paid account: the paid label serves a few MB ad
+        self.assertEqual(self.pick({"ultra.mp4": 8 << 20, "1080.mp4": 500 << 20}), ("https://c/a/1080.mp4", 1080))
+
+    def test_lower_quality(self):
+        self.assertEqual(self.pick({"480.mp4": 1, "1080.mp4": 1}, quality=720), ("https://c/a/480.mp4", 480))
 
 
 if __name__ == "__main__":

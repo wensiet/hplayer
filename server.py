@@ -1111,7 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/grab":
                 return self._grab(data)
             if path == "/api/playlist":
-                return self._json(playlist.fetch(str(data["embed"]), data.get("page")))
+                return self._json(playlist.fetch(str(data["embed"]), data.get("page"), data.get("cookie")))
             if path == "/api/queue":
                 if not playlist.is_embed(str(data["embed"])):
                     return self._err(400, "not a player page")
@@ -1128,7 +1128,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/series/add":
                 sub = SERIES.add(str(data["embed"]), data.get("page"), safe_name(str(data["name"])) or "Series",
                                  str(data.get("voice") or ""), int(data.get("quality") or 1080), self._poster(data),
-                                 data.get("description"))
+                                 data.get("description"), data.get("cookie"))
                 return self._json({"ok": True, "id": sub["id"], "episodes": sum(len(x["episodes"]) for x in sub["seasons"])})
             if path == "/api/series/remove":
                 sub = next((s for s in SERIES.subs if s["id"] == str(data["id"])), None)

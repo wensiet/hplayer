@@ -59,8 +59,8 @@ class Series:
         os.replace(self.path + ".tmp", self.path)
 
     # -- managing
-    def add(self, embed, page, name, voice, quality, poster=None, description=None):
-        pl = playlist.fetch(embed, page)
+    def add(self, embed, page, name, voice, quality, poster=None, description=None, cookie=None):
+        pl = playlist.fetch(embed, page, cookie)
         if pl["kind"] != "series":
             raise ValueError("this is a film, not a series")
         name = grab.series_folder(name)
@@ -71,7 +71,7 @@ class Series:
                 self.subs.append(sub)
             sub.update({"embed": embed, "page": page, "voice": voice, "quality": int(quality),
                         "description": description or sub.get("description"),
-                        "seasons": pl["seasons"], "fetched": time.time()})
+                        "seasons": pl["seasons"], "fetched": time.time(), "cookie": cookie or sub.get("cookie")})
             self._save()
         folder = os.path.join(self.inputs, name)
         os.makedirs(folder, exist_ok=True)
@@ -112,6 +112,8 @@ class Series:
         extension picks up the new player link (/api/queue/refresh) and closes that tab again.
         Returns True if a fresh link arrived."""
         page = src.get("page")
+        if not playlist.video_prefix(src.get("embed")):   # a site page player: its link does not expire
+            return False
         if not page or not page.startswith(("http://", "https://")) or time.time() - self._opened.get(page, 0) < 300:
             return False
         self._opened[page] = time.time()
@@ -136,7 +138,7 @@ class Series:
 
     def _refetch(self, sub):
         try:
-            pl = playlist.fetch(sub["embed"], sub.get("page"))
+            pl = playlist.fetch(sub["embed"], sub.get("page"), sub.get("cookie"))
         except (OSError, ValueError) as e:
             self.note[sub["id"]] = "the playlist cannot be read (%s)" % str(e)[:60]
             return
@@ -204,7 +206,7 @@ class Series:
 
     def _source(self, sub, s, e, v):
         return {"embed": sub["embed"], "page": sub.get("page"), "data": v["data"], "quality": sub.get("quality", 1080),
-                "voice": v["title"], "season": s, "episode": e}
+                "voice": v["title"], "season": s, "episode": e, "cookie": sub.get("cookie")}
 
     def ensure(self, item_id, timeout=60):
         """The TV wants this episode: download it now (if needed) and wait until
