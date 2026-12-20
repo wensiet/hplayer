@@ -45,4 +45,4 @@ Do not record: implementation details that are visible in the code anyway, debug
 
 ## Verification
 
-Tests: `python3 test_hplayer.py` (access rules, TV discovery; add a case when you touch those) and `python3 test_recs.py` (recommendation engine on a fake TMDB / LLM). After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.
+Tests: `python3 test_hplayer.py` (access rules, TV discovery; add a case when you touch those) `python3 test_recs.py` (recommendation engine on a fake TMDB / LLM) and `python3 test_grab.py` (downloader: switching to a fresh CDN link). After changes: `python3 -c "import ast; [ast.parse(open(f).read()) for f in ('server.py','grab.py','series.py','playlist.py','tv.py')]"`, `node --check ext/*.js`, then `./hplayer restart && curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/`. UX on the TV is checked by a human.
