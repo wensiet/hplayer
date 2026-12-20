@@ -1329,8 +1329,9 @@
   document.addEventListener("fullscreenchange", reportStatus);
   document.addEventListener("webkitfullscreenchange", reportStatus);
 
-  // refresh library when returning to lists (new uploads appear)
-  setInterval(function () { if (view !== "player") load(function () { if (view !== "player") route(); }); }, 30000);
+  // refresh the library every 30 s; redraw only the lists (progress and download badges change there). A title
+  // page or the search must be left alone: redrawing the title page closed an open "Find on sites" panel.
+  setInterval(function () { if (view !== "player") load(function () { if (view === "home" || view === "show") route(); }); }, 30000);
 
   load(function () { route(); pollRemote(); });
   xhr("GET", "/api/search", null, function (err, data) { if (!err && data) sitesOn = !!data.sites; });   // is there a site to search?
