@@ -911,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
+            if path == "/api/sources":          # for the browser extension: how to spot the players sources know
+                return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
                 return self._json(recs_status())
             if path == "/api/remote/poll":

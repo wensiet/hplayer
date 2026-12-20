@@ -29,14 +29,9 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 - An episode that is not downloaded has exactly the same id in the library as its file path will be (`Show/Show.S01E03.mp4`). So progress, ordering and "next episode" work the same before and after the download.
 - When the TV requests `/media/<id>`, the server gets a fresh link from the player (`playlist.py`), starts the download and responds as soon as the beginning of the file is in place.
 
-## Player support (`playlist.py`)
+## Video sources (`playlist.py`)
 
-Works with embeddable Playerjs players: `https://<host>/embed/<id>/<token>`, a playlist in the `#2…` format (obfuscated base64), fresh links via `POST /api/playlist/load`. Everything that depends on a specific player is gathered in `playlist.py` (`EMBED_RE`, `LOAD_PATH`, `video_prefix`) and in `EMBED_RE` in `ext/background.js`. **Specific sites are not named in the code or the documentation.**
-
-- **A second kind: the player lives on the site page itself** (no iframe; seasons and voice-overs in the markup, links from the site's `/ajax/get_cdn_series/`). The page URL plays the part of the player link. The popup recognises it from the page markup (`[data-season_id][data-episode_id]`), not from network requests, so a series can be added before anything is played. Why: there is no iframe to catch, and the page URL never expires, so the "reopen the page in the browser" refresh is skipped for it.
-- **Each voice-over's episode list is read separately** (one request per voice, 6 at a time). Why: voices of one show have different episodes, and a voice picked from the page's default list could miss episodes.
-- **The site's cookies go to hplayer with the series and are kept in `state/series.json`** (and the job files). Every request hplayer makes to that site carries them; the CDN never gets them. Why: a paid account unlocks better qualities ("Ultra", 2K/4K), and hplayer fetches links on its own, long after the popup is closed. Only for the page kind: an iframe player is another host and does not need them. If the account is logged out, add the series again to refresh them.
-- **The paid quality is preferred at the same resolution, but a file under 30 MB under a paid label is skipped.** Why: without a paid account the site serves a few-MB ad clip under that label instead of an error.
+**The public repository ships no code for any particular player or site.** `playlist.py` is only a registry: it loads source modules from `local_sources/` (git-ignored) and from `HPLAYER_SOURCES`, and series, the downloader and the extension talk to players only through it. Why: player- and site-specific code (reading a player's protected playlist, a site's private endpoints, account cookies) is the part that can make distributing the repository a legal problem, and it is useless to anyone with other sources anyway. Without a source module hplayer still plays local files and downloads the direct links the extension hands over. The interface is in [sources.md](sources.md).
 
 ## TV
 

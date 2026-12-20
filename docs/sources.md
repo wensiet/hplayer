@@ -1,0 +1,52 @@
+# Video sources
+
+hplayer plays files from `inputs/` and downloads direct video links the browser extension hands over. Everything that depends on a particular player or site, such as listing a series' episodes and voice-overs or getting a fresh link to an episode, lives in **source modules that are not part of this repository**.
+
+## Why they are not in the repository
+
+- Code that knows one site's player is the part that can turn distributing the repository into a legal problem (it can be read as a tool aimed at that service), and nobody else can use it anyway.
+- hplayer is a home player. Which services you use it with, and whether you are entitled to that content, is your responsibility; see the disclaimer in the README.
+
+## Where they live
+
+`playlist.py` loads every `*.py` in `local_sources/` (git-ignored) and in the folders listed in `HPLAYER_SOURCES` (separated by `:`). Files starting with `test_` or `_` are skipped. A module that fails to import is logged and skipped; the server keeps running.
+
+## The interface
+
+```python
+def claims(url) -> bool: ...
+    # Is this link (a player iframe or a page) one of yours?
+
+def fetch(embed, page=None, cookie=None) -> dict: ...
+    # The playlist, normalised:
+    # {"kind": "series", "seasons": [{"season": 1, "title": "...", "episodes": [
+    #     {"episode": 1, "title": "...", "voices": [{"title": "...", "data": <anything JSON>}]}]}]}
+    # or {"kind": "film", "voices": [...]}
+
+def mp4_url(embed, data, quality, size_of, cookie=None) -> tuple: ...
+    # A fresh MP4 link for one item ("data" from fetch) at `quality` or the best one below it:
+    # (url, quality). size_of(url) returns the file size or None; use it to check a link works.
+
+def resolve(embed, data) -> str: ...          # optional
+    # The directory that holds <quality>.mp4 files: lets a slow download switch to a fresh link
+    # of the same quality (grab.py).
+
+def video_prefix(url) -> str | None: ...      # optional
+    # The part of a player link that names the video and survives a token refresh. When a player
+    # link expires, hplayer reopens the page in the browser and matches the new link by this prefix.
+
+HINTS = {                                     # optional: what the browser extension looks for
+    "frame": [r"regex"],          # iframes that are players
+    "capture": [r"regex"],        # a POST whose JSON body is the item being played
+    "page": [r"regex"],           # pages that are players themselves
+    "series_marker": "css",       # on such a page: a selector that is there when it lists episodes
+    "voice": "css",               # the selected voice-over's element
+    "cookies": False,             # send the page's cookies with this source's requests
+}
+```
+
+The extension gets the hints from `GET /api/sources` (from the Mac only) and knows no site by itself.
+
+## Tests
+
+Tests for a source module live next to it (`local_sources/test_*.py`). The registry itself is tested in `test_hplayer.py` with a fake source.

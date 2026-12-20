@@ -99,34 +99,42 @@ class GrabOneFile(unittest.TestCase):
             self.assertEqual(fresh._fetch(0, 9, attempts=1), (b"0123456789", 10))
 
 
-class PagePlayer(unittest.TestCase):
-    """A player that lives on the site page: its stream list, best quality first, no ad clip."""
-    STREAMS = ("[480p]https://c/a/480.mp4:hls:manifest.m3u8 or https://c/a/480.mp4,"
-               "[1080p]https://c/a/1080.mp4:hls:manifest.m3u8 or https://c/a/1080.mp4,"
-               '[<span class="pjs-prem-quality">1080p Ultra<img src="x" alt=""></span>]'
-               "https://c/a/ultra.mp4:hls:manifest.m3u8 or https://c/a/ultra.mp4")
-    PAGE = "https://site.example/series/comedy/123-show-2020.html"
+class Sources(unittest.TestCase):
+    """Player-specific code is loaded from local modules (never in git): the registry around them."""
 
-    def test_parse(self):
-        self.assertEqual(playlist.parse_streams(self.STREAMS), [
-            (480, False, "https://c/a/480.mp4"), (1080, False, "https://c/a/1080.mp4"),
-            (1080, True, "https://c/a/ultra.mp4")])
-        self.assertTrue(playlist.is_embed(self.PAGE))
-        self.assertIsNone(playlist.video_prefix(self.PAGE))   # never reopened in the browser
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        with open(os.path.join(self.dir, "fake.py"), "w") as f:
+            f.write("def claims(url): return url.startswith('https://fake.example/')\n"
+                    "def fetch(embed, page=None, cookie=None): return {'kind': 'film', 'voices': []}\n"
+                    "def mp4_url(embed, data, quality, size_of, cookie=None): return ('https://cdn/1.mp4', quality)\n"
+                    "HINTS = {'frame': ['^https://fake.example/']}\n")
+        with open(os.path.join(self.dir, "broken.py"), "w") as f:
+            f.write("raise RuntimeError('boom')\n")
+        self._env = os.environ.get("HPLAYER_SOURCES")
+        os.environ["HPLAYER_SOURCES"] = self.dir
+        self._dirs = playlist._dirs
+        playlist._dirs = lambda: [self.dir]          # only the fake one, whatever is installed locally
+        playlist._sources = None
 
-    def pick(self, sizes, quality=1080):
-        with mock.patch.object(playlist, "_ajax", return_value={"url": self.STREAMS}):
-            return playlist.mp4_url(self.PAGE, {"id": "1"}, quality, lambda u: sizes.get(u.rsplit("/", 1)[1]))
+    def tearDown(self):
+        playlist._dirs = self._dirs
+        playlist._sources = None
+        if self._env is None:
+            os.environ.pop("HPLAYER_SOURCES", None)
+        else:
+            os.environ["HPLAYER_SOURCES"] = self._env
 
-    def test_paid_quality_first(self):
-        self.assertEqual(self.pick({"ultra.mp4": 900 << 20, "1080.mp4": 500 << 20}), ("https://c/a/ultra.mp4", 1080))
+    def test_dispatch(self):
+        self.assertTrue(playlist.is_embed("https://fake.example/p/1"))
+        self.assertFalse(playlist.is_embed("https://other.example/p/1"))
+        self.assertEqual(playlist.mp4_url("https://fake.example/p/1", {}, 720, None), ("https://cdn/1.mp4", 720))
+        self.assertIsNone(playlist.video_prefix("https://fake.example/p/1"))     # optional function missing
+        self.assertEqual(playlist.hints(), [{"frame": ["^https://fake.example/"]}])
 
-    def test_ad_clip_skipped(self):   # no paid account: the paid label serves a few MB ad
-        self.assertEqual(self.pick({"ultra.mp4": 8 << 20, "1080.mp4": 500 << 20}), ("https://c/a/1080.mp4", 1080))
-
-    def test_lower_quality(self):
-        self.assertEqual(self.pick({"480.mp4": 1, "1080.mp4": 1}, quality=720), ("https://c/a/480.mp4", 480))
-
+    def test_unknown_player(self):
+        with self.assertRaises(ValueError):
+            playlist.fetch("https://other.example/p/1")
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,6 +31,7 @@ Do not record: implementation details that are visible in the code anyway, debug
 - `web/index.html` runs in the old webOS browser: ES5 only, no libraries.
 - A single "watched" rule (credits = the last `min(90 s, 10%)`) applies in `series.py`, `web/index.html` and the admin page. If you change it in one place, change it everywhere.
 - Do not name specific video source sites in code, comments, docs or commits.
+- **No player- or site-specific code in the repository.** Anything that knows a particular player or site (its URLs, endpoints, page markup, playlist formats, account cookies) goes into a local source module in `local_sources/` (git-ignored), behind the interface in `docs/sources.md`. The public code and the extension stay generic.
 - Everything is in English: interface texts, README, docs, code, comments, docstrings, commit messages and pull requests.
 
 ## Data safety
