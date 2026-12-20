@@ -17,17 +17,13 @@
   }
   * { box-sizing: border-box; }
   html { background: #0a0b0f; }
-  /* a dim, colourful wallpaper: glass needs something under it to show */
+  /* a plain dark window background, as a Mac app's: coloured blobs behind fought with the blue controls */
   body { margin: 0; min-height: 100vh; color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-    -webkit-font-smoothing: antialiased;
-    background: radial-gradient(900px 600px at 8% -5%, rgba(0,120,255,.28), transparent 60%),
-      radial-gradient(800px 600px at 95% 10%, rgba(175,82,222,.22), transparent 60%),
-      radial-gradient(900px 700px at 60% 110%, rgba(242,184,75,.16), transparent 60%), #0a0b0f;
-    background-attachment: fixed; }
+    -webkit-font-smoothing: antialiased; background: linear-gradient(to bottom, #1d1d20, #111113 420px) fixed, #111113; }
 
   /* the glass: a #1a1a1a fill over a blur, a hairline rim brighter on the sides, a soft shadow */
   .panel, .top, .modal, .toast {
-    background-color: rgba(28,28,30,.55);
+    background-color: rgba(44,44,48,.6);
     -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
     box-shadow: var(--rim), 0 8px 48px rgba(0,0,0,.45), inset 0 40px 10px -40px #1a1a1a, inset 0 -40px 10px -40px #1a1a1a; }
 
@@ -58,7 +54,8 @@
   /* the toolbar: one floating glass capsule */
   .top { position: sticky; top: 12px; z-index: 30; display: flex; align-items: center; gap: 14px; margin-bottom: 20px;
     padding: 8px 8px 8px 22px; border-radius: 1000px; }
-  .brand { font-size: 17px; font-weight: 700; color: var(--brand); letter-spacing: .2px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--text); letter-spacing: -.2px; }
+  .brand img { width: 22px; height: 22px; }
   .urls { color: var(--dim); font-size: 12px; }
   .urls code { color: var(--text); background: var(--fill2); padding: 2px 9px; border-radius: 1000px; margin-left: 4px; user-select: all; }
   .top .search { width: 240px; padding-left: 32px; background: var(--fill2) no-repeat 11px 50% / 14px
@@ -210,7 +207,7 @@
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand">hplayer</div>
+    <div class="brand"><img src="/favicon.png" alt="">hplayer</div>
     <div class="urls" id="urls"></div>
     <div class="sp"></div>
     <input type="search" id="q" class="search" placeholder="Search the library">

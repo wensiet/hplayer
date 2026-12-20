@@ -17,19 +17,19 @@
   /* the glass, from Apple's iOS 27 UI kit (Materials, "Liquid Glass - Regular", dark): a dark #1a1a1a fill over a
      blur, a hairline #a6a6a6 rim a little brighter on the sides, a soft drop shadow, darker top and bottom edges.
      Sizes scaled ~1.6x from the kit's points to the TV's 1920 px. */
-  .glass, .hero .txt, .findbox, .kb, .osd, .next, .center, .toast {
+  .glass, .hero .txt, .findbox, .kb, .next, .center, .toast {
     background-color: rgba(26,26,26,.62);
     -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
     box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55),
       0 13px 77px rgba(0,0,0,.45), inset 0 40px 10px -40px #1a1a1a, inset 0 -40px 10px -40px #1a1a1a; }
   /* small controls (buttons, the tab bar, the search field): the kit's small glass, #999 at 17% */
-  header nav, .btn, .sfield, .nextbtn {
+  header nav, .btn, .sfield, .chip {
     background-color: rgba(38,38,40,.52);
     -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
     box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.5), 0 13px 24px rgba(0,0,0,.18); }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .glass, .hero .txt, .findbox, .kb, .osd, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
-    header nav, .btn, .sfield, .nextbtn { background-color: rgba(60,60,60,.94); }
+    .glass, .hero .txt, .findbox, .kb, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
+    header nav, .btn, .sfield, .chip { background-color: rgba(60,60,60,.94); }
   }
 
   /* the ambient background: the focused title's picture, blurred. Drawn at 1/8 size and scaled up,
@@ -46,13 +46,12 @@
   .view.on { display: block; }
   .scroll { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 28px 72px 120px; }
 
-  /* the top bar: the tabs in a glass capsule in the middle, as on Apple TV; the clock on the right */
-  header { position: -webkit-sticky; position: sticky; top: 28px; z-index: 20; height: 80px; display: flex; align-items: center;
-    justify-content: center; margin: 0 0 36px; }
-  header.over { margin-bottom: -108px; }          /* the carousel runs under the bar */
-  header .brand { position: absolute; left: 0; top: 50%; margin-top: -18px; }
-  header .clock { position: absolute; right: 0; top: 50%; margin-top: -16px; font-size: 26px; font-weight: 600; color: rgba(255,255,255,.88);
-    font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  /* the top bar: the tabs in a glass capsule exactly in the middle, the clock on the right on the same line.
+     It scrolls away with the page (as on Apple TV), so it never sits over the carousel or the rows. */
+  header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 76px; margin: 0 0 28px; }
+  header nav { grid-column: 2; }
+  header .clock { grid-column: 3; justify-self: end; font-size: 26px; font-weight: 600; color: rgba(255,255,255,.88);
+    font-variant-numeric: tabular-nums; }
   header nav { display: flex; align-items: center; padding: 6px; border-radius: 1000px; }
   .tab { font-size: 24px; font-weight: 600; letter-spacing: -.3px; color: rgba(255,255,255,.72); padding: 13px 29px; border-radius: 1000px; margin: 0;
     outline: none; white-space: nowrap; transition: background-color .15s, color .15s, transform .15s; }
@@ -63,21 +62,20 @@
   .tab.srch span { margin-left: 10px; }
   .brand { font-size: 28px; font-weight: 700; letter-spacing: .3px; color: #f2b84b; text-shadow: 0 1px 10px rgba(0,0,0,.45); }
 
-  /* the carousel: full bleed under the bar, the text on a glass panel */
-  .hero { position: relative; height: 640px; margin: 0 -72px 6px; background: #111 center / cover no-repeat; outline: none; overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent); }
+  /* the carousel: one big rounded card under the bar, its text on a glass panel in the lower left */
+  .hero { position: relative; height: 560px; margin: 0 0 10px; border-radius: 34px; background: #111 center / cover no-repeat;
+    outline: none; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 18px 50px rgba(0,0,0,.45); transition: box-shadow .16s; }
+  .hero:focus, .hero.focus { box-shadow: 0 0 0 5px #fff, 0 24px 60px rgba(0,0,0,.6); }
   .hero .shade { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    background: linear-gradient(to right, rgba(8,9,12,.55), rgba(8,9,12,0) 60%), linear-gradient(to bottom, rgba(8,9,12,.5), rgba(8,9,12,0) 22%); }
-  .hero .txt { position: absolute; left: 72px; bottom: 110px; width: 780px; padding: 30px 36px 32px; border-radius: 34px;
-    transition: transform .2s, background-color .2s; }
-  .hero:focus .txt, .hero.focus .txt { transform: scale(1.025); background-color: rgba(60,64,74,.5); border-color: rgba(255,255,255,.4); }
+    background: linear-gradient(to right, rgba(8,9,12,.45), rgba(8,9,12,0) 55%), linear-gradient(to top, rgba(8,9,12,.55), rgba(8,9,12,0) 45%); }
+  .hero .txt { position: absolute; left: 40px; bottom: 40px; width: 760px; padding: 28px 34px 30px; border-radius: 28px; }
   .hero .k { font-size: 17px; color: rgba(255,255,255,.75); letter-spacing: 1.5px; text-transform: uppercase; font-weight: 600; }
-  .hero h1 { font-size: 54px; margin: 8px 0 6px; line-height: 1.08; letter-spacing: -.5px; }
+  .hero h1 { font-size: 52px; margin: 8px 0 6px; line-height: 1.08; letter-spacing: -.5px; }
   .hero .m { font-size: 21px; color: rgba(255,255,255,.78); }
   .hero .w { font-size: 23px; color: #fff; margin-top: 14px; line-height: 1.4; max-height: 98px; overflow: hidden; }
-  .hero .dots { position: absolute; left: 0; right: 0; bottom: 70px; text-align: center; font-size: 13px; letter-spacing: 8px; color: rgba(255,255,255,.35); }
+  .hero .dots { position: absolute; right: 44px; bottom: 44px; font-size: 13px; letter-spacing: 8px; color: rgba(255,255,255,.4); }
   .hero .dots b { color: #fff; }
-  .hero .nav { position: absolute; right: 72px; bottom: 120px; font-size: 18px; color: rgba(255,255,255,.6); }
+  .hero .nav { position: absolute; right: 44px; top: 36px; font-size: 18px; color: rgba(255,255,255,.55); }
   .hero:focus .nav, .hero.focus .nav { color: #fff; }
 
   /* rows */
@@ -202,23 +200,35 @@
   #player, #player * { cursor: none !important; }   /* a TV browser in pointer mode keeps its arrow over the film */
   video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
   video::cue { font-size: 34px; background: rgba(0,0,0,.55); }
-  .osd { position: absolute; left: 60px; right: 60px; bottom: 44px; padding: 28px 40px 24px; border-radius: 40px;
-    background-color: rgba(22,24,29,.5); transition: opacity .3s, transform .3s; }
-  .osd.hide { opacity: 0; transform: translateY(24px); }
-  .osd .t { font-size: 34px; font-weight: 700; letter-spacing: -.3px; }
-  .osd .s { font-size: 20px; color: rgba(255,255,255,.7); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .track { position: relative; height: 8px; background: rgba(255,255,255,.2); border-radius: 4px; margin: 24px 0 12px; overflow: hidden; }
-  .track .buf { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.3); }
-  .track .pos { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 4px; }
-  .times { display: flex; font-size: 20px; color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; }
+  /* the info over the film, as on Apple TV: no box, a soft shade at the bottom; what it is, a thin scrubber with
+     a playhead, the time left and when it ends, then chips for what the coloured keys switch (and their state) */
+  .osd { position: absolute; left: 0; right: 0; bottom: 0; padding: 180px 96px 52px;
+    background: linear-gradient(to top, rgba(0,0,0,.85), rgba(0,0,0,.55) 45%, rgba(0,0,0,0)); transition: opacity .3s, transform .3s; }
+  .osd.hide { opacity: 0; transform: translateY(16px); }
+  .osd .kick { font-size: 19px; font-weight: 600; color: rgba(255,255,255,.62); letter-spacing: 1px; text-transform: uppercase; }
+  .osd .t { font-size: 40px; font-weight: 700; letter-spacing: -.5px; margin-top: 4px; max-width: 1400px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .osd .d { display: none; font-size: 21px; line-height: 1.45; color: rgba(255,255,255,.75); max-width: 1100px; margin-top: 12px;
+    max-height: 92px; overflow: hidden; }
+  .osd.paused .d { display: block; }      /* paused: room to read what it is about */
+  .track { position: relative; height: 6px; background: rgba(255,255,255,.22); border-radius: 3px; margin: 28px 0 14px; }
+  .track .buf { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.3); border-radius: 3px; }
+  .track .pos { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 3px; }
+  .track .knob { position: absolute; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #fff;
+    box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  .times { display: flex; align-items: baseline; font-size: 21px; color: rgba(255,255,255,.88); font-variant-numeric: tabular-nums; }
   .times .sp { flex: 1; }
-  .times .ends { color: rgba(255,255,255,.6); margin-right: 28px; }
-  .hint { font-size: 16px; color: rgba(255,255,255,.45); margin-top: 12px; }
-  .osdtop { position: absolute; top: 0; left: 0; right: 0; padding: 44px 60px 0; text-align: right; transition: opacity .3s; }
-  .osdtop.hide { opacity: 0; }
-  .osdtop.empty { display: none; }
-  .nextbtn { display: inline-block; font-size: 22px; font-weight: 600; padding: 14px 28px; border-radius: 32px; color: #fff; cursor: pointer; }
-  .nextbtn.off { display: none; }
+  .times .bufi { color: #ffd60a; margin-right: 24px; font-size: 18px; }
+  .times .ends { margin-left: 18px; color: rgba(255,255,255,.55); }
+  .chips { display: flex; align-items: center; margin-top: 24px; }
+  .chips .sp { flex: 1; }
+  .chip { display: inline-flex; align-items: center; font-size: 19px; font-weight: 600; padding: 10px 20px; border-radius: 1000px;
+    margin-right: 12px; color: #fff; white-space: nowrap; cursor: pointer; }
+  .chip:empty, .chip.off { display: none; }
+  .chip .dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 10px; display: inline-block; }
+  .dot.g { background: #30d158; } .dot.y { background: #ffd60a; }
+  .chip b { font-weight: 600; color: rgba(255,255,255,.6); margin-right: 8px; }
+  .chips .keys { font-size: 17px; color: rgba(255,255,255,.42); }
   .center { position: absolute; top: 50%; left: 50%; margin: -64px 0 0 -170px; width: 340px; height: 128px; border-radius: 64px;
     display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700;
     opacity: 0; transition: opacity .2s, transform .2s; transform: scale(.92); pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -251,13 +261,14 @@
   <div class="spin" id="spin"></div>
   <div class="center" id="center"></div>
   <div class="next" id="next"><div class="s" id="nextHead"></div><div class="t" id="nextTitle"></div></div>
-  <div class="osdtop" id="osdTop"><div class="nextbtn off" id="nextBtn"></div></div>
   <div class="osd" id="osd">
+    <div class="kick" id="osdKick"></div>
     <div class="t" id="osdTitle"></div>
-    <div class="s" id="osdSub"></div>
-    <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div></div>
-    <div class="times"><span id="cur">0:00</span><span class="sp"></span><span id="bufInfo"></span><span class="sp"></span><span class="ends" id="ends"></span><span id="dur">0:00</span></div>
-    <div class="hint">OK — pause · ◀ ▶ — 10 s · ▲ ▼ — 1 min · CH ▲▼ — episodes · Green — audio · Yellow — subtitles · Back — exit</div>
+    <div class="d" id="osdDesc"></div>
+    <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div><div class="knob" id="knob"></div></div>
+    <div class="times"><span id="cur">0:00</span><span class="sp"></span><span class="bufi" id="bufInfo"></span><span id="dur">0:00</span><span class="ends" id="ends"></span></div>
+    <div class="chips"><span class="chip" id="chipAudio"></span><span class="chip" id="chipSubs"></span><span class="chip off" id="nextBtn"></span>
+      <span class="sp"></span><span class="keys">OK pause · ◀ ▶ 10 s · ▲ ▼ 1 min · Back exit</span></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -747,7 +758,7 @@
     show("home");
     var g = groups(), mine = homeTab === "home";
     var heroN = mine ? Math.min(HERO_N, recItems.length) : 0;   // the carousel: on Home only, under the bar
-    var html = '<header' + (heroN ? ' class="over"' : "") + '><nav>' +
+    var html = '<header><nav>' +
       '<div class="tab f' + (mine ? " on" : "") + '" tabindex="0" data-tab="home">Home</div>' +
       '<div class="tab f' + (mine ? "" : " on") + '" tabindex="0" data-tab="foryou">For you</div>' +
       '<div class="tab f srch" tabindex="0" data-search="1">' + LOUPE + "</div>" +
@@ -910,7 +921,7 @@
     var el = document.activeElement;
     if (!el || el === document.body || el === document.documentElement) { sc.scrollTop = top; return; }
     var r = el.getBoundingClientRect(), H = window.innerHeight;
-    if (r.top >= top + 140 && r.bottom <= top + H - 80) sc.scrollTop = top;
+    if (r.top >= top + 120 && r.bottom <= top + H - 80) sc.scrollTop = top;
   }
   function focusEl(el) {
     if (!el) return;
@@ -918,7 +929,7 @@
     var sc = scrollParent(el);
     if (sc) {
       var r = el.getBoundingClientRect(), H = window.innerHeight;
-      if (r.top < 140) sc.scrollTop += r.top - 140;     // clear of the floating bar
+      if (r.top < 120) sc.scrollTop += r.top - 120;
       else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
     }
     var fl = el.parentNode;
@@ -1073,9 +1084,21 @@
     var tr = it.audio_tracks[a];
     return "Audio " + (a + 1) + "/" + it.audio_tracks.length + " · " + (tr.name || tr.lang || "?");
   }
-  function subLine(it) {
-    return [it.series ? it.series + " · " + epLabel(it) : it.year, it.audio_tracks ? audioLabel(it) : ""].filter(Boolean).join(" · ") +
-      (it.description ? " — " + it.description : "");
+  // what plays, above the scrubber: "Series · S01E02" (or the year), the title, the description (shown when paused)
+  function osdInfo(it) {
+    $("osdKick").innerHTML = esc(it.series ? it.series + " · " + epLabel(it) : it.year || "");
+    $("osdTitle").innerHTML = esc(it.title);
+    $("osdDesc").innerHTML = esc(it.description || "");
+    updateChips();
+  }
+  // the chips say what the coloured keys switch and what is on now
+  function updateChips() {
+    var it = playing, a = $("chipAudio"), sb = $("chipSubs");
+    if (it && it.audio_tracks && it.audio_tracks.length > 1) {
+      var i = currentAudio(), tr = it.audio_tracks[i];
+      a.innerHTML = '<span class="dot g"></span><b>Audio</b>' + esc(tr.name || tr.lang || String(i + 1));
+    } else a.innerHTML = "";
+    sb.innerHTML = it && it.subtitles ? '<span class="dot y"></span><b>Subtitles</b>' + (subsOn ? "On" : "Off") : "";
   }
   function currentAudio() {
     if (!playing || !playing.audio_tracks) return null;
@@ -1096,7 +1119,7 @@
     v.src = mediaUrl(playing); v.load();
     if (!wasPaused) { var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {}); }
     center(audioLabel(playing));
-    $("osdSub").innerHTML = esc(subLine(playing));
+    updateChips();
   }
 
   function openPlayer(it, at) {
@@ -1114,8 +1137,7 @@
     show("player");
     playing = it;
     if (it.series) currentShow = it.series;
-    $("osdTitle").innerHTML = esc(it.title);
-    $("osdSub").innerHTML = esc(subLine(it));
+    osdInfo(it);
     updateNextBtn();
     hideNext();
     while (v.firstChild) v.removeChild(v.firstChild);
@@ -1230,8 +1252,8 @@
   }
   function updateNextBtn() {
     var n = nextEpisode(playing);
-    $("nextBtn").innerHTML = n ? "⏭ Next: " + esc(epLabel(n)) : "";
-    $("nextBtn").className = "nextbtn" + (n ? "" : " off");
+    $("nextBtn").innerHTML = n ? "<b>CH ▲</b>Next · " + esc(epLabel(n)) : "";
+    $("nextBtn").className = "chip" + (n ? "" : " off");
   }
   $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
   function hideNext() { if (nextTimer !== true) clearInterval(nextTimer); nextTimer = null; $("next").className = "next"; }
@@ -1257,13 +1279,11 @@
   }
 
   function showOsd(sticky) {
-    $("osd").className = "osd";
-    $("osdTop").className = "osdtop" + (nextEpisode(playing) ? "" : " empty");
+    $("osd").className = "osd" + (v.paused ? " paused" : "");
     clearTimeout(osdTimer);
     if (!sticky && !v.paused) osdTimer = setTimeout(function () {
       if (v.paused) return;
       $("osd").className = "osd hide";
-      $("osdTop").className = "osdtop hide" + (nextEpisode(playing) ? "" : " empty");
     }, 3500);
     updateOsd();
   }
@@ -1279,13 +1299,16 @@
     if (!isFinite(d) || !d) return;
     var t = pendingSeek != null ? pendingSeek : v.currentTime, br = bufferedAhead();
     $("pos").style.width = (t / d * 100) + "%";
+    $("knob").style.left = (t / d * 100) + "%";
     if (br) {
       $("buf").style.left = (br.start / d * 100) + "%";
       $("buf").style.width = ((br.end - br.start) / d * 100) + "%";
-      $("bufInfo").innerHTML = "buffer +" + fmt(br.end - v.currentTime);
+      // only worth a word when it runs low (a slow CDN): the bar shows it anyway
+      var ahead = br.end - v.currentTime;
+      $("bufInfo").innerHTML = ahead < 15 && br.end < d - 1 ? "buffer " + fmt(ahead) : "";
     } else { $("buf").style.width = "0"; $("bufInfo").innerHTML = ""; }
     $("cur").innerHTML = fmt(t);
-    $("dur").innerHTML = fmt(d);
+    $("dur").innerHTML = "−" + fmt(d - t);
     $("ends").innerHTML = "ends at " + clockText(Date.now() + (d - t) * 1000 / (v.playbackRate || 1));
   }
 
@@ -1347,7 +1370,7 @@
       else if (k === K.CHUP || k === K.NEXT || k === K.S_CHUP || k === K.S_NEXT) gotoEpisode(1);
       else if (k === K.CHDOWN || k === K.PREV || k === K.S_CHDOWN || k === K.S_PREV) gotoEpisode(-1);
       else if (k === K.YELLOW || k === K.RED) {
-        subsOn = !subsOn; applySubs();
+        subsOn = !subsOn; applySubs(); updateChips(); showOsd();
         center(playing && playing.subtitles ? (subsOn ? "Subtitles: on" : "Subtitles: off") : "No subtitles");
       }
       else handled = false;
