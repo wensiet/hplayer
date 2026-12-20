@@ -233,8 +233,8 @@
   .np-l { grid-column: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
   .np-l.wide { grid-column: 1 / 3; }
   .np-art { width: 52px; height: 52px; border-radius: 10px; background: var(--fill) center/cover; flex: none; box-shadow: 0 0 0 .5px rgba(255,255,255,.15), 0 4px 12px rgba(0,0,0,.35); }
-  .np-art.empty { display: flex; align-items: center; justify-content: center; color: var(--dim2); }
-  .np-art.empty svg { width: 24px; height: 24px; }
+  .np-art.blank { display: flex; align-items: center; justify-content: center; color: var(--dim2); }
+  .np-art.blank svg { width: 24px; height: 24px; }
   .np-l .tt { font-size: 13px; font-weight: 600; }
   .np-l .sub { font-size: 12px; }
   .np-m { grid-column: 2; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
@@ -343,6 +343,26 @@
   .frow.col > label { width: auto; margin-bottom: 6px; }
   .frow textarea { background: rgba(255,255,255,.06); border-radius: 9px; min-height: 66px; resize: vertical; }
   .sheet .ft { padding: 6px 0 0; display: flex; gap: 8px; align-items: center; }
+
+  /* Recommendations: what the TV shows, and what the taste is built from */
+  .rsec { margin: 26px 0 0; }
+  .rsec h2 { margin: 0 0 12px; font-size: 17px; font-weight: 700; letter-spacing: -.3px; display: flex; align-items: baseline; gap: 8px; }
+  .rsec h2 small { color: var(--dim); font-size: 12px; font-weight: 500; }
+  .rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 22px 16px; }
+  .rstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+  .rc { position: relative; min-width: 0; }
+  .rc .art { font-size: 30px; }
+  .rc .t { margin-top: 8px; font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc .s { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc .why { color: var(--text); opacity: .8; font-size: 11.5px; line-height: 1.35; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .rc .ai { position: absolute; top: 8px; left: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 1000px; color: #fff;
+    background: rgba(30,30,32,.6); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .rc .hide { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 9px; font-size: 11px; opacity: 0; transition: opacity .15s; }
+  .rc:hover .hide { opacity: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 6px 12px; border-radius: 1000px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); font-size: 12.5px; }
+  .chip small { color: var(--dim); margin-left: 6px; }
+  .chip.muted { color: var(--dim); }
 </style>
 </head>
 <body>
@@ -400,7 +420,7 @@
     <section class="view" id="v-recs">
       <div class="toolbar"><h1>Recommendations</h1><span class="sub" id="recsState">…</span><div class="sp"></div>
         <button class="acc" id="recsRun" title="Runs in the background: about 30 s with the AI pick. The rows on the TV change when it is done.">Recompute now</button></div>
-      <div class="scroll"><div class="card"><div class="hintbox" id="recsInfo">…</div></div></div>
+      <div class="scroll"><div class="card"><div class="hintbox" id="recsInfo">…</div></div><div id="recsBody"></div></div>
     </section>
 
     <!-- selecting: a bar above the mini player, as in Photos -->
@@ -1044,9 +1064,9 @@ async function pollTv() {
           <button data-c="next" title="Next episode">${ic('<path d="M5 5.5v13L15 12z"/><rect x="16.6" y="5" width="2.4" height="14" rx="1"/>', true)}</button></div>
           <div class="seekrow"><span>${fmt(p)}</span><div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div><span>−${fmt(d - p)}</span></div></div>`;
     } else if (online) {
-      html = `<div class="np-l wide"><span class="np-art empty">${TV}</span><div><div class="tt">Nothing is playing</div><div class="sub">The TV is on the library screen. Hover a poster and press ▶.</div></div></div>`;
+      html = `<div class="np-l wide"><span class="np-art blank">${TV}</span><div><div class="tt">Nothing is playing</div><div class="sub">The TV is on the library screen. Hover a poster and press ▶.</div></div></div>`;
     } else {
-      html = `<div class="np-l wide"><span class="np-art empty">${TV}</span><div><div class="tt">The TV is not connected</div><div class="sub">Open <code>${esc(window.__lanUrl || location.host)}</code> in the TV's browser, or open the player from here.</div></div></div>`;
+      html = `<div class="np-l wide"><span class="np-art blank">${TV}</span><div><div class="tt">The TV is not connected</div><div class="sub">Open <code>${esc(window.__lanUrl || location.host)}</code> in the TV's browser, or open the player from here.</div></div></div>`;
     }
     $("tvLaunch").hidden = !!(online && tv.view === "player" && tv.id);   // while it plays, the controls take its place
     $("tvStop").hidden = !$("tvLaunch").hidden;
@@ -1107,29 +1127,59 @@ function secs(sec) {
   if (sec < 5400) return `${Math.round(sec / 60)} min`;
   return `${(sec / 3600).toFixed(1)} h`;
 }
+function recCard(r, why) {
+  const meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
+  const sub = r.source === "unfinished" && r.next ? `Next ${ep({ season: r.next[0], episode: r.next[1] })} · ${r.left} left`
+    : r.because && r.because.length ? "because of " + r.because[0] : meta;
+  return `<div class="rc"><div class="art"${artStyle(r.poster)}>${r.poster ? "" : esc((r.title || "?")[0])}
+      ${r.source === "llm" ? '<span class="ai">✦ AI</span>' : ""}<button class="hide" data-rhide="${esc(r.key)}" title="Not interested: hide it on the TV too">Hide</button></div>
+    <div class="t" title="${esc(r.title)}">${esc(r.title)}</div><div class="s">${esc(sub)}</div>
+    ${why && r.why ? `<div class="why">${esc(r.why)}</div>` : ""}</div>`;
+}
 function renderRecs() {
   const d = recs;
   if (!d) return;
   const has = !!d.has_key, running = !!d.running;
-  $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : "idle";
+  $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : d.computed ? `computed ${secs(Date.now() / 1000 - d.computed)} ago` : "";
   const bits = [];
-  if (d.computed) bits.push(`${d.items.length} titles + ${(d.rows || []).length} rows, computed ${secs(Date.now() / 1000 - d.computed)} ago`);
-  else bits.push("not computed yet");
+  if (d.computed) bits.push(`${d.items.length} picks and ${(d.rows || []).length} rows on the TV, from ${d.history || 0} titles of watch history and what was watched here`);
+  else bits.push("Not computed yet");
   if (!has) bits.push("put a TMDB key in state/tmdb_key.txt and restart the server");
-  if (d.hidden) bits.push(`${d.hidden} not interested`);
-  if (d.watched) bits.push(`${d.watched} already watched`);
   const llm = d.llm;
   if (llm && llm.error) bits.push(`AI pick failed: ${llm.error}`);
-  else if (llm && llm.model) bits.push(`AI pick: ${llm.picked} picks + ${llm.own} of its own, ${llm.rows || 0} themes` +
-    (llm.row_own ? ` (+${llm.row_own} of its own)` : "") + `, ${llm.seconds} s` +
-    (llm.cost != null ? `, $${llm.cost.toFixed(3)}` : ""));
+  else if (llm && llm.model) bits.push(`AI (${llm.model.split("/").pop()}): ${llm.picked} picks, ${llm.own + (llm.row_own || 0)} titles of its own, ${llm.rows || 0} themes in ${llm.seconds} s` +
+    (llm.cost != null ? ` for $${llm.cost.toFixed(3)}` : ""));
   let html = esc(bits.join(" · "));
   if (d.error) html += `<div class="warn">⚠ ${esc(d.error)}</div>`;
   $("recsInfo").innerHTML = html;
   const b = $("recsRun");
   b.disabled = running || !has;
   b.textContent = running ? "Recomputing…" : "Recompute now";
+
+  let body = "";
+  const sec = (title, n, inner) => `<div class="rsec"><h2>${esc(title)}${n ? ` <small>${n}</small>` : ""}</h2>${inner}</div>`;
+  if (d.items.length) body += sec("You might like", d.items.length, `<div class="rgrid">${d.items.map((r) => recCard(r, true)).join("")}</div>`);
+  if ((d.unfinished || []).length) body += sec("Finish what you started", d.unfinished.length, `<div class="rstrip">${d.unfinished.map((r) => recCard(r)).join("")}</div>`);
+  for (const row of d.rows || []) if (row.items.length) body += sec(row.title, row.items.length, `<div class="rstrip">${row.items.map((r) => recCard(r)).join("")}</div>`);
+  const people = d.people || [];
+  if (people.length || (d.hidden_titles || []).length || (d.watched_titles || []).length) {
+    let taste = "";
+    if (people.length) taste += `<div class="hintbox" style="margin-bottom:8px">Favourite people: behind several of the titles you liked; their other works are suggested</div>
+      <div class="chips">${people.map((p) => `<span class="chip" title="${esc(p.titles.join(", "))}">${esc(p.name)}<small>${p.role === "maker" ? "director / creator" : "actor"} · ${p.titles.length}</small></span>`).join("")}</div>`;
+    if ((d.watched_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">Marked "Already watched" on the TV: they count as liked</div>
+      <div class="chips">${d.watched_titles.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>`;
+    if ((d.hidden_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">"Not interested": never suggested, and look-alikes sink a little</div>
+      <div class="chips">${d.hidden_titles.map((t) => `<span class="chip muted">${esc(t)}</span>`).join("")}</div>`;
+    body += sec("Your taste", "", `<div class="card">${taste}</div>`);
+  }
+  $("recsBody").innerHTML = body;
 }
+$("recsBody").addEventListener("click", async (e) => {
+  const h = e.target.closest("[data-rhide]");
+  if (!h) return;
+  try { await api("/api/recs/hide", { key: h.dataset.rhide }); toast("Hidden: it will not be suggested again"); await loadRecs(); }
+  catch (err) { toast("Failed: " + err.message, true); }
+});
 async function loadRecs() {
   try { recs = await api("/api/recs"); } catch { recs = null; }
   renderRecs();
