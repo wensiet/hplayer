@@ -766,10 +766,10 @@ class Grabber:
     def _fresh_url_once(self, src):
         size = lambda u: remote_size(u, None)
         try:
-            return playlist.mp4_url(src["embed"], src["data"], src["quality"], size)
+            return playlist.mp4_url(src["embed"], src["data"], src["quality"], size, src.get("cookie"))
         except (OSError, ValueError) as first:
             try:
-                pl = playlist.fetch(src["embed"], src.get("page"))
+                pl = playlist.fetch(src["embed"], src.get("page"), src.get("cookie"))
             except (OSError, ValueError):
                 raise first
             for s in pl.get("seasons", []):
@@ -778,7 +778,7 @@ class Grabber:
                         v = next((v for v in e["voices"] if v["title"] == src.get("voice")), None) or (e["voices"] or [None])[0]
                         if v:
                             src["data"] = v["data"]
-                            return playlist.mp4_url(src["embed"], v["data"], src["quality"], size)
+                            return playlist.mp4_url(src["embed"], v["data"], src["quality"], size, src.get("cookie"))
             raise first
 
     def swap_link(self, job):
