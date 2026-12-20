@@ -646,7 +646,7 @@ class Remote:
 REMOTE = Remote()
 
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
-TV_GET = ("/", "/index.html", "/tv", "/api/library", "/api/remote/poll", "/api/recs")
+TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
 TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched")   # feedback on the TV
 
@@ -929,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SERIES.storage(load_progress(), retention_protect()))
             if path == "/api/info":
                 return self._json({"inputs": INPUTS, "urls": ["http://%s:%d" % (ip, PORT) for ip in local_ips()]})
+            if path in ("/favicon.png", "/apple-touch-icon.png"):
+                return self._static(path[1:])
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             if path == "/api/library":
