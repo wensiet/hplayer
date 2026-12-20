@@ -661,7 +661,8 @@ def client_ok(addr, method, path):
     return path in TV_GET or path.startswith(TV_GET_PREFIX)
 
 def tv_open(path):
-    """Open this server's TV page in the TV's browser (tv.py: LG or Samsung)."""
+    """Open this server's TV page on the TV (tv.py: LG or Samsung): in our app when it is installed
+    there, else in the TV's browser."""
     import tv
     if not path.startswith("/"):
         path = "/" + path
@@ -677,7 +678,7 @@ def tv_open(path):
     m = re.match(r"/(?:\?[^#]*)?#play/([^@]+)", path)
     if not opened and m:   # the TV only brought its browser up: start the video once our page is there
         threading.Thread(target=play_when_online, args=(unquote(m.group(1)),), daemon=True).start()
-    return {"ok": True, "url": url, "tv": t.host, "power": power, "opened": opened}
+    return {"ok": True, "url": url, "tv": t.host, "power": power, "opened": opened, "app": t.in_app}
 
 
 def play_when_online(item_id, wait=30):
@@ -751,8 +752,8 @@ def tv_play(item_id):
 
 
 def tv_keep_front(url, wait=25):
-    """Right after waking up webOS puts its home screen over everything, the browser we just opened
-    included. Until the browser stays in front, open the page again (it is the same tab)."""
+    """Right after waking up webOS puts its home screen over everything, the browser or app we just
+    opened included. Until it stays in front, open the page again (the same tab, or the running app)."""
     import tv
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -765,7 +766,7 @@ def tv_keep_front(url, wait=25):
             print("hplayer: TV put its home screen over the player, opening it again")
             t.open_url(url)
         except Exception as e:
-            print("hplayer: could not bring the browser to front:", e)
+            print("hplayer: could not bring the player to front:", e)
         finally:
             t.close()
 
@@ -844,7 +845,8 @@ def tv_open_fullscreen(path):
     def after():
         if r.get("power") == "woke":
             tv_keep_front(r["url"])
-        tv_fullscreen(since)
+        if not r.get("app"):   # an app is fullscreen already, and a pointer click would only bring the pointer up
+            tv_fullscreen(since)
     threading.Thread(target=after, daemon=True).start()
     return r
 
@@ -1383,9 +1385,29 @@ def retention_protect():
     return out
 
 
+def devmode_extend():
+    """Keep the LG Developer Mode on: it switches itself off 50 h after the last extension, and our
+    webOS app goes with it. Only once the app was installed from here (the key is in state/)."""
+    import tv
+    if not os.path.exists(tv.DEV_KEY):
+        return False
+    conf = tv.load_conf()
+    if conf.get("kind") != "lg" or not tv.reachable(conf.get("ip"), tv.DEV_PORT, timeout=2):
+        return False   # TV off: try again next hour
+    print("hplayer: Developer Mode session extended:", tv.extend_devmode(conf["ip"])[:200])
+    return True
+
+
 def retention_loop():
     time.sleep(60)
+    devmode_at = 0.0
     while True:
+        if time.time() - devmode_at > 24 * 3600:
+            try:
+                if devmode_extend():
+                    devmode_at = time.time()
+            except Exception as e:
+                print("hplayer: Developer Mode extension failed:", e)
         try:
             SERIES.cleanup(load_progress(), retention_protect())
         except Exception as e:   # never let it kill the server

@@ -41,7 +41,7 @@ Do not record: implementation details that are visible in the code anyway, debug
 
 ## Controlling the TV
 
-- Do not press remote buttons (`tv.py button`) blindly. First check that the browser is on the screen (`getForegroundAppInfo` = `com.webos.app.browser`). On webOS screens OK accepts any dialog: once a firmware update was confirmed this way by accident.
+- Do not press remote buttons (`tv.py button`) blindly. First check that the browser or the hplayer app is on the screen (`getForegroundAppInfo` = `com.webos.app.browser` or `com.hplayer.app`). On webOS screens OK accepts any dialog: once a firmware update was confirmed this way by accident.
 - Do things that change the TV's state (turning it on, opening pages, button presses) only when the user asked for them or knows about them. If they are watching, warn them that playback will be interrupted.
 
 ## Verification

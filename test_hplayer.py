@@ -1,6 +1,9 @@
 """python3 test_hplayer.py"""
+import io
 import json
 import os
+import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -10,6 +13,9 @@ import playlist
 import series
 import server
 import tv
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tv-app", "webos"))
+import build_ipk
 
 
 class ClientOk(unittest.TestCase):
@@ -154,6 +160,88 @@ class SeriesVoice(unittest.TestCase):
 
     def test_voice_gone_falls_back(self):
         self.assertEqual(self.eps("Renamed"), [(1, "Voice A"), (2, "Voice A"), (3, "Voice B")])
+
+
+class WebOSApp(unittest.TestCase):
+    """The LG app: an IPK that opkg on the TV reads, and the server choosing it over the browser."""
+
+    def members(self, ipk):
+        self.assertTrue(ipk.startswith(b"!<arch>\n"))
+        out, i = {}, 8
+        while i < len(ipk):
+            head = ipk[i:i + 60]
+            self.assertEqual(head[58:60], b"`\n")
+            name, size = head[:16].decode().strip(), int(head[48:58])
+            out[name] = ipk[i + 60:i + 60 + size]
+            i += 60 + size + size % 2
+        return out
+
+    def test_ipk_layout(self):
+        ipk = self.members(build_ipk.build("http://192.168.1.10:8080/"))
+        self.assertEqual(list(ipk), ["debian-binary", "control.tar.gz", "data.tar.gz"])
+        self.assertEqual(ipk["debian-binary"], b"2.0\n")
+        with tarfile.open(fileobj=io.BytesIO(ipk["control.tar.gz"])) as t:
+            control = t.extractfile("./control").read().decode()
+        fields = dict(line.split(": ", 1) for line in control.strip().split("\n"))
+        self.assertEqual((fields["Package"], fields["Architecture"]), (tv.LG_APP, "all"))
+        for f in ("Version", "Section", "Priority", "Installed-Size", "Maintainer", "Description"):
+            self.assertTrue(fields.get(f), f)
+        with tarfile.open(fileobj=io.BytesIO(ipk["data.tar.gz"])) as t:
+            app = "./usr/palm/applications/%s/" % tv.LG_APP
+            info = json.load(t.extractfile(app + "appinfo.json"))
+            page = t.extractfile(app + "index.html").read().decode()
+            for n in ("icon.png", "largeIcon.png"):
+                self.assertTrue(t.extractfile(app + n).read().startswith(b"\x89PNG"))
+            pkg = json.load(t.extractfile("./usr/palm/packages/%s/packageinfo.json" % tv.LG_APP))
+            self.assertTrue(all(m.uid == 0 and m.gid == 0 for m in t.getmembers()))
+        self.assertEqual((info["id"], info["type"], info["main"]), (tv.LG_APP, "web", "index.html"))
+        self.assertTrue(info["disableBackHistoryAPI"])   # Back goes to the page, which does history.back itself
+        self.assertEqual((pkg["id"], pkg["app"]), (tv.LG_APP, tv.LG_APP))
+        self.assertIn('content="http://192.168.1.10:8080/"', page)
+        self.assertNotIn("HPLAYER_URL", page)
+
+    def lg(self, apps, foreground="x"):
+        t = tv.LG("192.168.1.30")
+        calls = []
+        def request(uri, payload=None):
+            calls.append((uri, payload))
+            if uri.endswith("listLaunchPoints"):
+                return {"launchPoints": [{"id": a} for a in apps]}
+            if uri.endswith("getForegroundAppInfo"):
+                return {"appId": foreground}
+            return {}
+        t.request = request
+        return t, calls
+
+    def test_open_url_prefers_the_app(self):
+        t, calls = self.lg([tv.LG_BROWSER, tv.LG_APP])
+        self.assertTrue(t.open_url("http://m:8080/#play/x"))
+        self.assertTrue(t.in_app)
+        self.assertEqual(calls[-1], ("ssap://system.launcher/launch", {"id": tv.LG_APP, "params": {"url": "http://m:8080/#play/x"}}))
+
+    def test_open_url_falls_back_to_the_browser(self):
+        t, calls = self.lg([tv.LG_BROWSER])
+        self.assertTrue(t.open_url("http://m:8080/"))
+        self.assertFalse(t.in_app)
+        self.assertEqual(calls[-1], ("ssap://system.launcher/open", {"target": "http://m:8080/"}))
+
+    def test_app_in_front_counts_as_ours(self):
+        for app, ours in ((tv.LG_APP, True), (tv.LG_BROWSER, True), ("com.webos.app.home", False)):
+            t, _ = self.lg([], foreground=app)
+            self.assertEqual(t.browser_in_front(), ours, app)
+
+    def test_no_fullscreen_click_in_the_app(self):
+        for in_app in (True, False):
+            fake = mock.Mock(in_app=in_app, host="192.168.1.30", ws=object())
+            fake.power_on.return_value = "on"
+            fake.open_url.return_value = True
+            with mock.patch.object(tv, "find", return_value=fake), \
+                 mock.patch.object(server, "tv_fullscreen") as fs, \
+                 mock.patch.object(server.threading, "Thread", side_effect=lambda target, **kw: mock.Mock(start=target)):
+                r = server.tv_open_fullscreen("/")
+            self.assertEqual(r["app"], in_app)
+            self.assertEqual(fs.called, not in_app)
+
 
 if __name__ == "__main__":
     unittest.main()

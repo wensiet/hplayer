@@ -9,3 +9,4 @@ tv-app/hplayer.wgt
 tv-app/.build/
 local_sources/
 mac-app/build.noindex/
+tv-app/webos/*.ipk

@@ -73,6 +73,7 @@ Nothing gets installed, everything lives in this folder:
     ./hplayer tv          # open the player in the TV browser (LG or Samsung)
     ./hplayer tv pair     # once: pair the TV (confirm with the remote), key in state/tv.json
     ./hplayer tv on       # turn on the TV over the network (Wake-on-LAN) or turn a switched-off screen back on
+    ./hplayer tv install-app [passphrase]   # LG: install the hplayer app (Developer Mode, see below)
     python3 tv.py button HOME   # press a remote button (HOME, BACK, ENTER, UP, BLUE, ...)
 
 While the server is running, the Mac does not go to sleep (`caffeinate -i`). The port is set with `HPLAYER_PORT`, the folder with `HPLAYER_INPUTS`. If you open the server by a name like `nas.home.arpa`, add it to `HPLAYER_HOSTS` (comma-separated), otherwise you get a 403.
@@ -84,6 +85,13 @@ The TV is found on the network automatically (SSDP). The terminal needs the "Loc
 If the TV has changed its IP, delete `state/tv.json`.
 
 **The Rakuten TV button on the remote opens hplayer** at the episode where you stopped (while the server is running). Another app: `HPLAYER_TV_BUTTON_APP=<id>`, to turn it off: `HPLAYER_TV_BUTTON_APP=`.
+
+**LG: the hplayer app (recommended).** In the LG browser the remote's arrows move a pointer instead of the focus. The app fixes that: arrows and OK work as in any TV app, no browser bar. It is installed through LG's Developer Mode (needs a person with the remote, once):
+
+1. Create a free account at developer.lge.com. On the TV, install the **Developer Mode** app from the LG Content Store, open it, sign in, turn **Dev Mode Status** on (the TV restarts), open it again and turn **Key Server** on. Note the passphrase it shows.
+2. `./hplayer tv install-app <passphrase>`: builds the app for this Mac's address and installs it. The TV's key is saved to `state/webos_rsa`, so later reinstalls need no passphrase: `./hplayer tv install-app`.
+
+From then on `./hplayer tv`, "▶ On TV" and the Rakuten button open the app instead of the browser. Developer Mode switches itself off after 50 h unless extended: the running server extends it once a day (by hand: `python3 tv.py devmode`). Reinstall when the Mac's IP or the port changes.
 
 **Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). The TV's MAC address is remembered on the first connection, while the TV is on.
 
