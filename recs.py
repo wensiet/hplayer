@@ -41,6 +41,8 @@ REFRESH = 24 * 3600
 LIST_TTL = 7 * 24 * 3600 # TMDB neighbour lists change slowly: reuse them for a week
 EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 22 episodes watched
 ROW = 18                 # recommendations shown (plus the LLM's own titles mixed in)
+UNFINISHED = 10          # "finish what you started": series from the history with episodes left
+UNFINISHED_MIN = 3       # watched at least this many episodes: fewer is a taste, not a start
 SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
 EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
@@ -224,7 +226,7 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
             weight = (0.3 + 0.7 * min(1.0, g["watched"])) * decay
         if weight:
             out.append({"key": g["key"], "title": g["title"], "year": g["year"], "media": g["media"],
-                        "weight": round(weight, 4), "last": g["last"]})
+                        "weight": round(weight, 4), "last": g["last"], "lib": True})
     seen = {s["key"]: s for s in out}
     for h in history or []:
         days = (now - h["at"]) / 86400.0
@@ -240,7 +242,13 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
         rated = h.get("rating") is not None
         s = {"key": key, "title": h["title"], "year": h.get("year"), "media": h["media"],
              "weight": round(weight, 4), "last": h["at"], "original": h.get("original"), "rated": rated}
+        if h["media"] == "tv" and h.get("season") and h.get("episode") is not None:
+            s["pos"] = [h["season"], h["episode"]]     # where the viewer stopped: "finish what you started"
+        if rated:
+            s["rating"] = h["rating"]
         old = seen.get(key)
+        if old is not None and s.get("pos") and not old.get("pos"):
+            old["pos"] = s["pos"]
         if old is None:
             seen[key] = s
             out.append(s)
@@ -482,6 +490,69 @@ def verify_extras(api, extras, seeds, hidden, have_ids, taken):
     return out
 
 
+def aired(details):
+    """{season: episodes aired} from TMDB /tv/{id} details (specials, season 0, left out)."""
+    last = details.get("last_episode_to_air") or {}
+    ls, le = last.get("season_number") or 0, last.get("episode_number") or 0
+    out = {}
+    for se in details.get("seasons") or []:
+        n = se.get("season_number") or 0
+        if n < 1 or (ls and n > ls):
+            continue
+        out[n] = le if n == ls else (se.get("episode_count") or 0)
+    return out
+
+
+def left_after(pos, counts):
+    """(next (season, episode), left in that season, left in all) after `pos`, or None if all is watched."""
+    season, ep = pos
+    if season not in counts and counts and season > max(counts):
+        return None
+    left_season = max(0, counts.get(season, 0) - ep)
+    later = sum(n for s, n in counts.items() if s > season)
+    if left_season + later <= 0:
+        return None
+    nxt = (season, ep + 1) if left_season else (min(s for s in counts if s > season and counts[s]), 1)
+    return nxt, left_season, left_season + later
+
+
+def unfinished(api, seeds, cache, hidden, marked, library=()):
+    """Series from the watch history that were watched for a while and have episodes left after where
+    the viewer stopped. Not series in the library (`library`: normalised names), watched or not: they
+    have their own "Continue" row, and their history position is older than what was watched here."""
+    out = []
+    for s in seeds:
+        m = s.get("match")
+        if s["media"] != "tv" or not s.get("pos") or not m or s.get("lib") or s["weight"] <= 0:
+            continue
+        if _norm(s["title"]) in library:
+            continue
+        if s.get("rating") is not None and s["rating"] < RATING_NEUTRAL:
+            continue                       # rated low: not a series to come back to
+        season, ep = s["pos"]
+        if (season - 1) * EPISODES_PER_SEASON + ep < UNFINISHED_MIN:
+            continue
+        key = "tv:%d" % m["id"]
+        if key in hidden or key in marked:
+            continue
+        ck = key + ":details"
+        det = cache.get(ck)
+        if not det or time.time() - det.get("at", 0) > LIST_TTL:
+            d = api.get("/tv/%d" % m["id"])
+            det = {"at": time.time(), "counts": {str(k): v for k, v in aired(d).items()},
+                   "raw": dict(_trim([d])[0], genre_ids=[g["id"] for g in d.get("genres") or []])}
+            cache[ck] = det
+        got = left_after((season, ep), {int(k): v for k, v in det["counts"].items()})
+        if not got:
+            continue
+        (ns, ne), left_season, left = got
+        out.append({"key": key, "media": "tv", "id": m["id"], "raw": det["raw"], "because": {}, "score": s["weight"],
+                    "genres": det["raw"].get("genre_ids") or [], "source": "unfinished",
+                    "next": [ns, ne], "left": left, "left_season": left_season, "stopped": [season, ep]})
+    out.sort(key=lambda c: -c["score"])
+    return out[:UNFINISHED]
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
@@ -494,7 +565,8 @@ def present(c):
             "thumb": IMG + "w780" + r["backdrop_path"] if r.get("backdrop_path") else
                      (IMG + "w342" + r["poster_path"] if r.get("poster_path") else None),
             "because": because, "why": c.get("why") or "", "source": c.get("source") or "engine",
-            "score": round(c["score"], 4)}
+            "score": round(c["score"], 4),
+            **{k: c[k] for k in ("next", "left", "left_season", "stopped") if k in c}}
 
 
 # ------------------------------------------------------------------ engine
@@ -533,7 +605,8 @@ class Recs:
     def status(self):
         with self.lock:
             self._load()
-            return {"items": self.data["items"], "computed": self.data["computed"], "error": self.data.get("error"),
+            return {"items": self.data["items"], "unfinished": self.data.get("unfinished") or [],
+                    "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
                     "watched": len(self.data.get("watched") or {})}
@@ -571,23 +644,33 @@ class Recs:
     def hide(self, key):
         with self.lock:
             self._load()
-            it = next((i for i in self.data["items"] if i["key"] == key), None)
+            it = self._find(key)
             self.data["hidden"][key] = {"title": it["title"] if it else None, "genres": it["genres"] if it else [],
                                         "at": time.time()}
-            self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
+            self._drop(key)
             self._save()
+
+    def _find(self, key):
+        return next((i for lst in self._lists() for i in lst if i["key"] == key), None)
+
+    def _lists(self):
+        return [self.data.get("items") or [], self.data.get("unfinished") or []]
+
+    def _drop(self, key):
+        self.data["items"] = [i for i in self.data.get("items") or [] if i["key"] != key]
+        self.data["unfinished"] = [i for i in self.data.get("unfinished") or [] if i["key"] != key]
 
     def watched(self, key):
         """Already watched: out of the row now, and a positive seed on the next recompute. Not "hidden":
         the viewer liked it, so its look-alikes should not sink."""
         with self.lock:
             self._load()
-            it = next((i for i in self.data["items"] if i["key"] == key), None)
+            it = self._find(key)
             if not it:
                 return False
             self.data["watched"][key] = {"title": it.get("title"), "year": it.get("year"), "media": it.get("media"),
                                          "tmdb": it.get("tmdb"), "genres": it.get("genres") or [], "at": time.time()}
-            self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
+            self._drop(key)
             self._save()
         return True
 
@@ -700,15 +783,18 @@ class Recs:
             trending = api.get("/trending/all/week").get("results") or []
         have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds if s.get("match")}
         have |= set(marked)                    # "already watched" never comes back in the row
+        library = {_norm(it["series"]) for it in items if it.get("series")}
+        unf = unfinished(api, seeds, cache, hidden, marked, library)
         cands = score(seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
         picked, llm_info = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have)
         matches = {k: v for k, v in matches.items() if k in live}
         live_ids = {"%s:%d" % (v["media"], v["id"]) for v in matches.values() if v}
-        cache = {k: v for k, v in cache.items() if k in live_ids}
+        cache = {k: v for k, v in cache.items() if k in live_ids or k.split(":details")[0] in live_ids}
         with self.lock:
-            self.data.update(items=[present(c) for c in picked], matches=matches, lists=cache,
+            self.data.update(items=[present(c) for c in picked], unfinished=[present(c) for c in unf],
+                             matches=matches, lists=cache,
                              computed=time.time(), error=None, llm=llm_info)
             self._save()
         print("hplayer: recommendations: %d from %d seeds, %d TMDB calls" % (len(picked), len(seeds), api.calls))

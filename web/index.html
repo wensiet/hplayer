@@ -290,15 +290,16 @@
   }
 
   // ---------------------------------------------------------------- recommendations (recs.py)
-  var recItems = [], recsAt = 0;
+  var recItems = [], recUnfinished = [], recsAt = 0;
   function loadRecs() {
     if (Date.now() - recsAt < 600000) return;
     recsAt = Date.now();
     xhr("GET", "/api/recs", null, function (err, data) {
       if (err || !data) return;
-      var had = recItems.length;
+      var had = recItems.length + recUnfinished.length;
       recItems = data.items || [];
-      if (view === "home" && (had || recItems.length)) { renderHome(); }
+      recUnfinished = data.unfinished || [];
+      if (view === "home" && (had || recItems.length || recUnfinished.length)) { renderHome(); }
     });
   }
   // ---------------------------------------------------------------- recommendation carousel
@@ -331,8 +332,18 @@
     clearInterval(heroTimer);
     heroTimer = setInterval(function () { if (view === "home") heroStep(1); }, 8000);
   }
-  function recByKey(k) { for (var i = 0; i < recItems.length; i++) if (recItems[i].key === k) return recItems[i]; return null; }
+  function recByKey(k) {
+    var all = recItems.concat(recUnfinished);
+    for (var i = 0; i < all.length; i++) if (all[i].key === k) return all[i];
+    return null;
+  }
+  // "finish what you started": where the viewer stopped and what is left
+  function leftText(r) {
+    if (!r.next) return "";
+    return "Next: " + epLabel({ season: r.next[0], episode: r.next[1] }) + " · " + r.left + (r.left === 1 ? " episode" : " episodes") + " left";
+  }
   function recSub(r) {
+    if (r.source === "unfinished") return leftText(r);
     if (r.source === "llm") return [r.year, "✦ AI pick"].filter(Boolean).join(" · ");
     return [r.year, r.because && r.because.length ? "because of " + r.because[0] : (r.media === "tv" ? "series" : "film")].filter(Boolean).join(" · ");
   }
@@ -349,14 +360,18 @@
     show("rec");
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
     var meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) + " (" + r.votes + ")" : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
-    $("recBody").innerHTML = '<div class="k">' + (r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" : "You might like") + '</div><h1>' + esc(r.title) + "</h1>" +
+    var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" : "You might like";
+    var stopped = r.stopped ? "You stopped after " + epLabel({ season: r.stopped[0], episode: r.stopped[1] }) + ". " +
+      leftText(r) + (r.left_season && r.left_season !== r.left ? " (" + r.left_season + " in this season)" : "") : "";
+    $("recBody").innerHTML = '<div class="k">' + label + '</div><h1>' + esc(r.title) + "</h1>" +
       (r.original_title && r.original_title !== r.title ? '<div class="o">' + esc(r.original_title) + "</div>" : "") +
       '<div class="m">' + esc(meta) + "</div>" +
       (r.overview ? '<div class="d">' + esc(r.overview) + "</div>" : "") +
+      (stopped ? '<div class="why2">' + esc(stopped) + "</div>" : "") +
       (r.why ? '<div class="why2">' + esc(r.why) + "</div>" : "") +
       (r.because && r.because.length ? '<div class="why">Because you watched: ' + esc(r.because.join(", ")) + "</div>" : "") +
       '<div class="btns"><div class="btn f" tabindex="0" data-back="1">Back</div>' +
-      '<div class="btn f" tabindex="0" data-watched="' + esc(r.key) + '">Already watched</div>' +
+      '<div class="btn f" tabindex="0" data-watched="' + esc(r.key) + '">' + (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
       '<div class="btn f" tabindex="0" data-hide="' + esc(r.key) + '">Not interested</div></div>' +
       '<div class="soon">Find and watch from a site: coming soon</div>';
     focusEl(focusables()[0]);
@@ -365,6 +380,9 @@
     var keep = [];
     for (var i = 0; i < recItems.length; i++) if (recItems[i].key !== k) keep.push(recItems[i]);
     recItems = keep;
+    keep = [];
+    for (i = 0; i < recUnfinished.length; i++) if (recUnfinished[i].key !== k) keep.push(recUnfinished[i]);
+    recUnfinished = keep;
     if (heroIdx >= heroCount()) heroIdx = 0;
     toast(msg);
     back();
@@ -402,6 +420,11 @@
         var c = cont[i];
         html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") + fmt(c.progress.position) + " / " + fmt(c.progress.duration) });
       }
+      html += "</div>";
+    }
+    if (recUnfinished.length) {             // series from the history with episodes left
+      html += "<h2>Finish what you started</h2><div class=\"row\">";
+      for (i = 0; i < recUnfinished.length; i++) html += recCard(recUnfinished[i]);
       html += "</div>";
     }
     if (recItems.length > heroN) {          // the carousel shows the best ones, the row the rest
