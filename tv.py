@@ -250,8 +250,9 @@ class TV:
         return []
 
     def _screen(self):
-        """Called on a TV that answers: "on", "screen" (the screen was dark, lit now) or "standby"
-        (answers, but has to be woken like a TV that is off)."""
+        """Called on a TV that answers: "on", "screen" (the screen was dark, lit now), "saver" (dark, and
+        only a key press lights it: see wake_screen()) or "standby" (answers, but has to be woken like a TV
+        that is off)."""
         return "on"
 
     def power_on(self, wait=30):
@@ -389,8 +390,11 @@ class LG(TV):
         except RuntimeError:
             state = "Active"
         if state in ("Screen Off", "Screen Saver"):
-            self.request("ssap://com.webos.service.tvpower/power/turnOnScreen", {"standbyMode": "active"})
-            return "screen"
+            try:
+                self.request("ssap://com.webos.service.tvpower/power/turnOnScreen", {"standbyMode": "active"})
+                return "screen"
+            except RuntimeError:   # 401 on a screensaver turned power saving ("press any button"): a key wakes it
+                return "saver"
         return "on" if state == "Active" else "standby"   # "Active Standby" etc.
 
     def app_installed(self, app=LG_APP):
@@ -775,7 +779,12 @@ def main(argv):
         tv = find(argv[1] if cmd == "pair" and len(argv) > 1 else None)
         if cmd == "on":
             try:
-                print({"on": "already on", "woke": "woke up", "screen": "screen turned on"}[tv.power_on()])
+                state = tv.power_on()
+                if state == "saver" and "button" in tv.features:
+                    tv.button("BLUE")   # by hand, the user asked for it: the screen only lights on a key
+                print({"on": "already on", "woke": "woke up", "screen": "screen turned on",
+                       "saver": "screen turned on (a key press)" if "button" in tv.features else
+                       "the screen is dark and lights on a key press only"}[state])
             finally:
                 tv.close()
             return 0

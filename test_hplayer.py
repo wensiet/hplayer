@@ -252,6 +252,15 @@ class WebOSApp(unittest.TestCase):
             t, _ = self.lg([], foreground=app)
             self.assertEqual(t.browser_in_front(), ours, app)
 
+    def test_screensaver_that_refuses_to_light_is_saver(self):
+        t, calls = self.lg([])
+        def request(uri, payload=None):
+            if uri.endswith("getPowerState"):
+                return {"state": "Screen Saver"}
+            raise RuntimeError("401 insufficient permissions")
+        t.request = request
+        self.assertEqual(t._screen(), "saver")
+
     def test_no_fullscreen_click_in_the_app(self):
         for in_app in (True, False):
             fake = mock.Mock(in_app=in_app, host="192.168.1.30", ws=object())

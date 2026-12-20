@@ -678,10 +678,33 @@ def tv_open(path):
         opened = t.open_url(url)
     finally:
         t.close()
+    if power == "saver":   # the screen lights on a key press only: once our page is in front
+        threading.Thread(target=tv_wake_screen, daemon=True).start()
     m = re.match(r"/(?:\?[^#]*)?#play/([^@]+)", path)
     if not opened and m:   # the TV only brought its browser up: start the video once our page is there
         threading.Thread(target=play_when_online, args=(unquote(m.group(1)),), daemon=True).start()
     return {"ok": True, "url": url, "tv": t.host, "power": power, "opened": opened, "app": t.in_app}
+
+
+def tv_wake_screen(wait=15):
+    """The TV dimmed into power saving ("press any button to turn on the screen") and refuses to light
+    the screen over the network: press BLUE, a key nothing on our page uses, once the browser or our app
+    is in front (never blind, see tv.py button())."""
+    import tv
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        time.sleep(1.5)
+        t = tv.find()
+        try:
+            t.connect(pair_wait=5)
+            if "button" in t.features and t.browser_in_front():
+                t.button("BLUE")
+                return True
+        except Exception as e:
+            print("hplayer: could not wake the TV screen:", e)
+        finally:
+            t.close()
+    return False
 
 
 def play_when_online(item_id, wait=30):
