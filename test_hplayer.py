@@ -206,6 +206,19 @@ class OriginalTrack(unittest.TestCase):
         self.assertEqual(server.original_track(self.TRACKS, "English (Original)"), 1)
         self.assertEqual(server.original_track(self.TRACKS, "Оригинал"), 1)
 
+    def test_the_server_serves_it_without_being_asked(self):
+        # the TV started the episode before it was downloaded: it knows no tracks and asks without ?a=
+        tracks = [{"type": "vide"}, {"type": "soun", "lang": "rus", "enabled": True}, {"type": "soun", "lang": "eng"}]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "mp4_tracks", return_value=tracks):
+            path = os.path.join(d, "Show.S15E01.mp4")
+            open(path, "wb").close()
+            with open(os.path.join(d, "Show.S15E01.json"), "w") as f:
+                json.dump({"series": "Show", "voice": "English (Original)"}, f)
+            self.assertEqual(server.default_audio(path), 1)
+            with open(os.path.join(d, "Show.S15E01.json"), "w") as f:
+                json.dump({"series": "Show", "voice": "English (Original)", "audio": 0}, f)
+            self.assertEqual(server.default_audio(path), 0)          # chosen in the admin page: it wins
+
     def test_a_dub_keeps_the_file_default(self):
         self.assertIsNone(server.original_track(self.TRACKS, "HDrezka Studio (Проф. многоголосый)"))
         self.assertIsNone(server.original_track(self.TRACKS, None))
