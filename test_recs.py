@@ -281,6 +281,22 @@ class RecsTest(unittest.TestCase):
         out = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=broken)
         self.assertEqual(out[0]["title"], "Футурама")                   # the engine's own row
 
+    def test_remember_deleted(self):
+        r = recs.Recs(self.dir)
+        r.remember([{"title": "Удалённый сериал", "year": 2020, "media": "tv", "episodes": 8, "at": NOW},
+                    {"title": "Удалённый фильм", "year": 2011, "media": "movie", "episodes": None, "at": NOW}])
+        r.remember([{"title": "Удалённый сериал", "year": 2020, "media": "tv", "episodes": 3, "at": NOW}])  # fewer: kept 8
+        hist = {h["title"]: h for h in r.data["kept"]}
+        self.assertEqual(len(r.data["kept"]), 2)
+        self.assertEqual(hist["Удалённый сериал"]["episodes"], 8)
+        r.import_history([])                                                              # an import does not wipe it
+        self.assertEqual(len(r.data["kept"]), 2)
+        seeds = {x["title"]: x for x in recs.seeds_from([], {}, now=NOW, history=r.data["kept"])}
+        self.assertAlmostEqual(seeds["Удалённый сериал"]["weight"], 3.17, places=2)     # log2(1 + 8)
+        self.assertGreater(seeds["Удалённый фильм"]["weight"], 0)
+        again = recs.Recs(self.dir)                                                       # survives a restart
+        self.assertEqual(len(again.data["kept"]), 2)
+
     def test_no_key(self):
         os.environ.pop("TMDB_API_KEY", None)
         with self.assertRaises(recs.NoKey):

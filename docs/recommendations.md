@@ -53,6 +53,10 @@ The engine shortlists 60 candidates (same film quota and variety). The model see
 
 **All files go in one command**, because an import replaces the one before it: importing a second source alone would drop the first. The command works while the server runs: the server re-reads the state file when another process has changed it (it used to save its older copy over the import).
 
+## Deleting keeps the taste
+
+Deleting a video or a series in the admin page deletes its progress too, and with it the fact that it was watched: the engine forgot it and could even suggest it again. So before deleting, the server writes what was watched into the recommendations' kept list (`remember_watched`; stored apart from the imported history, because an import replaces that whole): a series with the number of episodes watched in the library (episodes partly watched count partly), a film if watched at least halfway. If the history already has the title, the bigger count wins. Retention (automatic deletion of watched episodes) is not affected: it deletes files but keeps progress.
+
 ## Load
 
 Recomputed at most once a day, in the background, when the TV opens the home screen. TMDB neighbour lists are cached for a week (trimmed to the fields used). Live on 125 titles: the first run made 250 TMDB calls and took ~80 s in the background; a repeat run 0 calls and 0.2 s (plus ~14 s for the LLM, once a day). Otherwise the engine costs nothing.
