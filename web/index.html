@@ -17,7 +17,7 @@
   /* the glass, from Apple's iOS 27 UI kit (Materials, "Liquid Glass - Regular", dark): a dark #1a1a1a fill over a
      blur, a hairline #a6a6a6 rim a little brighter on the sides, a soft drop shadow, darker top and bottom edges.
      Sizes scaled ~1.6x from the kit's points to the TV's 1920 px. */
-  .glass, .hero .txt, .findbox, .kb, .next, .center, .toast {
+  .glass, .findbox, .kb, .next, .center, .toast {
     background-color: rgba(26,26,26,.62);
     -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
     box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55),
@@ -28,7 +28,7 @@
     -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
     box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.5), 0 13px 24px rgba(0,0,0,.18); }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .glass, .hero .txt, .findbox, .kb, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
+    .glass, .findbox, .kb, .next, .center, .toast { background-color: rgba(26,26,26,.94); }
     header nav, .btn, .sfield, .chip { background-color: rgba(60,60,60,.94); }
   }
 
@@ -56,17 +56,21 @@
   .tab.srch span { margin-left: 10px; }
   .brand { font-size: 28px; font-weight: 700; letter-spacing: .3px; color: #f2b84b; text-shadow: 0 1px 10px rgba(0,0,0,.45); }
 
-  /* the carousel: one big rounded card under the bar, its text on a glass panel in the lower left */
+  /* the carousel: one big rounded card under the bar with a Liquid Glass rim (the kit's hairline #a6a6a6, brighter
+     on the sides, a lit inner top edge), a dark fill from the left fading into the picture, the text right on it */
   .hero { position: relative; height: 560px; margin: 0 0 10px; border-radius: 34px; background: #111 center / cover no-repeat;
-    outline: none; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 18px 50px rgba(0,0,0,.45); transition: box-shadow .16s; }
-  .hero:focus, .hero.focus { box-shadow: 0 0 0 5px #fff, 0 24px 60px rgba(0,0,0,.6); }
+    outline: none; overflow: hidden; transition: box-shadow .16s;
+    box-shadow: 2px 0 0 -1px #a6a6a6, -2px 0 0 -1px #a6a6a6, 0 0 0 1px rgba(166,166,166,.55), 0 18px 60px rgba(0,0,0,.5); }
+  .hero:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 34px; pointer-events: none;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.38), inset 0 0 0 1px rgba(255,255,255,.14), inset 0 -40px 40px -40px rgba(0,0,0,.6); }
+  .hero:focus, .hero.focus { box-shadow: 0 0 0 5px #fff, 0 24px 70px rgba(0,0,0,.6); }
   .hero .shade { position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-    background: linear-gradient(to right, rgba(8,9,12,.45), rgba(8,9,12,0) 55%), linear-gradient(to top, rgba(8,9,12,.55), rgba(8,9,12,0) 45%); }
-  .hero .txt { position: absolute; left: 40px; bottom: 40px; width: 760px; padding: 28px 34px 30px; border-radius: 28px; }
-  .hero .k { font-size: 17px; color: rgba(255,255,255,.75); letter-spacing: 1.5px; text-transform: uppercase; font-weight: 600; }
-  .hero h1 { font-size: 52px; margin: 8px 0 6px; line-height: 1.08; letter-spacing: -.5px; }
-  .hero .m { font-size: 21px; color: rgba(255,255,255,.78); }
-  .hero .w { font-size: 23px; color: #fff; margin-top: 14px; line-height: 1.4; max-height: 98px; overflow: hidden; }
+    background: linear-gradient(to right, rgba(12,13,16,.95) 28%, rgba(12,13,16,.5) 62%, rgba(12,13,16,.05)); }
+  .hero .txt { position: absolute; left: 60px; bottom: 56px; width: 860px; }
+  .hero .k { font-size: 17px; color: rgba(255,255,255,.7); letter-spacing: 2px; text-transform: uppercase; font-weight: 600; }
+  .hero h1 { font-size: 56px; margin: 10px 0 6px; line-height: 1.08; letter-spacing: -.6px; }
+  .hero .m { font-size: 21px; color: rgba(255,255,255,.8); }
+  .hero .w { font-size: 23px; color: #64b5ff; margin-top: 16px; line-height: 1.4; max-height: 98px; overflow: hidden; }
   .hero .dots { position: absolute; right: 44px; bottom: 44px; font-size: 13px; letter-spacing: 8px; color: rgba(255,255,255,.4); }
   .hero .dots b { color: #fff; }
   .hero .nav { position: absolute; right: 44px; top: 36px; font-size: 18px; color: rgba(255,255,255,.55); }
