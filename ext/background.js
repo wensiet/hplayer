@@ -125,7 +125,35 @@ async function patchTab(tabId, patch) {
   await chrome.storage.session.set({ [k]: Object.assign(cur, patch) });
 }
 
-chrome.tabs.onUpdated.addListener((tabId, info) => {
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.url) chrome.storage.session.remove("tab:" + tabId); // navigated somewhere else
+  const m = info.status === "complete" && tab && tab.url ? /#hplayer-fetch=([0-9a-f]+)/.exec(tab.url) : null;
+  if (m) setTimeout(() => sendPage(tabId, m[1], tab.url), 1500);   // a moment for the page's own scripts
 });
+
+// hplayer opened this tab to read a page it cannot fetch by itself (a site behind a bot wall lets
+// only a real browser in): hand it the page and its iframes, then close the tab. The extension knows
+// no site: hplayer's local source module reads the page.
+const pagesSent = new Set();
+async function sendPage(tabId, id, url) {
+  if (pagesSent.has(id)) return;
+  let res;
+  try {
+    [res] = await chrome.scripting.executeScript({ target: { tabId }, func: () => ({
+      html: document.documentElement.outerHTML, title: document.title,
+      frames: [...document.querySelectorAll("iframe")].map((f) => f.src).filter(Boolean),
+    }) });
+  } catch { return; }
+  const p = res && res.result;
+  if (!p) return;
+  if (/just a moment|checking your browser|подождите/i.test(p.title)) return;   // the wall's check: the real page comes next
+  pagesSent.add(id);
+  try {
+    await fetch((await server()) + "/api/browser/page", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, url: url.split("#")[0], html: p.html, frames: p.frames }),
+    });
+  } catch { /* hplayer is not running */ }
+  chrome.tabs.remove(tabId).catch(() => {});
+}
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove("tab:" + tabId));

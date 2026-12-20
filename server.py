@@ -20,6 +20,7 @@ import re
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -921,6 +922,48 @@ def site_cookie(url):
     return None
 
 
+BROWSER_PAGES = {}     # request id -> {"ev": Event, "data": what the extension sent}
+
+
+def browser_page(url, wait=25):
+    """A page as Chrome on the Mac gets it, for a site that lets only a real browser in (a bot wall):
+    opened in a background tab tagged #hplayer-fetch=<id>; the extension sends back its HTML and
+    iframes and closes the tab. {"html", "frames", "url"}; OSError when nothing came back."""
+    rid = os.urandom(6).hex()
+    ev = threading.Event()
+    BROWSER_PAGES[rid] = {"ev": ev, "data": None}
+    try:
+        subprocess.Popen(["open", "-g", "-a", series.BROWSER, url.split("#")[0] + "#hplayer-fetch=" + rid])
+        if not ev.wait(wait):
+            close_browser_tab(rid)   # the extension did not take it: never leave tabs piling up
+            raise OSError("%s did not bring the page back in %d s: is it running, with the hplayer extension "
+                          "(version 1.3 or newer)?" % (series.BROWSER, wait))
+        return BROWSER_PAGES[rid]["data"]
+    finally:
+        BROWSER_PAGES.pop(rid, None)
+
+
+def close_browser_tab(rid):
+    """Close the tab browser_page() opened (by its tag only: the viewer's own tabs are never touched)."""
+    script = ('tell application "%s"\nrepeat with w in windows\nrepeat with i from (count of tabs of w) to 1 by -1\n'
+              'if URL of tab i of w contains "hplayer-fetch=%s" then close tab i of w\nend repeat\nend repeat\nend tell'
+              % (series.BROWSER, rid))
+    try:
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def browser_page_arrived(data):
+    hit = BROWSER_PAGES.get(str(data.get("id") or ""))
+    if not hit:
+        return False
+    hit["data"] = {"html": str(data.get("html") or ""), "url": str(data.get("url") or ""),
+                   "frames": [str(f) for f in data.get("frames") or [] if isinstance(f, str)]}
+    hit["ev"].set()
+    return True
+
+
 def tmdb_search(q):
     """Titles for the TV's search, shaped like the recommendations (the same card and title page);
     "have" says where it already is in the library."""
@@ -948,7 +991,7 @@ def find_on_sites(title, original=None, year=None, media=None):
     """The title on the sites local sources can search (docs/sources.md), by the title, else the original one."""
     found = []
     for q in [t for t in (title, original) if t]:
-        found = playlist.search(q, year, media, site_cookie)
+        found = playlist.search(q, year, media, site_cookie, browser_page)
         if found:
             break
     out = []
@@ -972,7 +1015,7 @@ def _found(rid):
     mod, r = hit
     if "_embed" not in r:
         r["_cookie"] = site_cookie(r["page"])
-        r["_embed"] = playlist.player(mod, r["page"], r["_cookie"])
+        r["_embed"] = playlist.player(mod, r["page"], r["_cookie"], browser_page)
     return r
 
 
@@ -1085,6 +1128,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
+            if path == "/api/browser/page":   # Mac only: what browser_page() gets for a URL (writing a source module)
+                u = (parse_qs(urlparse(self.path).query).get("url") or [""])[0]
+                if not u.startswith(("http://", "https://")):
+                    return self._err(400, "url=")
+                try:
+                    return self._json(browser_page(u))
+                except OSError as e:
+                    return self._err(504, str(e))
             if path == "/api/sources":          # for the browser extension: how to spot the players sources know
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
@@ -1302,6 +1353,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "job": job.info() if job else None})
             if path == "/api/grab":
                 return self._grab(data)
+            if path == "/api/browser/page":   # from the extension: a page hplayer asked Chrome to open
+                return self._json({"ok": browser_page_arrived(data)})
             if path == "/api/find/voices":
                 return self._json(find_voices(data.get("id")))
             if path == "/api/find/add":

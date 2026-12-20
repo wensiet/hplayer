@@ -5,6 +5,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -118,13 +119,13 @@ class Sources(unittest.TestCase):
                     "def fetch(embed, page=None, cookie=None): return {'kind': 'film', 'voices': []}\n"
                     "def mp4_url(embed, data, quality, size_of, cookie=None): return ('https://cdn/1.mp4', quality)\n"
                     "HINTS = {'frame': ['^https://fake.example/']}\n"
-                    "def search(q, year=None, media=None, cookie_for=None):\n"
+                    "def search(q, year=None, media=None, cookie_for=None, browser=None):\n"
                     "    return [{'title': q, 'year': year, 'page': 'https://fake.example/p/1', 'kind': 'film', 'label': 'fake'},\n"
                     "            {'title': 'no page'}]\n")
         with open(os.path.join(self.dir, "nosearch.py"), "w") as f:
             f.write("def claims(url): return False\n"
                     "def fetch(embed, page=None, cookie=None): return {}\n"
-                    "def search(q, year=None, media=None, cookie_for=None): raise OSError('site down')\n")
+                    "def search(q, year=None, media=None, cookie_for=None, browser=None): raise OSError('site down')\n")
         with open(os.path.join(self.dir, "broken.py"), "w") as f:
             f.write("raise RuntimeError('boom')\n")
         self._env = os.environ.get("HPLAYER_SOURCES")
@@ -160,6 +161,19 @@ class Sources(unittest.TestCase):
         self.assertEqual(server._found(items[0]["id"])["page"], "https://fake.example/p/1")
         with self.assertRaises(ValueError):
             server._found("https://evil.example/")
+
+    def test_browser_page_comes_back_from_the_extension(self):
+        def fake_open(args):
+            rid = args[-1].split("#hplayer-fetch=")[1]
+            threading.Timer(0.05, server.browser_page_arrived, args=({"id": rid, "html": "<p>ok</p>", "frames": ["https://p/1"]},)).start()
+        with mock.patch.object(server.subprocess, "Popen", side_effect=fake_open):
+            page = server.browser_page("https://site.example/search?q=x", wait=2)
+        self.assertEqual((page["html"], page["frames"]), ("<p>ok</p>", ["https://p/1"]))
+        with mock.patch.object(server.subprocess, "Popen"), mock.patch.object(server.subprocess, "run") as run:
+            with self.assertRaises(OSError):
+                server.browser_page("https://site.example/", wait=0.1)
+        self.assertIn("hplayer-fetch=", run.call_args[0][0][-1])   # the tab it opened is closed again
+        self.assertFalse(server.browser_page_arrived({"id": "unknown"}))
 
     def test_unknown_player(self):
         with self.assertRaises(ValueError):
