@@ -99,10 +99,40 @@
     box-shadow: var(--rim) !important; }
   .search:focus { box-shadow: var(--rim), 0 0 0 3.5px rgba(0,145,255,.5) !important; }
 
-  /* bulk editing, under the toolbar while selecting */
-  .bulk { display: none; gap: 8px; align-items: center; margin: 0 20px 10px 24px; padding: 6px 6px 6px 16px; border-radius: 1000px; flex-wrap: wrap; }
+  /* selecting: a bar floating above the mini player */
+  .bulk { position: absolute; bottom: 104px; left: 50%; transform: translateX(-50%); z-index: 25; display: none; gap: 8px; align-items: center;
+    padding: 6px 6px 6px 18px; border-radius: 1000px; white-space: nowrap; }
   .bulk.on { display: flex; }
-  .bulk input { width: 130px; }
+  .bulk b { margin-right: 8px; font-weight: 600; }
+  .vsep { width: 1px; height: 18px; background: rgba(255,255,255,.15); margin: 0 4px; }
+  /* the selection mark: an empty ring, blue with a tick when selected, a dash when a series is partly selected */
+  .selmark { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.9); background: rgba(0,0,0,.3);
+    display: inline-flex; align-items: center; justify-content: center; color: #fff; flex: none; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .selmark svg { width: 13px; height: 13px; opacity: 0; }
+  .selmark.on, .selmark.part { background: var(--acc); border-color: #fff; }
+  .selmark.on svg, .selmark.part svg { opacity: 1; }
+  .art .selmark { position: absolute; top: 9px; left: 9px; }
+  .selecting .tile .hov { display: none; }
+  .selecting .tile:not(:has(.selmark)), .selecting tr.lrow:not(:has(.selmark)) { opacity: .4; }   /* nothing on disk to select */
+  .selecting .tile .art { cursor: default; }
+  .tile.sel .art { box-shadow: 0 0 0 3px var(--acc), 0 10px 26px rgba(0,0,0,.5); }
+  .tile.sel .art:after { content: ""; position: absolute; inset: 0; background: rgba(0,145,255,.18); }
+  tr.sel td { background: rgba(0,145,255,.2) !important; }
+  .selecting tr[data-id], .selecting tr[data-selshow] { cursor: default; }
+  /* the downloads column, beside the library */
+  .lib-body { flex: 1; min-height: 0; display: flex; }
+  .lib-body .scroll { flex: 1; min-width: 0; }
+  .dlcol { width: 300px; flex: none; margin: 4px 16px 104px 0; border-radius: 20px; padding: 14px 12px 12px; overflow-y: auto;
+    background: rgba(255,255,255,.04); box-shadow: 0 0 0 .5px rgba(255,255,255,.08); }
+  .dlcol-h { display: flex; align-items: baseline; gap: 8px; padding: 0 4px 10px; }
+  .dlcol-h h3 { margin: 0; font-size: 13px; font-weight: 650; }
+  .dl-none { color: var(--dim); font-size: 12px; padding: 4px; line-height: 1.5; }
+  @media (max-width: 1000px) { .dlcol { display: none; } }
+  /* the list view */
+  table.list td { padding: 7px 8px; }
+  td.pthumb { width: 46px; }
+  td.pthumb span { display: block; width: 34px; height: 50px; border-radius: 6px; background: var(--fill) center/cover; box-shadow: 0 0 0 .5px rgba(255,255,255,.12); }
+  tr.lrow { cursor: pointer; }
 
   /* the library: a poster grid */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 26px 20px; }
@@ -117,7 +147,6 @@
   .art .tag { position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 1000px;
     background: rgba(30,30,32,.6); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: #fff; box-shadow: var(--rim); }
   .art .tag.live { background: var(--acc); }
-  .art .ck { position: absolute; top: 9px; left: 9px; }
   /* on hover: play on the TV and "more", as in Music on the Mac */
   .art .hov { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; display: flex; justify-content: space-between; align-items: flex-end;
     opacity: 0; transition: opacity .15s; background: linear-gradient(to top, rgba(0,0,0,.55), transparent 70%); }
@@ -247,7 +276,6 @@
     <div class="brand"><img src="/favicon.png" alt="">hplayer</div>
     <nav class="nav">
       <a data-go="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg>Library<span class="count" id="cLib"></span></a>
-      <a data-go="downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v8M8.5 12.5l3.5 3.5 3.5-3.5"/></svg>Downloads<span class="count" id="cDl"></span></a>
       <a data-go="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M12 8v8M8 12h8"/></svg>Add videos</a>
       <a data-go="recs"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9z"/><path d="M18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>Recommendations</a>
     </nav>
@@ -266,28 +294,17 @@
         <h1 id="libTitle">Library</h1>
         <div class="group" id="libSeg"><button data-f="all">All</button><button data-f="films">Films</button><button data-f="series">Series</button></div>
         <div class="sp"></div>
+        <div class="group" id="libView"><button class="icon" data-v="grid" title="Grid"><svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2"/></svg></button><button class="icon" data-v="list" title="List"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="15" height="15"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="17.5" r="1.2" fill="currentColor" stroke="none"/></svg></button></div>
         <div class="group"><button id="selMode">Select</button><button class="icon" id="refresh" title="Refresh">↻</button></div>
         <input type="search" id="q" class="search" placeholder="Search">
       </div>
-      <div class="bulk glass" id="bulk">
-        <b id="bulkN"></b>
-        <input id="bSeries" placeholder="Series" list="seriesList">
-        <input id="bSeason" placeholder="Season" type="number" style="width:90px">
-        <input id="bStart" placeholder="From episode" type="number" style="width:110px" title="Number the selected ones in order, starting from this number">
-        <button class="acc" id="bApply">Apply</button>
-        <button class="danger" id="bDelete">Delete</button>
-        <div class="sp"></div>
-        <button class="ghost" id="selAll">Select all</button>
-        <button id="bClear">Done</button>
-      </div>
-      <div class="scroll"><div id="lib"></div></div>
-    </section>
-
-    <section class="view" id="v-downloads">
-      <div class="toolbar"><h1>Downloads</h1><span class="sub" id="grabsSum"></span><div class="sp"></div></div>
-      <div class="scroll">
-        <div class="card" id="grabsBox"><h3>Downloading</h3><div id="grabs"></div><div id="grabsQueue"></div></div>
-        <div class="empty" id="grabsEmpty" hidden>Nothing is downloading.</div>
+      <div class="lib-body">
+        <div class="scroll"><div id="lib"></div></div>
+        <aside class="dlcol">
+          <div class="dlcol-h"><h3>Downloads</h3><span class="sub" id="grabsSum"></span></div>
+          <div id="grabsBox"><div id="grabs"></div><div id="grabsQueue"></div></div>
+          <div class="dl-none" id="grabsEmpty">Nothing is downloading. Films and series added from the extension or the TV show up here.</div>
+        </aside>
       </div>
     </section>
 
@@ -310,6 +327,16 @@
         <button class="acc" id="recsRun" title="Runs in the background: about 30 s with the AI pick. The rows on the TV change when it is done.">Recompute now</button></div>
       <div class="scroll"><div class="card"><div class="hintbox" id="recsInfo">…</div></div></div>
     </section>
+
+    <!-- selecting: a bar above the mini player, as in Photos -->
+    <div class="bulk glass" id="bulk">
+      <b id="bulkN"></b>
+      <button id="bGroup" title="Put the selected videos into a series, set the season and number the episodes">Group into series…</button>
+      <button class="danger" id="bDelete">Delete…</button>
+      <span class="vsep"></span>
+      <button class="ghost" id="selAll">Select all</button>
+      <button class="acc" id="bClear">Done</button>
+    </div>
 
     <div class="miniplayer glass">
       <div id="tvNp"></div>
@@ -346,6 +373,18 @@
       <button class="ghost" id="mCancel">Cancel</button>
       <button class="acc" id="mSave">Save</button>
     </div>
+  </div>
+</div>
+<div class="modal-bg" id="groupBg">
+  <div class="modal glass" style="width:440px">
+    <div class="hd"><b id="gTitle">Group into a series</b><button class="ghost icon" id="gClose">✕</button></div>
+    <div class="bd" style="grid-template-columns:1fr 1fr">
+      <div class="full hintbox">The selected videos become episodes of one series, in the order they are shown. Leave a field empty to keep what each video has.</div>
+      <div class="full"><label>Series</label><input id="bSeries" placeholder="for example: Breaking Bad" list="seriesList"></div>
+      <div><label>Season</label><input id="bSeason" type="number" min="0" placeholder="keep"></div>
+      <div><label>Number episodes from</label><input id="bStart" type="number" min="0" placeholder="keep"></div>
+    </div>
+    <div class="ft"><div class="sp"></div><button class="ghost" id="gCancel">Cancel</button><button class="acc" id="bApply">Apply</button></div>
   </div>
 </div>
 <input type="file" id="posterIn" accept=".jpg,.jpeg,.png,.webp" hidden>
@@ -450,8 +489,8 @@ const pillOf = (d) => d ? `<span class="pill">${d.remote ? (d.status === "queued
 function row(it, current) {
   const p = it.progress, f = fracOf(it), d = it.download, warns = warnsOf(it);
   const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  return `<tr class="${d && d.remote ? "remote" : ""} ${current ? "current" : ""}" data-id="${esc(it.id)}">
-    <td class="ck">${d && d.remote || !selectMode ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</td>
+  return `<tr class="${d && d.remote ? "remote" : ""} ${current ? "current" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
+    <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="th"><div class="thumb" style="${it.poster ? `background-image:url('${esc(it.poster)}')` : ""}">${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}</div></td>
     <td class="ep">${esc(ep(it))}</td>
     <td class="tl"><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
@@ -465,6 +504,15 @@ function row(it, current) {
 // the library: a poster grid of films and series (alphabetical); a series opens its own page with its seasons
 let libFilter = localStorage.getItem("hp.filter") || "all", libShow = null, selectMode = false;
 const posterOf = (g) => (g.find((i) => i.poster) || {}).poster;
+let libLayout = localStorage.getItem("hp.layout") || "grid";
+const selmark = (state) => `<span class="selmark ${state}">${state === "part"
+  ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"><path d="M6 12h12"/></svg>'
+  : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</span>`;
+// a series is selected through its downloaded episodes: all, some or none
+function showSel(g) {
+  const local = g.filter((i) => !(i.download && i.download.remote)), n = local.filter((i) => selected.has(i.id)).length;
+  return { local, state: n && n === local.length ? "on" : n ? "part" : "" };
+}
 const artStyle = (poster) => poster ? ` style="background-image:url('${esc(poster)}')"` : "";
 const stats = (g) => {
   const have = g.filter((i) => !(i.download && i.download.remote)).length, seen = g.filter(isWatched).length;
@@ -486,9 +534,9 @@ function filmTile(it) {
   const d = it.download, f = fracOf(it), warns = warnsOf(it);
   const now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
   const bits = [it.year, isWatched(it) ? "watched" : f > 0.01 ? fmt(it.progress.position) + " in" : "", d && d.remote ? "" : size(it.size)].filter(Boolean);
-  return `<div class="tile ${d && d.remote ? "remote" : ""}" data-id="${esc(it.id)}">
+  return `<div class="tile ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
     <div class="art"${artStyle(it.poster)}>${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}${tagOf(d)}
-      ${selectMode && !(d && d.remote) ? `<input type="checkbox" class="ck" ${selected.has(it.id) ? "checked" : ""} data-sel>` : ""}
+      ${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}
       ${f > 0.01 && !isWatched(it) ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
       <div class="hov"><button class="play" data-play title="Play on the TV" ${d && !d.streamable ? "disabled" : ""}>▶</button>${d && d.remote ? "" : `<button data-edit title="Details">•••</button>`}</div></div>
     <div class="t" title="${esc(it.title)}">${esc(it.title)}${it.subtitles ? " · CC" : ""}</div>
@@ -498,15 +546,36 @@ function filmTile(it) {
 }
 function showTile(k, g) {
   const { rs, where } = seriesResume(g), next = rs.it;
-  const local = g.filter((i) => !(i.download && i.download.remote)), nSel = local.filter((i) => selected.has(i.id)).length;
-  return `<div class="tile" data-openshow="${esc(k)}">
+  const { local, state } = showSel(g);
+  return `<div class="tile ${state === "on" ? "sel" : ""}" data-openshow="${esc(k)}" data-selshow="${esc(k)}">
     <div class="art"${artStyle(posterOf(g))}>${posterOf(g) ? "" : esc((k[0] || "?").toUpperCase())}<span class="tag">${g.length}</span>
-      ${selectMode && local.length ? `<input type="checkbox" class="ck" data-selshow="${esc(k)}" ${nSel && nSel === local.length ? "checked" : ""} ${nSel && nSel < local.length ? 'data-ind="1"' : ""}>` : ""}
+      ${selectMode && local.length ? selmark(state) : ""}
       ${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="bar"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}
       <div class="hov"><button class="play" data-cont="${esc(next.id)}" title="${esc((rs.at > 5 ? "Continue " : "Watch ") + ep(next) + " on the TV")}">▶</button></div></div>
     <div class="t" title="${esc(k)}">${esc(k)}</div>
     <div class="s ${rs.live ? "now" : ""}">${esc(where || stats(g))}</div>
   </div>`;
+}
+// the list view: one row per film or series
+function filmRow(it) {
+  const d = it.download, f = fracOf(it), now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
+  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
+  return `<tr class="lrow ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
+    <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
+    <td class="pthumb"><span${artStyle(it.poster)}></span></td>
+    <td class="tl"><div class="tt">${now ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
+      <div class="sub">${esc(bits.join(" · "))}</div>${warnsOf(it).length ? `<div class="warn">⚠ ${esc(warnsOf(it)[0])}</div>` : ""}</td>
+    <td class="pr">${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}</td>
+    <td class="act">${selectMode ? "" : `<button data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button> ${d && d.remote ? "" : '<button class="icon" data-edit title="Details">•••</button>'}`}</td></tr>`;
+}
+function showRow(k, g) {
+  const { rs, where } = seriesResume(g), next = rs.it, { local, state } = showSel(g);
+  return `<tr class="lrow ${state === "on" ? "sel" : ""}" data-openshow="${esc(k)}" data-selshow="${esc(k)}">
+    <td class="ck">${selectMode && local.length ? selmark(state) : ""}</td>
+    <td class="pthumb"><span${artStyle(posterOf(g))}></span></td>
+    <td class="tl"><div class="tt">${esc(k)}</div><div class="sub">${esc(stats(g) + (where ? " · " + where : ""))}</div></td>
+    <td class="pr">${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="mini"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}</td>
+    <td class="act">${selectMode ? "" : `<button data-cont="${esc(next.id)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))}</button>`}</td></tr>`;
 }
 function showPage(k, g, q) {
   const { rs, where } = seriesResume(g), next = rs.it;
@@ -550,22 +619,33 @@ function render() {
       shows.get(it.series).eps.push(it);
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, "ru"));
-    $("lib").innerHTML = entries.length ? `<div class="grid">${entries.map((en) => en.film ? filmTile(en.film) : showTile(en.name, en.eps)).join("")}</div>`
-      : `<div class="empty">Nothing found.</div>`;
+    $("lib").innerHTML = !entries.length ? `<div class="empty">Nothing found.</div>`
+      : libLayout === "list" ? `<table class="list">${entries.map((en) => en.film ? filmRow(en.film) : showRow(en.name, en.eps)).join("")}</table>`
+      : `<div class="grid">${entries.map((en) => en.film ? filmTile(en.film) : showTile(en.name, en.eps)).join("")}</div>`;
   }
-  $("lib").querySelectorAll("[data-ind]").forEach((x) => (x.indeterminate = true));
+  $("lib").classList.toggle("selecting", selectMode);
+  for (const b of $("libView").children) b.classList.toggle("on", b.dataset.v === libLayout);
+  $("libView").hidden = !!libShow;
   renderBulk();
 }
+$("libView").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; libLayout = b.dataset.v; localStorage.setItem("hp.layout", libLayout); render(); });
 function openShow(k) { libShow = k; history.replaceState(null, "", k ? "#show/" + encodeURIComponent(k) : "#library"); $("lib").parentNode.scrollTop = 0; render(); }
 $("libBack").onclick = () => openShow(null);
 $("libSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; libFilter = b.dataset.f; localStorage.setItem("hp.filter", libFilter); render(); });
 $("selMode").onclick = () => { selectMode = !selectMode; if (!selectMode) selected.clear(); render(); };
 
 $("lib").addEventListener("click", async (e) => {
-  const show = e.target.closest("[data-selshow]");
-  if (show) {   // a series' checkbox: all its downloaded episodes
-    for (const i of items) if (i.series === show.dataset.selshow && !(i.download && i.download.remote)) show.checked ? selected.add(i.id) : selected.delete(i.id);
-    return render();
+  const fold0 = e.target.closest("[data-fold]"); if (fold0) return toggleFold(fold0.dataset.fold);
+  if (selectMode) {     // selecting: a click on a poster or a row toggles it; a series means its downloaded episodes
+    const show = e.target.closest("[data-selshow]");
+    if (show) {
+      const { local, state } = showSel(items.filter((i) => i.series === show.dataset.selshow));
+      for (const i of local) state === "on" ? selected.delete(i.id) : selected.add(i.id);
+      return render();
+    }
+    const r = e.target.closest("[data-id]");
+    if (r && !r.classList.contains("remote")) { selected.has(r.dataset.id) ? selected.delete(r.dataset.id) : selected.add(r.dataset.id); render(); }
+    return;
   }
   const sh = e.target.closest("[data-openshow]");
   if (sh && !e.target.closest("button,input,a")) return openShow(sh.dataset.openshow);
@@ -577,11 +657,10 @@ $("lib").addEventListener("click", async (e) => {
   const fold = e.target.closest("[data-fold]"); if (fold) return toggleFold(fold.dataset.fold);
   const tr = e.target.closest("[data-id]"); if (!tr) return;
   const id = tr.dataset.id;
-  if (e.target.matches("[data-sel]")) { e.target.checked ? selected.add(id) : selected.delete(id); render(); }
-  else if (e.target.matches("[data-play]")) playOnTv(id);
-  else if (e.target.matches("[data-edit]")) openEdit(id);
-  else if (e.target.matches("[data-dl]")) prefetch([id]);
-  else if (tr.classList.contains("tile") && !tr.classList.contains("remote") && !e.target.closest("button,input,a")) openEdit(id);
+  if (e.target.closest("[data-play]")) playOnTv(id);
+  else if (e.target.closest("[data-edit]")) openEdit(id);
+  else if (e.target.closest("[data-dl]")) prefetch([id]);
+  else if ((tr.classList.contains("tile") || tr.classList.contains("lrow")) && !tr.classList.contains("remote") && !e.target.closest("button,input,a")) openEdit(id);
 });
 
 async function prefetch(ids) {
@@ -591,19 +670,32 @@ async function prefetch(ids) {
   } catch (err) { toast("Not queued: " + err.message, true); }
   load();
 }
-$("lib").addEventListener("dblclick", (e) => { const tr = e.target.closest("[data-id]"); if (tr && !tr.classList.contains("remote") && !e.target.closest("button,input")) openEdit(tr.dataset.id); });
+$("lib").addEventListener("dblclick", (e) => { const tr = e.target.closest("tr[data-id]"); if (!selectMode && tr && !tr.classList.contains("remote") && !e.target.closest("button,input")) openEdit(tr.dataset.id); });
 $("q").addEventListener("input", render);
 $("refresh").onclick = load;
-$("selAll").onclick = () => { selectMode = true; const q = $("q").value.trim().toLowerCase(); items.forEach((i) => !(i.download && i.download.remote) && (!q || [i.title, i.series, i.id].join(" ").toLowerCase().includes(q)) && selected.add(i.id)); render(); };
+$("selAll").onclick = () => { selectMode = true; if (libShow) { items.forEach((i) => i.series === libShow && !(i.download && i.download.remote) && selected.add(i.id)); return render(); } const q = $("q").value.trim().toLowerCase(); items.forEach((i) => !(i.download && i.download.remote) && (!q || [i.title, i.series, i.id].join(" ").toLowerCase().includes(q)) && selected.add(i.id)); render(); };
 
 function renderBulk() {
   $("bulk").classList.toggle("on", selectMode);
   $("selMode").classList.toggle("on", selectMode);
-  $("bulkN").textContent = `Selected: ${selected.size}`;
+  $("bulkN").textContent = selected.size ? `${selected.size} selected` : "Click videos to select them";
+  $("bGroup").disabled = $("bDelete").disabled = !selected.size;
 }
 $("bClear").onclick = () => { selected.clear(); selectMode = false; render(); };
+$("bGroup").onclick = () => {
+  const sel = items.filter((i) => selected.has(i.id)), same = [...new Set(sel.map((i) => i.series || ""))];
+  $("gTitle").textContent = `Group ${sel.length} ${sel.length === 1 ? "video" : "videos"} into a series`;
+  $("bSeries").value = same.length === 1 ? same[0] : ""; $("bSeason").value = ""; $("bStart").value = "";
+  $("groupBg").classList.add("on"); $("bSeries").focus();
+};
+const closeGroup = () => $("groupBg").classList.remove("on");
+$("gClose").onclick = $("gCancel").onclick = closeGroup;
+$("groupBg").addEventListener("mousedown", (e) => { if (e.target === $("groupBg")) closeGroup(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("groupBg").classList.contains("on")) closeGroup(); });
 $("bApply").onclick = async () => {
   const series = $("bSeries").value.trim(), season = $("bSeason").value, start = $("bStart").value;
+  if (!series && season === "" && start === "") return toast("Enter a series, a season or the first episode number", true);
+  closeGroup();
   const sel = items.filter((i) => selected.has(i.id)); // already in display order
   let n = start === "" ? null : parseInt(start, 10);
   for (const it of sel) {
@@ -613,7 +705,7 @@ $("bApply").onclick = async () => {
     if (n != null) meta.episode = n++;
     await api("/api/meta", { id: it.id, meta });
   }
-  toast(`Updated: ${sel.length}`); await load();
+  toast(`Updated: ${sel.length}`); selected.clear(); selectMode = false; await load();
 };
 const subOf = (name) => subs.find((s) => s.name === name);
 async function deleteSeries(sid) {
@@ -626,7 +718,7 @@ async function deleteSeries(sid) {
   await load();
 }
 $("bDelete").onclick = async () => {
-  if (!confirm(`Delete ${selected.size} videos from the disk (with their .json/poster/subtitles)?`)) return;
+  if (!selected.size || !confirm(`Delete ${selected.size} videos from the disk (with their .json/poster/subtitles)?`)) return;
   for (const id of selected) await api("/api/delete", { id });
   selected.clear(); toast("Deleted"); await load();
 };
@@ -792,8 +884,6 @@ async function loadGrabs() {
   grabsActive = now;
   $("grabsBox").hidden = !live.length && !queue.length;
   $("grabsEmpty").hidden = !$("grabsBox").hidden;
-  $("cDl").textContent = live.length || "";
-  $("cDl").classList.toggle("live", live.some((j) => j.status === "downloading"));
   const speed = live.reduce((s, j) => s + (j.status === "downloading" ? j.speed : 0), 0);
   $("grabsSum").textContent = live.length ? `${live.length}${speed > 0 ? " · " + (speed / 1048576).toFixed(1) + " MB/s" : ""}` : "";
   $("grabs").innerHTML = live.map((j) => {
@@ -870,9 +960,9 @@ async function pollTv() {
           <div class="sub">${esc(it && it.series ? it.series + " · " + ep(it) : it && it.year ? String(it.year) : "On the TV")}${tv.paused ? " · Paused" : ""}</div></div></div>
         <div class="np-m"><div class="transport">
           <button data-c="prev" title="Previous episode">${ic('<rect x="5" y="5" width="2.4" height="14" rx="1"/><path d="M19 5.5v13L9 12z"/>', true)}</button>
-          <button data-c="seek" data-t="-10" title="Back 10 s (←)">${ic('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v4h4"/>')}</button>
+          <button data-c="seek" data-t="-10" title="Back 10 s (←)">${ic('<path d="M12 3.5a8.5 8.5 0 1 1-8.1 6"/><path d="M12 1.2l-3.4 2.4L12 6"/><text x="12" y="16" text-anchor="middle" font-size="8.2" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">10</text>')}</button>
           <button class="big" data-c="toggle" title="Play / pause (Space)">${tv.paused ? ic('<path d="M8 5.5v13l11-6.5z"/>', true) : ic('<rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/>', true)}</button>
-          <button data-c="seek" data-t="10" title="Forward 10 s (→)">${ic('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 3.5v4h-4"/>')}</button>
+          <button data-c="seek" data-t="10" title="Forward 10 s (→)">${ic('<path d="M12 3.5a8.5 8.5 0 1 0 8.1 6"/><path d="M12 1.2l3.4 2.4L12 6"/><text x="12" y="16" text-anchor="middle" font-size="8.2" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">10</text>')}</button>
           <button data-c="next" title="Next episode">${ic('<path d="M5 5.5v13L15 12z"/><rect x="16.6" y="5" width="2.4" height="14" rx="1"/>', true)}</button></div>
           <div class="seekrow"><span>${fmt(p)}</span><div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div><span>−${fmt(d - p)}</span></div></div>`;
     } else if (online) {
@@ -999,7 +1089,7 @@ document.querySelector(".nav").addEventListener("click", (e) => {
 {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith("show/")) { libShow = h.slice(5); go("library"); history.replaceState(null, "", "#show/" + encodeURIComponent(libShow)); }
-  else go(["downloads", "add", "recs"].includes(h) ? h : "library");
+  else go(["add", "recs"].includes(h) ? h : "library");
 }
 
 (async () => {
