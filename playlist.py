@@ -16,9 +16,11 @@ A source module provides (see docs/sources.md):
     resolve(embed, data) -> str               optional: the directory that holds <quality>.mp4 files
     video_prefix(url) -> str | None           optional: the part of a link that survives a token refresh
     HINTS = {...}                             optional: what the browser extension should look for
-    search(query, year=None, media=None, cookie_for=None) -> [{"title", "year", "page", "poster", "kind",
-                                                "info", "label"}]   optional: the TV's "Find on sites"
-    player(page, cookie=None) -> str          optional: the player link of a page search() found
+    search(query, year=None, media=None, cookie_for=None, browser=None) -> [{"title", "year", "page", "poster",
+                                                "kind", "info", "label"}]   optional: the TV's "Find on sites"
+    player(page, cookie=None, browser=None) -> str   optional: the player link of a page search() found
+    (browser(url) -> {"html", "frames", "url"}: the page as Chrome on the Mac got it, for a site that lets
+    only a real browser in)
 
 Only the Python standard library is used.
 """
@@ -112,12 +114,12 @@ def searchers():
     return [m for m in sources() if callable(getattr(m, "search", None))]
 
 
-def search(query, year=None, media=None, cookie_for=None):
+def search(query, year=None, media=None, cookie_for=None, browser=None):
     """[(module, result)] from every source that can search; one that fails is skipped (logged)."""
     out = []
     for m in searchers():
         try:
-            for r in m.search(query, year, media, cookie_for) or []:
+            for r in m.search(query, year, media, cookie_for, browser) or []:
                 if isinstance(r, dict) and r.get("page") and r.get("title"):
                     out.append((m, r))
         except Exception as e:   # a site down or changed must not break the others
@@ -125,7 +127,7 @@ def search(query, year=None, media=None, cookie_for=None):
     return out
 
 
-def player(module, page, cookie=None):
+def player(module, page, cookie=None, browser=None):
     """The player link for a page that module's search() found: the page itself unless it says otherwise."""
     f = getattr(module, "player", None)
-    return f(page, cookie) if callable(f) else page
+    return f(page, cookie, browser) if callable(f) else page

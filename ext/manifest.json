@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "hplayer grab",
-  "version": "1.2",
+  "version": "1.3",
   "description": "Catches the MP4 a player on the page is playing and sends it to hplayer to download.",
   "permissions": ["webRequest", "storage", "tabs", "scripting", "cookies"],
   "host_permissions": ["<all_urls>"],
