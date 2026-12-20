@@ -135,5 +135,47 @@ class Prefetch(unittest.TestCase):
             self.assertEqual(g.enqueue("x", None, "Show", 1080, [{"season": 1, "episode": 1, "data": "d"}]), 0)
 
 
+class QueueAndSameFile(unittest.TestCase):
+    def grabber(self):
+        import threading, types
+        g = grab.Grabber.__new__(grab.Grabber)
+        g.lock, g.queue, g.jobs, g.queue_note = threading.Lock(), [], {}, None
+        g.wake = types.SimpleNamespace(set=lambda: None)
+        g._save_queue = lambda: None
+        g.added = []
+        g.add = lambda url, ref, meta, poster=None, source=None: g.added.append(meta["episode"])
+        g._fresh_url = lambda q: ("https://c.example/%d.mp4" % q["episode"], 1080)
+        return g, types
+
+    def test_queue_fills_free_slots_only(self):
+        g, types = self.grabber()
+        busy = lambda: types.SimpleNamespace(source={"x": 1}, status="downloading")
+        g.add = lambda url, ref, meta, poster=None, source=None: (g.added.append(meta["episode"]),
+                                                                 g.jobs.__setitem__(url, busy()))
+        g.queue = [{"series": "S", "season": 1, "episode": n} for n in (1, 2, 3, 4)]
+        g.jobs = {"watched": busy(), "stuck": types.SimpleNamespace(source={"x": 1}, status="expired")}
+        for _ in range(5):
+            g._pump()
+        # the watched episode takes one slot, an expired download none
+        self.assertEqual(g.added, list(range(1, grab.QUEUE_PARALLEL)))
+        self.assertEqual(len(g.queue), 5 - grab.QUEUE_PARALLEL)
+
+    def test_same_file_without_quality_directory(self):
+        from unittest import mock
+        g, types = self.grabber()
+        job = types.SimpleNamespace(source={"embed": "e", "data": {"id": 1}, "quality": 1080, "cookie": "c"},
+                                    referer=None, url="https://old.example/h:1:t/4/3/abcde.mp4", total=100)
+        links = ["https://new.example/h:2:t/4/3/zzzzz.mp4", "https://new.example/h:2:t/4/3/abcde.mp4"]
+
+        def mp4_url(embed, data, quality, size_of, cookie=None):
+            self.assertEqual(cookie, "c")
+            return next((u, 1080) for u in links if size_of(u))
+
+        with mock.patch.object(grab.playlist, "resolve", side_effect=NotImplementedError), \
+                mock.patch.object(grab.playlist, "mp4_url", mp4_url), \
+                mock.patch.object(grab, "remote_size", lambda u, r: 100):
+            self.assertEqual(g.fresh_same_file(job), links[1])
+
+
 if __name__ == "__main__":
     unittest.main()
