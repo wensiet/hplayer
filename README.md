@@ -93,7 +93,7 @@ If the TV has changed its IP, delete `state/tv.json`.
 
 From then on `./hplayer tv`, "▶ On TV" and the Rakuten button open the app instead of the browser. Developer Mode switches itself off after 50 h unless extended: the running server extends it once a day (by hand: `python3 tv.py devmode`). Reinstall when the Mac's IP or the port changes.
 
-**Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). The TV's MAC address is remembered on the first connection, while the TV is on.
+**Turning on the TV from the Mac.** "▶ On TV" and "Open the player on the TV" turn on a switched-off TV by themselves. For this, enable "Turn on via Wi-Fi" ("Mobile TV On") on the TV once: Settings → General → Devices → TV Management (on older webOS: Settings → General → External Devices). On a Samsung: Settings → All Settings → Connection → Network → Expert Settings → "Power On with Mobile". Without it a Samsung can be woken only for a short while after it went to sleep, while it still answers on the network. The TV's MAC address is remembered on the first connection, while the TV is on.
 
 ## Samsung TVs, Firefox, settings
 
