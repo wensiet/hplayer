@@ -31,6 +31,16 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
 9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
 
+## Finish what you started
+
+A row of series from the watch history with episodes left after where the viewer stopped ("Next: S03E04 · 10 episodes left"), most-liked first, up to 10.
+
+- **How much is left comes from TMDB** (`/tv/{id}`: episodes aired per season, up to the last aired one; specials left out), cached for a week like the neighbour lists.
+- **Only series watched for a while:** at least 3 episodes. One or two is a taste, not a start, and such a series is already a "dropped" signal.
+- **Not series in the library**, watched or not, a subscription included: they have their own "Continue" row, and the history position is older than what was watched in hplayer (seen live: a show finished in hplayer came back at the history's S08E06).
+- **Not series rated below neutral, hidden, or marked "Finished it".** On the TV the buttons are "Finished it" (a positive seed, like "Already watched") and "Not interested" (hidden).
+- Why: the history has many series dropped mid-season that the user would come back to; before, they only fed the taste.
+
 ## The LLM pick (`llm.py`)
 
 The engine shortlists 60 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 18 and writes a reason for each, shown on the TV.

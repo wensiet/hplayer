@@ -52,8 +52,20 @@ class FakeTMDB:
                                {"id": DRAMA, "name": "Драма"}, {"id": CRIME, "name": "Криминал"}]}
         if path == "/trending/all/week":
             return {"results": [dict(show(9005, "Хит недели", [DRAMA]), media_type="tv")]}
-        _, _media, i, kind = path.split("/")
+        parts = path.split("/")
+        if len(parts) == 3:                       # /tv/<id>: details with seasons
+            return DETAILS.get(int(parts[2]), {})
+        _, _media, i, kind = parts
         return {"results": LISTS.get(int(i), {}).get(kind, [])}
+
+
+DETAILS = {   # Хороший новый: 3 seasons of 10 aired, the third still airing (6 out)
+    9010: {"id": 9010, "name": "Хороший новый", "overview": "o", "vote_average": 8.9, "vote_count": 9000,
+           "first_air_date": "2008-01-20", "genres": [{"id": DRAMA}], "poster_path": "/b.jpg",
+           "seasons": [{"season_number": 0, "episode_count": 4}, {"season_number": 1, "episode_count": 10},
+                       {"season_number": 2, "episode_count": 10}, {"season_number": 3, "episode_count": 10}],
+           "last_episode_to_air": {"season_number": 3, "episode_number": 6}},
+}
 
 
 def ep(series, s, e):
@@ -296,6 +308,28 @@ class RecsTest(unittest.TestCase):
         self.assertGreater(seeds["Удалённый фильм"]["weight"], 0)
         again = recs.Recs(self.dir)                                                       # survives a restart
         self.assertEqual(len(again.data["kept"]), 2)
+
+    def test_left_after(self):
+        counts = {1: 10, 2: 10, 3: 6}
+        self.assertEqual(recs.left_after((2, 4), counts), ((2, 5), 6, 12))
+        self.assertEqual(recs.left_after((2, 10), counts), ((3, 1), 0, 6))     # season done: next season
+        self.assertIsNone(recs.left_after((3, 6), counts))                    # caught up with what aired
+        self.assertEqual(recs.aired(DETAILS[9010]), counts)                   # specials out, season 3 so far
+
+    def test_unfinished_row(self):
+        hist = [{"title": "Хороший новый", "year": 2019, "media": "tv", "season": 2, "episode": 4, "at": NOW - 5 * DAY},
+                {"title": "Сериал Бета", "year": 2008, "media": "tv", "season": 5, "episode": 6, "at": NOW - 5 * DAY},
+                {"title": "Сериал Мю", "year": 2019, "media": "tv", "season": 1, "episode": 1, "at": NOW - 60 * DAY}]
+        r = recs.Recs(self.dir)
+        r.import_history(hist)
+        r.compute(self.items, self.progress, api=FakeTMDB())
+        unf = r.status()["unfinished"]
+        self.assertEqual([(u["title"], u["next"], u["left"], u["left_season"]) for u in unf],
+                         [("Хороший новый", [2, 5], 12, 6)])        # one episode of Мю is a taste, not a start
+        # Сериал Бета is in the library too, Сериал Гамма only as a subscription (no progress left):
+        # both have their own row in hplayer
+        r.hide(unf[0]["key"])
+        self.assertEqual(r.status()["unfinished"], [])
 
     def test_no_key(self):
         os.environ.pop("TMDB_API_KEY", None)
