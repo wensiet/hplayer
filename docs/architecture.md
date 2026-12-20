@@ -18,6 +18,7 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 - **We download from the place the TV is reading.** Seeking forward moves the download there, and a read of a chunk that is not downloaded yet waits for it.
 - As soon as `ftyp + moov + mdat header` have arrived, a symlink to the `.part` appears in `inputs/`, and the TV can already watch. When everything is downloaded, the `.part` takes the symlink's place.
 - A 403/404/410 response means the link has expired, and the download is paused (`expired`). A fresh link from the extension picks it up from the same place. The video key (`key_for`) does not depend on tokens in the URL.
+- **Every chunk must come from the same file size as the first one.** If the total in `Content-Range` differs from the size being built, the chunk is not written and is retried after a pause; a fresh link to another size is refused too. Why: the same CDN URL can answer with two different encodes (a 1080p episode once came as 512 MB and 947 MB from different requests). Chunks of both mixed into one file made it play for about half a minute and freeze, with the browser waiting on bytes that were not there.
 - If a chunk takes longer than 90 s to download (the CDN sometimes hangs on an uncached range), it is put aside with a growing pause, while the others keep downloading.
 - State is stored in `state/grabs/*.json` and survives a server restart.
 

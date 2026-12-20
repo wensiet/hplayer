@@ -119,6 +119,31 @@ class RecsTest(unittest.TestCase):
         _, again = self.run_engine(hidden=r.data["hidden"])
         self.assertNotIn(out[0]["key"], [i["key"] for i in again])
 
+    def test_already_watched(self):
+        r, out = self.run_engine()
+        target = next(i for i in out if i["title"] == "Футурама")
+        self.assertTrue(r.watched(target["key"]))
+        self.assertNotIn(target["key"], [i["key"] for i in r.status()["items"]])
+        self.assertFalse(r.watched(target["key"]))                      # already gone: nothing to mark
+        self.assertNotIn(target["key"], r.data["hidden"])               # liked, not "not interested"
+        self.assertEqual(r.status()["watched"], 1)                      # shown in the admin panel
+        self.assertFalse(r.status()["running"])
+        seen = {}
+
+        def fake_chat(key, system, user):
+            seen["user"] = user
+            return json.dumps({"picks": [{"key": "tv:60059", "why": "Сол"}], "extras": []}), {}
+
+        again = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        self.assertNotIn(target["key"], [i["key"] for i in again])      # not back in the row
+        self.assertIn("Футурама", seen["user"].split("Started and dropped")[0])   # now a watched seed
+
+    def test_marked_seed_has_a_known_match(self):
+        seeds = recs.marked_seeds({"tv:615": {"title": "Футурама", "year": 1999, "media": "tv", "tmdb": 615,
+                                              "genres": [ANIM], "at": NOW - 30 * DAY}}, now=NOW)
+        self.assertEqual(seeds[0]["match"]["id"], 615)                  # no TMDB search needed
+        self.assertGreater(seeds[0]["weight"], 0)                       # a positive signal
+
     def test_cold_start(self):
         self.progress = {self.items[0]["id"]: watched(NOW)}
         _, out = self.run_engine()
@@ -186,8 +211,9 @@ class RecsTest(unittest.TestCase):
         own = [i for i in out if i["source"] == "llm"]
         self.assertEqual([i["title"] for i in own], ["Хороший новый"])
         self.assertEqual(own[0]["why"], "Свежая находка")
-        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own title spread in
+        self.assertEqual(out[0]["title"], "Лучше звоните Солу")       # picks first, its own titles mixed in
         self.assertEqual(out[1]["title"], "Хороший новый")
+        self.assertEqual(len([i for i in out if i["source"] != "llm"]), len(set(i["key"] for i in out)) - 1)
         self.assertNotIn("Фильм, которого нет", [i["title"] for i in out])
         self.assertEqual(r.status()["llm"]["own"], 1)
 

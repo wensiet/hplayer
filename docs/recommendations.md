@@ -1,6 +1,6 @@
 # Recommendations
 
-Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and "Not interested".
+Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and three buttons: Back, Already watched, Not interested.
 
 ## Decisions
 
@@ -28,17 +28,17 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 6. **Rating floor:** below 6.5 with 200+ votes is never suggested; viewers clearly did not like it (live, Justice League 6.1 kept coming up).
 7. **Variety:** MMR (λ = 0.7): every next card must be good *and* unlike the ones already picked. How many cards one watched title may fill depends on its share of the interest (at least 3): a fixed cap of 3 left a 6-card row when almost everything came from one series.
 8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
-9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes; whatever gets watched becomes a new seed.
+9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
 
 ## The LLM pick (`llm.py`)
 
-The engine shortlists 40 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 12 and writes a reason for each, shown on the TV.
+The engine shortlists 60 candidates (same film quota and variety). The model sees the taste profile (what was watched and how much, what was dropped, what was hidden), picks 18 and writes a reason for each, shown on the TV.
 
 - **Model:** `deepseek/deepseek-v4-pro` through OpenRouter (key in `state/openrouter_key.txt` or `OPENROUTER_API_KEY`, model via `HPLAYER_LLM_MODEL`). The user's choice: this is a matter of taste, and the price difference to flash models is cents a month.
 - **Reasoning is off** (`reasoning.enabled = false`). Measured on the real prompt: with reasoning on, V4 Pro spent the whole token budget thinking and returned nothing; `effort: low` and `reasoning.max_tokens` were both ignored by the provider. Without reasoning it answers in ~14 s, and the picks are good.
 - **Cost:** ~$0.016 per recompute (~8k input tokens), so about $0.5 a month at one recompute a day.
-- **The model also adds up to 4 titles of its own** ("✦ AI pick" on the TV), spread through the row (2nd, 5th, 8th…). The user asked for it: the engine only sees TMDB's "watched together" lists, the model can bring a director's new film or a cult classic the lists never connect to the history. Every one is checked on TMDB before it is shown: it must exist under that title or original title with the year within one, not be watched, not be hidden, not already be in the row, and pass the rating floor. Unknown titles are dropped and logged. Live: 4 suggested, 3 passed (Parasite, Barry, Patriot).
-- **Picks from the shortlist are restricted to it:** unknown keys are dropped; if it picks fewer than 12, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
+- **The model also adds titles of its own** (up to 6, "✦ AI pick" on the card), mixed into the row (2nd, 6th, 10th…) on top of the 18 picks, so they do not take their slots. A separate "AI picks" row was tried and rejected by the user: the mixed row read better; what was missing was simply more recommendations (12 → 18 picks, shortlist 40 → 60). The user asked for it: the engine only sees TMDB's "watched together" lists, the model can bring a director's new film or a cult classic the lists never connect to the history. Every one is checked on TMDB before it is shown: it must exist under that title or original title with the year within one, not be watched, not be hidden, not already be in the row, and pass the rating floor. Unknown titles are dropped and logged. Live: 4 suggested, 3 passed (Parasite, Barry, Patriot).
+- **Picks from the shortlist are restricted to it:** unknown keys are dropped; if it picks fewer than 18, the engine tops the row up. No key, no network, an unparsable answer: the engine's row stays. Recommendations never break because of the LLM.
 - **Live example:** the engine alone gave Black Panther and Doctor Strange 2 (from Marvel); the model chose Better Call Saul, From, Pulp Fiction and Dune: Part Three, each with a reason tied to what the viewer watched.
 
 ## Importing history
@@ -51,10 +51,15 @@ Recomputed at most once a day, in the background, when the TV opens the home scr
 
 ## Access
 
-The TV may read the row (`GET /api/recs`) and say "Not interested" (`POST /api/recs/hide`); recompute and history import are for the Mac only, like the rest of the management API.
+The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute (`POST /api/recs/refresh`, also the **Recompute now** button in the admin panel) and history import are for the Mac only, like the rest of the management API. The admin panel shows the last result (when, how many, the AI pick's time and cost, or the error) and the counts of hidden / already watched titles.
 
 ## Rejected
 
 - A custom classifier or embeddings of overviews: too little data, dependencies, unpredictable.
 - Built-in search on specific sites in the public repository: site modules stay local (see AGENTS.md).
 - LLM reasoning mode: see above, it returned nothing within any budget we tried.
+
+## On the TV home screen
+
+- **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats. A slide change keeps the remote focus on the carousel and does not move the page: the older TV browser drops focus on `innerHTML`, and the next arrow press jumped back to the top.
+- **Details page:** overview, the reason, and one row of buttons: Back · Already watched · Not interested. The page closes back to the home screen, and the card is gone from both the row and the carousel at once.

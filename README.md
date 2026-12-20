@@ -39,7 +39,7 @@ Nothing gets installed, everything lives in this folder:
 While the server is running, the Mac does not go to sleep (`caffeinate -i`). The port is set with `HPLAYER_PORT`, the folder with `HPLAYER_INPUTS`. If you open the server by a name like `nas.home.arpa`, add it to `HPLAYER_HOSTS` (comma-separated), otherwise you get a 403.
 
 - **TV:** open `http://<Mac IP>:8080` in the LG browser (`./hplayer status` prints it) and bookmark it.
-- **Admin page:** `http://localhost:8080/admin`: drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV" and a remote.
+- **Admin page:** `http://localhost:8080/admin`: drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV", a remote, and a Recommendations panel with a "Recompute now" button.
 
 The TV is found on the network automatically (SSDP). The terminal needs the "Local Network" permission in the macOS privacy settings.
 If the TV has changed its IP, delete `state/tv.json`.

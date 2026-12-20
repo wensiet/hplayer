@@ -40,9 +40,9 @@ RECENCY_FLOOR = 0.3      # old taste never fades below this share
 REFRESH = 24 * 3600
 LIST_TTL = 7 * 24 * 3600 # TMDB neighbour lists change slowly: reuse them for a week
 EPISODES_PER_SEASON = 10 # imported history says "season 3 episode 2": roughly 22 episodes watched
-ROW = 12                 # recommendations shown
-SHORTLIST = 40           # candidates handed to the LLM (llm.py) to pick the row from
-EXTRAS = 4               # titles of its own the LLM may add (each checked on TMDB)
+ROW = 18                 # recommendations shown (plus the LLM's own titles mixed in)
+SHORTLIST = 60           # candidates handed to the LLM (llm.py) to pick the row from
+EXTRAS = 6               # titles of its own the LLM may add (each checked on TMDB), mixed into the row
 PER_SEED = 3             # at least this many allowed per seed; more for a seed with a bigger share of interest
 COEF = {"recommendations": 1.0, "similar": 0.5}
 # TMDB "similar" (keyword overlap) is mostly noise in practice (Terminator -> Pokemon 2000), so it is
@@ -191,6 +191,24 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
         elif weight > old["weight"]:              # watched both here and elsewhere: the stronger signal
             old.update(weight=s["weight"], last=max(old["last"], s["last"]), year=old["year"] or s["year"])
     out.sort(key=lambda s: -abs(s["weight"]))
+    return out
+
+
+def marked_seeds(marked, now=None):
+    """Seeds from what the viewer marked "already watched" in the row (Recs.watched). The TMDB id is
+    already known, so there is no search; it counts as one title's worth of interest, because for a
+    series we only know that it was watched, not how far."""
+    now = now or time.time()
+    out = []
+    for key, w in (marked or {}).items():
+        if not w.get("tmdb") or not w.get("title"):
+            continue
+        weight = recency((now - (w.get("at") or 0)) / 86400.0)
+        media = w.get("media") or "movie"
+        out.append({"key": key, "title": w["title"], "year": w.get("year"), "media": media,
+                    "weight": round(weight, 4), "last": w.get("at") or 0,
+                    "match": {"id": w["tmdb"], "media": media, "title": w["title"],
+                              "genres": w.get("genres") or []}})
     return out
 
 
@@ -421,7 +439,7 @@ class Recs:
         self.path = os.path.join(state_dir, "recs.json")
         self.lock = threading.Lock()
         self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
-                     "genres": {}, "llm": None}
+                     "genres": {}, "llm": None, "watched": {}}
         try:
             with open(self.path, encoding="utf-8") as f:
                 self.data.update(json.load(f))
@@ -438,7 +456,9 @@ class Recs:
     def status(self):
         with self.lock:
             return {"items": self.data["items"], "computed": self.data["computed"], "error": self.data.get("error"),
-                    "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm")}
+                    "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
+                    "running": self._running, "hidden": len(self.data.get("hidden") or {}),
+                    "watched": len(self.data.get("watched") or {})}
 
     def import_history(self, entries):
         """Replace the imported watch history (see parse_history)."""
@@ -455,6 +475,19 @@ class Recs:
                                         "at": time.time()}
             self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
             self._save()
+
+    def watched(self, key):
+        """Already watched: out of the row now, and a positive seed on the next recompute. Not "hidden":
+        the viewer liked it, so its look-alikes should not sink."""
+        with self.lock:
+            it = next((i for i in self.data["items"] if i["key"] == key), None)
+            if not it:
+                return False
+            self.data["watched"][key] = {"title": it.get("title"), "year": it.get("year"), "media": it.get("media"),
+                                         "tmdb": it.get("tmdb"), "genres": it.get("genres") or [], "at": time.time()}
+            self.data["items"] = [i for i in self.data["items"] if i["key"] != key]
+            self._save()
+        return True
 
     def stale(self):
         return time.time() - self.data["computed"] > REFRESH
@@ -511,14 +544,14 @@ class Recs:
         except Exception as e:     # TMDB trouble while checking: just no extras this time
             print("hplayer: recommendations: could not check the LLM's own titles:", e)
             extras = []
-        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW - len(extras)]]
-        for i, x in enumerate(extras):             # spread its own titles through the row: 2nd, 5th, 8th...
-            row.insert(min(len(row), 1 + i * 3), x)
+        row = [dict(by_key[p["key"]], why=p["why"]) for p in picks[:ROW]]
         for c in engine_row:                        # fewer picks than slots: top up from the engine
             if len(row) >= ROW:
                 break
-            if c["key"] not in {r["key"] for r in row}:
+            if c["key"] not in {r["key"] for r in row} | {x["key"] for x in extras}:
                 row.append(c)
+        for i, x in enumerate(extras):             # mixed in, not in a row of their own: 2nd, 6th, 10th...
+            row.insert(min(len(row), 1 + i * 4), x)
         info = {"model": llm.MODEL, "picked": len(picks), "own": len(extras), "own_suggested": len(own),
                 "seconds": round(time.time() - t0, 1),
                 "cost": usage.get("cost"), "at": time.time()}
@@ -532,10 +565,17 @@ class Recs:
             matches = dict(self.data["matches"])
             hidden = dict(self.data["hidden"])
             history = list(self.data.get("history") or [])
+            marked = dict(self.data.get("watched") or {})
             cache = dict(self.data.get("lists") or {})
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
+        keys = {s["key"] for s in seeds}
+        for s in marked_seeds(marked):         # "already watched": a positive seed, not a search
+            if s["key"] not in keys:
+                seeds.append(s)
+                keys.add(s["key"])
         for s in seeds:
-            s["match"] = match(api, s, matches)
+            if not s.get("match"):
+                s["match"] = match(api, s, matches)
         lists = {}
         for s in seeds:
             m = s["match"]
@@ -554,6 +594,7 @@ class Recs:
         if len([s for s in seeds if s["weight"] > 0]) < 3:
             trending = api.get("/trending/all/week").get("results") or []
         have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds if s.get("match")}
+        have |= set(marked)                    # "already watched" never comes back in the row
         cands = score(seeds, lists, hidden, have, trending)
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))

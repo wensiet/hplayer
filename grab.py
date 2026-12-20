@@ -149,6 +149,11 @@ class Expired(Exception):
     pass
 
 
+class WrongFile(Exception):
+    """The CDN answered with a different file (another size) than the one being downloaded."""
+    pass
+
+
 class Job:
     def __init__(self, mgr, st):
         self.mgr = mgr
@@ -298,6 +303,8 @@ class Job:
                         total = int(m.group(1))
                     elif r.status == 200:
                         total = int(r.headers.get("Content-Length") or 0) or None
+                    if total is not None and self.total and total != self.total:
+                        raise WrongFile("the CDN gave a %d-byte file instead of %d" % (total, self.total))
                     buf = bytearray()
                     want = end - start + 1
                     while len(buf) < want:
@@ -391,6 +398,19 @@ class Job:
                     end = min(self.total, start + CHUNK) - 1
                     try:
                         data, _ = self._fetch(start, end, attempts=1)
+                    except WrongFile as e:
+                        # never mix chunks of two files/encodes: back off a little like on a CDN error
+                        with self.cond:
+                            self.done[i] = 0
+                            self.fails[i] = self.fails.get(i, 0) + 1
+                            self.retry_at[i] = time.time() + min(5 * 2 ** (self.fails[i] - 1), 120)
+                            self.streak += 1
+                            self.note = str(e)
+                            lag = self.streak >= LAG_STREAK
+                        print("hplayer: grab %s: %s" % (self.key, e))
+                        if lag:
+                            self.lagging()
+                        continue
                     except OSError as e:
                         # this chunk is stuck (the CDN sometimes hangs on a range it hasn't cached):
                         # put it aside with a growing pause and keep fetching the others
@@ -586,6 +606,9 @@ class Grabber:
         job = self.jobs.get(key)
         if not job or job.status in ("done", "cancelled"):
             return None
+        if job.total and remote_size(mp4, referer) != job.total:
+            print("hplayer: grab %s: fresh link is another file, keeping the current one" % job.key)
+            return None
         if job.new_url(mp4):
             print("hplayer: grab %s: fresh link from the browser" % job.key)
         job.referer = referer or job.referer
@@ -759,11 +782,18 @@ class Grabber:
             raise first
 
     def swap_link(self, job):
-        """CDN lags on a series episode: a fresh link from the player, no Chrome involved."""
+        """CDN lags on a series episode: a fresh link from the player, no Chrome involved.
+        Only a link to a file of the same size: a CDN can hold two encodes and another one's
+        chunks written into this file made it unplayable partway through."""
         try:
             url, _ = self._fresh_url_once(job.source)
         except (OSError, ValueError) as e:
-            print("hplayer: grab %s: no fresh link from the player (%s)" % (job.key, e))
+            print("hplayer: grab %s: no fresh link from the player (%s)" % (job.key, str(e)[:80]))
+            return
+        size = remote_size(url, None)
+        if job.total and size != job.total:
+            print("hplayer: grab %s: fresh link is another file (%s bytes vs %d), keeping the current one"
+                  % (job.key, size, job.total))
             return
         if job.new_url(url):
             print("hplayer: grab %s: CDN lags, switched to a fresh link from the player" % job.key)
@@ -781,6 +811,10 @@ class Grabber:
             url, _ = self._fresh_url(job.source)
         except (OSError, ValueError) as e:
             job.note = "could not refresh the link (%s): open the series in the browser" % str(e)[:60]
+            return
+        size = remote_size(url, None)
+        if job.total and size != job.total:
+            job.note = "the player gave another encode (%s bytes); open the series in the browser" % size
             return
         job.url = url
         print("hplayer: grab %s: fresh link from the player" % job.key)
