@@ -32,6 +32,8 @@ Entry format: the **decision**, then why. Add new entries to the right section, 
 
 ## Admin page (`/admin`, on the Mac)
 
+- **The Mac app (`mac-app/`) shows this page in its own window.** Closing the window keeps the menu bar icon; the Dock icon brings the window back. The menu bar icon shows how many downloads run, and its menu shows the server, what plays on the TV (pause, next episode) and the downloads. A notification says when a download finishes (not on the first look after start, so old downloads do not pop up). Why: the admin page is checked often, and a browser tab gets lost among the others.
+
 - **The admin page opens only on the Mac itself (`http://localhost:<port>/admin`).** From a phone or another computer it answers 403. Why: the server has no login, see "Security" in architecture.md.
 - **Everything in one place:** drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV" and a remote.
 - **Recommendations panel, at the bottom of the right column** (after "From Downloads"), so the right column stays TV · Upload · downloads first: what was computed and when, how many titles, what the AI pick did (picks, its own, time, cost, or the error), the counts of "not interested" / "already watched", and a **Recompute now** button. The recompute runs in the background, the panel polls `/api/recs` until it is done and shows the result; the button is disabled while it runs or without a TMDB key. Why: the row recomputes by itself only once a day, and after the feedback buttons on the TV or an imported history there was no way to see the new row without waiting or `curl`.
