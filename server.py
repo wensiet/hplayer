@@ -865,25 +865,6 @@ def tv_keep_front(url, wait=25):
 TV_BUTTON_APP = os.environ.get("HPLAYER_TV_BUTTON_APP", "ui30")   # Rakuten TV: its remote button opens hplayer; "" = off
 
 
-def resume_path():
-    """Where the viewer left off: the last thing played, or the next episode if it was finished."""
-    prog = load_progress()
-    if not prog:
-        return "/"
-    last = max(prog, key=lambda k: prog[k].get("updated") or 0)
-    ids = [i["id"] for i in library_items()]
-    target = last
-    if series.is_watched(prog[last]):
-        items = {i["id"]: i for i in library_items()}
-        it = items.get(last)
-        i = ids.index(last) if last in ids else -1
-        nxt = items.get(ids[i + 1]) if 0 <= i < len(ids) - 1 else None
-        target = nxt["id"] if it and nxt and it.get("series") and nxt.get("series") == it.get("series") else None
-    if not target or target not in ids:
-        return "/"
-    return "/?r=%d#play/%s" % (time.time(), quote(target, safe=""))
-
-
 def tv_button_fire(app):
     import tv
     t = tv.find()
@@ -894,12 +875,12 @@ def tv_button_fire(app):
         pass
     finally:
         t.close()
-    tv_open_fullscreen(resume_path())
+    tv_open_fullscreen("/?r=%d" % time.time())   # the home screen: "Continue" is its first row
 
 
 def tv_button_loop():
     """Turn a remote button we don't need into an hplayer button: when the app it launches comes to the
-    front, close it and open the player where the viewer left off. webOS gives no key events for app
+    front, close it and open hplayer's home screen. webOS gives no key events for app
     buttons, but it pushes which app is in front (a subscription: no polling, no traffic while idle)."""
     if not TV_BUTTON_APP:
         return
