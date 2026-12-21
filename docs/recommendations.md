@@ -53,8 +53,13 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 - **The questions come from the LLM, for this title:** the first is what hooked them (4-6 options specific to the title, several may be ticked), the second the format (one answer), a third only if it helps. The TV adds "Any" to one-answer questions; "Next" with nothing ticked means no preference. Remembered per title for a month (`like_q` in `state/recs.json`): the same title gets the same questions, and the second time there is no wait.
 - **The titles come from the LLM too** (15, with a reason tied to what was ticked), with the taste profile so it does not name what was watched, and each is checked on TMDB like its own titles in the row (exists, the year within one, not watched, not hidden, rating floor). Shown as a list in the right panel; OK opens the title page, Back from it comes back to the list.
 - **Without an LLM key, or when it fails or nothing checks out:** no questions, TMDB's "watched together" list for the title. The button is always there.
+- **Also for library titles:** the series page and the credits of what has nothing after it (see ux.md). `GET /api/like/lookup` turns the library title into a TMDB one (the engine's cached match, else a search; details cached for a week).
 - **The answers teach the taste:** the last 10 ("what hooked them in Fargo: black humour, snowy noir") go into the LLM's profile for the daily row. The viewer told us what they like; forgetting it would be a waste.
 - **Cost:** two short LLM calls (~$0.005), only when the viewer presses the button.
+
+## Later
+
+Titles saved with "Later" on the TV (`POST /api/recs/later`, stored in `later` in `state/recs.json`; the TV sends only the key, the title, year, genres, overview and pictures are TMDB's, fetched by the id) are positive seeds worth 0.6 of a title (fading with time like the others: a wish, not a watch) and are never suggested while saved: they have their own row on Home. "Already watched", "Not interested" and adding from the sites take a title off Later.
 
 ## Favourite people
 
@@ -139,7 +144,7 @@ Recomputed at most once a day, in the background, when the TV opens the home scr
 
 The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute (`POST /api/recs/refresh`, also the **Recompute now** button in the admin panel) and history import are for the Mac only, like the rest of the management API. The admin panel shows the last result (when, how many, the AI pick's time and cost, or the error) and the counts of hidden / already watched titles.
 
-**What the TV sends is checked, because any device at home may send it:** signals keep a clipped title, a plausible year and a few integer genres, the media type from the key; "More like this" answers are kept for the taste only when they are the questions and options this server got from the LLM for that title (no free text reaches the profile or the prompt); its questions are cached under the id and the title and year the request names, so a request with a wrong title cannot spoil the questions of the real one.
+**What the TV sends is checked, because any device at home may send it:** signals keep a clipped title, a plausible year and a few integer genres, the media type from the key; "More like this" answers are kept for the taste only when they are the questions and options this server got from the LLM for that title (no free text reaches the profile or the prompt); its questions are cached under the id and the title and year the request names, so a request with a wrong title cannot spoil the questions of the real one; "Later" takes only the key and fetches the rest from TMDB. Picture paths must look like TMDB's (`/abc.jpg`) or are dropped: the TV puts them in a CSS `url('…')`.
 
 ## Rejected
 

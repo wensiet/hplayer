@@ -727,11 +727,13 @@ REMOTE = Remote()
 
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
 TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs", "/api/search",
+          "/api/like/lookup",                     # a library title as a TMDB title, for "More like this"
           "/api/find", "/api/find/status")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
 TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched",   # feedback on the TV
            "/api/recs/signal",                    # what the viewer does with the suggestions (recs.Recs.signal)
            "/api/like/questions", "/api/like/titles",   # "More like this" on the title page
+           "/api/recs/later",                     # "Later" on the title page
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
 
 
@@ -1269,6 +1271,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
                 return self._json(recs_status())
+            if path == "/api/like/lookup":        # ?title=&media=tv|movie&year=
+                qs = parse_qs(urlparse(self.path).query)
+                arg = lambda k: (qs.get(k) or [""])[0].strip()
+                try:
+                    if not arg("title") or arg("media") not in ("tv", "movie"):
+                        raise ValueError("title and media (tv or movie) needed")
+                    it = RECS.lookup(arg("title")[:200], arg("media"), _int_or_none(arg("year")))
+                    if not it:
+                        return self._err(404, "not found on TMDB")
+                    return self._json(mark_have(dict(it), library_index()))
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
+                except ValueError as e:
+                    return self._err(400, str(e))
+                except OSError as e:
+                    return self._err(502, str(e))
             if path == "/api/find/status":
                 try:
                     return self._json(find_status((parse_qs(urlparse(self.path).query).get("add") or [""])[0]))
@@ -1471,6 +1489,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recs/signal":        # {events: [{key, kind, ...}]}: shown / open / back / find / add
                 events = data.get("events")
                 return self._json({"ok": True, "n": RECS.signal(events[:200] if isinstance(events, list) else [])})
+            if path == "/api/recs/later":         # {key, on}: save a title for later, or take it off
+                try:
+                    return self._json({"ok": True, "on": RECS.later(str(data.get("key") or ""), bool(data.get("on", True)))})
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
+                except ValueError as e:
+                    return self._err(400, str(e))
+                except OSError as e:
+                    return self._err(502, str(e))
             if path in ("/api/like/questions", "/api/like/titles"):   # {item, answers: [{q, picked}]}
                 try:
                     item = like_item(dict(data.get("item") or {}))

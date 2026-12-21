@@ -216,6 +216,8 @@
   .show-head { padding: 20px 0 10px; }
   .show-title { font-size: 58px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.6px; text-shadow: 0 2px 16px rgba(0,0,0,.5); }
   .show-sub { color: rgba(255,255,255,.65); font-size: 21px; }
+  .show-acts { margin-top: 22px; }
+  .btn.wait { -webkit-animation: skel 1.4s ease-in-out infinite; animation: skel 1.4s ease-in-out infinite; }   /* looking it up */
   .ep { display: flex; align-items: center; padding: 16px 22px; margin: 8px 0; border-radius: 24px;
     background: rgba(255,255,255,.06); outline: none; cursor: pointer; transition: transform .14s; }
   .ep:focus, .ep.focus { background: rgba(255,255,255,.16); box-shadow: 0 0 0 3px #fff, 0 16px 40px rgba(0,0,0,.45); transform: scale(1.015); }
@@ -470,7 +472,7 @@
   }
 
   // ---------------------------------------------------------------- recommendations (recs.py)
-  var recItems = [], recUnfinished = [], recRows = [], recsAt = 0;
+  var recItems = [], recUnfinished = [], recRows = [], recLater = [], libItems = [], recsAt = 0;
   function loadRecs() {
     if (Date.now() - recsAt < 600000) return;
     recsAt = Date.now();
@@ -480,6 +482,7 @@
       recItems = data.items || [];
       recUnfinished = data.unfinished || [];
       recRows = data.rows || [];
+      recLater = data.later || [];
       if (view === "home" && (had || recItems.length || recUnfinished.length)) { renderHome(); }
     });
   }
@@ -515,7 +518,7 @@
     heroTimer = setInterval(function () { if (view === "home") heroStep(1); }, 8000);
   }
   function recByKey(k) {
-    var all = recItems.concat(recUnfinished, srItems, likeRes);
+    var all = recItems.concat(recUnfinished, srItems, likeRes, recLater, libItems);
     for (var r = 0; r < recRows.length; r++) all = all.concat(recRows[r].items);
     for (var i = 0; i < all.length; i++) if (all[i].key === k) return all[i];
     return null;
@@ -528,6 +531,7 @@
   function recSub(r) {
     if (r.source === "unfinished") return leftText(r);
     if (r.source === "llm") return [r.year, "✦ AI pick"].filter(Boolean).join(" · ");
+    if (r.source === "later") return [r.year, r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
     return [r.year, r.because && r.because.length ? "because of " + r.because[0] : (r.media === "tv" ? "series" : "film")].filter(Boolean).join(" · ");
   }
   function recCard(r) {
@@ -545,8 +549,9 @@
     var meta = (r.rating ? "<b>★ " + r.rating.toFixed(1) + "</b>" : "") +
       esc([r.year, r.media === "tv" ? "series" : "film", r.votes ? r.votes + " votes" : ""].filter(Boolean).join(" · "));
     var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" :
-      r.source === "search" ? "Search" : r.source === "like" ? "✦ More like " + (likeFor ? likeFor.title : "this") : "You might like";
-    var mine = r.source !== "search" && r.source !== "like";   // feedback on the recommendations: not for a title the viewer looked up
+      r.source === "search" ? "Search" : r.source === "like" ? "✦ More like " + (likeFor ? likeFor.title : "this") :
+      r.source === "lib" ? "In your library" : isLater(r.key) ? "Saved for later" : "You might like";
+    var mine = r.source !== "search" && r.source !== "like" && r.source !== "lib";   // feedback on the recommendations: not for a title the viewer looked up
     if (mine && recOpen !== k) { recOpen = k; recActed = false; recSig(r, "open"); }
     var stopped = r.stopped ? "You stopped after " + epLabel({ season: r.stopped[0], episode: r.stopped[1] }) + ". " +
       leftText(r) + (r.left_season && r.left_season !== r.left ? " (" + r.left_season + " in this season)" : "") : "";
@@ -563,6 +568,7 @@
       (r.have ? '<div class="btn pri f" tabindex="0" data-' + (r.have.show ? 'show="' + esc(r.have.show) : 'play="' + esc(r.have.id)) + '">' + ICON.play + "Play</div>" :
         sitesOn ? '<div class="btn pri f" tabindex="0" data-find="' + esc(r.key) + '">' + ICON.find + "Find on sites</div>" : "") +
       '<div class="btn sm f" tabindex="0" data-like="' + esc(r.key) + '">' + ICON.like + "More like this</div>" +
+      (r.source !== "lib" && !r.have ? '<div class="btn sm f" tabindex="0" data-later="' + esc(r.key) + '">' + laterLabel(r.key) + "</div>" : "") +
       (mine ? '<div class="btn sm f" tabindex="0" data-watched="' + esc(r.key) + '">' + ICON.seen +
         (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
         '<div class="btn sm f" tabindex="0" data-hide="' + esc(r.key) + '">' + ICON.down + "Not interested</div>" : "") +
@@ -570,6 +576,7 @@
     findClose();
     focusEl(focusables()[0]);
     if (likeBack && likeFor && likeFor.key === k && likeRes.length) likeResults();   // back from one of its titles
+    else if (likeAuto === k) { likeAuto = null; likeStart(r); }   // "More like this" pressed on the series page or at the credits
   }
   function dropRec(k, msg) {
     recActed = true;
@@ -579,6 +586,9 @@
     keep = [];
     for (i = 0; i < recUnfinished.length; i++) if (recUnfinished[i].key !== k) keep.push(recUnfinished[i]);
     recUnfinished = keep;
+    keep = [];
+    for (i = 0; i < recLater.length; i++) if (recLater[i].key !== k) keep.push(recLater[i]);
+    recLater = keep;                         // the server drops it from Later too
     for (var r = 0; r < recRows.length; r++) {
       keep = [];
       for (i = 0; i < recRows[r].items.length; i++) if (recRows[r].items[i].key !== k) keep.push(recRows[r].items[i]);
@@ -596,6 +606,36 @@
     xhr("POST", "/api/recs/watched", { key: k }, function () {});
     dropRec(k, "Marked as watched");
   }
+  // "Later": saved on the Mac, its own row on Home; it teaches the taste like a wish (recs.py)
+  function isLater(k) { for (var i = 0; i < recLater.length; i++) if (recLater[i].key === k) return true; return false; }
+  function laterLabel(k) { return isLater(k) ? ICON.laterOn + "In Later" : ICON.later + "Later"; }
+  function toggleLater(el, k) {
+    var r = recByKey(k), on = !isLater(k), keep = [];
+    if (!r) return;
+    recActed = true;
+    xhr("POST", "/api/recs/later", { key: k, on: on }, function (err, d, text) { if (err) toast("Could not save it: " + errText(err, text)); });
+    for (var i = 0; i < recLater.length; i++) if (recLater[i].key !== k) keep.push(recLater[i]);
+    if (on) keep.unshift(r);
+    recLater = keep;
+    el.innerHTML = laterLabel(k);
+    toast(on ? "Saved for later: it is on Home" : "Removed from Later");
+  }
+  // a library title (the series page, a film or series that just ended) as a TMDB title: open its page and ask
+  var likeAuto = null;
+  function likeFromLibrary(title, media, year, el) {
+    if (el) el.className += " wait";
+    xhr("GET", "/api/like/lookup?title=" + encodeURIComponent(title) + "&media=" + media + (year ? "&year=" + year : ""), null, function (err, it, text) {
+      if (el) el.className = el.className.replace(/ wait/g, "");
+      if (err || !it) return toast(err === 503 ? "“More like this” needs a TMDB key on the Mac" : "Could not find it on TMDB: " + errText(err, text));
+      var keep = [it];
+      for (var i = 0; i < libItems.length; i++) if (libItems[i].key !== it.key) keep.push(libItems[i]);
+      libItems = keep.slice(0, 20);
+      likeAuto = it.key;
+      if (view === "player") location.replace("#rec/" + encodeURIComponent(it.key));   // Back must not replay the credits
+      else go("#rec/" + encodeURIComponent(it.key));
+    });
+  }
+
   // What the viewer does with the suggestions, learned without asking (recs.Recs.signal): shown (a carousel
   // slide, a card the focus passed over), open, back (left the title page doing nothing), find, add.
   // Sent in batches; the row does not change until the next recompute, so nothing moves under the remote.
@@ -627,6 +667,8 @@
     play: svg('<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.8l11-7.4c.6-.4.6-1.3 0-1.7l-11-7.3C7.9 3.3 7 3.8 7 4.6z"/>', true),
     find: LOUPE,
     like: svg('<path d="M12 2.5l2.1 6.2 6.4 1.3-6.4 1.9L12 18.5l-2.1-6.6-6.4-1.9 6.4-1.3z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>', true),
+    later: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>'),
+    laterOn: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>', true),
     seen: svg('<path d="M21 11.1V12a9 9 0 1 1-5.3-8.2"/><path d="M21 4.5L12 13.5l-2.8-2.8"/>'),
     down: svg('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4v7a2.3 2.3 0 0 1-2.3 2H17"/>')
   };
@@ -971,6 +1013,11 @@
       for (i = 0; i < recUnfinished.length; i++) html += recCard(recUnfinished[i]);
       html += LINE_END;
     }
+    if (mine && recLater.length) {           // saved with "Later" on a title page
+      html += lineStart("Later", recLater.length);
+      for (i = 0; i < recLater.length; i++) html += recCard(recLater[i]);
+      html += LINE_END;
+    }
     if (!mine) {                             // For you: the picks not already in a themed row, then the themes
       var inRows = {};
       for (var t = 0; t < recRows.length; t++) for (i = 0; i < recRows[t].items.length; i++) inRows[recRows[t].items[i].key] = 1;
@@ -1030,7 +1077,8 @@
     show("show");
     var rs = resumeOf(eps);
     var html = '<div class="show-head"><div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
-      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div></div>";
+      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>" +
+      '<div class="show-acts"><div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
     var season = -1;
     for (var i = 0; i < eps.length; i++) {
       var e = eps[i];
@@ -1043,7 +1091,7 @@
     }
     $("showScroll").innerHTML = html;
     // focus: where we stopped, else remembered, else first unwatched
-    var all = focusables();
+    var all = $("showScroll").querySelectorAll(".ep");   // the episodes only: the header has a button too
     if (rs) focusEl(all[eps.indexOf(rs.it)]);
     else if (!restoreFocus("show:" + currentShow)) {
       for (i = 0; i < eps.length; i++) if (!watched(eps[i])) { focusEl(all[i]); break; }
@@ -1168,6 +1216,12 @@
     if (el.getAttribute("data-kclr")) return kbType("");
     var kl = el.getAttribute("data-kl");
     if (kl) { kbLang = kl; return kbRender(true); }
+    var lt = el.getAttribute("data-later");
+    if (lt) return toggleLater(el, lt);
+    if (el.getAttribute("data-likeshow")) {
+      var se = groups().shows[currentShow] || [];
+      return likeFromLibrary(currentShow, "tv", se.length ? se[0].year : null, el);
+    }
     var lk = el.getAttribute("data-like");
     if (lk) return likeStart(recByKey(lk));
     var lo = el.getAttribute("data-lo");
@@ -1405,12 +1459,23 @@
   }
   v.addEventListener("timeupdate", function () {
     if (view !== "player" || creditsShown || v.paused || !playing || !isFinite(v.duration)) return;
-    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); startNextCountdown(null); }
+    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); if (!startNextCountdown(null)) offerMoreLike(); }
   });
   v.addEventListener("ended", function () {
     saveProgress(true);
-    if (!startNextCountdown(5)) back();
+    if (!startNextCountdown(5) && !endOffer) back();   // the "More like this" card stays until OK or Back
   });
+  // nothing after this one (the last episode in the library, or a film): at the credits, offer "More like this".
+  // Only offered: nothing opens unless the viewer presses OK.
+  var endOffer = null;
+  function offerMoreLike() {
+    if (!playing || nextTimer) return;
+    endOffer = { title: playing.series || playing.title, media: playing.series ? "tv" : "movie", year: playing.year };
+    $("nextHead").innerHTML = 'Finished <span class="k">OK — more like this · Back — hide</span>';
+    $("nextTitle").innerHTML = esc(endOffer.title);
+    $("next").className = "next on";
+    nextTimer = true;
+  }
   function prevEpisode(it) {
     if (!it || !it.series) return null;
     var eps = groups().shows[it.series] || [];
@@ -1433,7 +1498,7 @@
     $("nextBtn").className = "chip" + (n ? "" : " off");
   }
   $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
-  function hideNext() { if (nextTimer !== true) clearInterval(nextTimer); nextTimer = null; $("next").className = "next"; }
+  function hideNext() { if (nextTimer !== true) clearInterval(nextTimer); nextTimer = null; endOffer = null; $("next").className = "next"; }
 
   function applySubs() {
     for (var i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = subsOn ? "showing" : "hidden";
@@ -1533,7 +1598,8 @@
       if (view === "player" && nextTimer) hideNext(); else back();
     } else if (view === "player") {
       if (k === K.OK || k === K.SPACE || k === K.PLAYPAUSE || k === K.S_PLAYPAUSE) {
-        if (nextTimer) { hideNext(); var n = nextEpisode(playing); if (n) location.replace("#play/" + encodeURIComponent(n.id)); }
+        if (endOffer) { var eo = endOffer; hideNext(); likeFromLibrary(eo.title, eo.media, eo.year); }
+        else if (nextTimer) { hideNext(); var n = nextEpisode(playing); if (n) location.replace("#play/" + encodeURIComponent(n.id)); }
         else { togglePlay(); showOsd(); }
       }
       else if (k === K.PLAY) { if (v.paused) togglePlay(); }

@@ -76,7 +76,8 @@ SHOWN_FREE = 3           # days a title may be on the screen, never opened, befo
 SHOWN_DECAY, SHOWN_FLOOR = 0.85, 0.4   # x0.85 for every further day, down to 40%
 BACK_DECAY, BACK_FLOOR = 0.85, 0.6     # opened and left with Back: x0.85 each time, down to 60%
 FIND_BOOST = 1.2         # looked for on the sites, not added (yet): kept up in the row
-WANT_WEIGHT = {"find": 0.4, "add": 0.8}   # a positive seed: looked for it / added it to the library
+WANT_WEIGHT = {"find": 0.4, "add": 0.8}
+LATER_WEIGHT = 0.6       # saved for later on the TV: a positive seed (wanted, not watched yet)   # a positive seed: looked for it / added it to the library
 LIKE_N = 15              # "More like this": titles the LLM is asked for (each checked on TMDB)
 LIKE_Q_TTL = 30 * 24 * 3600   # its questions for a title are remembered for a month: the same title, the same questions
 ASKED_KEEP = 10          # the last answers ("what hooked you in Fargo") kept for the taste profile
@@ -896,9 +897,15 @@ def mix_rows(themed, engine, main=()):
     return out
 
 
+IMG_PATH = re.compile(r"^/[\w.-]{1,100}$")
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
+    # the TV puts these in a CSS url('...'): a TMDB picture path and nothing else (no quotes, brackets, spaces)
+    r = dict(r, poster_path=r.get("poster_path") if IMG_PATH.match(str(r.get("poster_path") or "")) else None,
+             backdrop_path=r.get("backdrop_path") if IMG_PATH.match(str(r.get("backdrop_path") or "")) else None)
     return {"key": c["key"], "media": c["media"], "tmdb": c["id"],
             "title": r.get("name") or r.get("title"), "original_title": r.get("original_name") or r.get("original_title"),
             "year": _year(r), "overview": r.get("overview") or "", "rating": round(r.get("vote_average") or 0, 1),
@@ -920,7 +927,7 @@ class Recs:
         self.path = os.path.join(state_dir, "recs.json")
         self.lock = threading.Lock()
         self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
-                     "genres": {}, "llm": None, "watched": {}, "signals": {}}
+                     "genres": {}, "llm": None, "watched": {}, "signals": {}, "later": {}}
         self._mtime = None
         self._load()
         self._running = False
@@ -950,6 +957,8 @@ class Recs:
             self._load()
             return {"items": self.data["items"], "unfinished": self.data.get("unfinished") or [],
                     "rows": self.data.get("rows") or [],
+                    "later": sorted((dict(v, key=k, source="later") for k, v in (self.data.get("later") or {}).items()),
+                                    key=lambda x: -(x.get("at") or 0)),
                     "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
@@ -1005,10 +1014,12 @@ class Recs:
         return next((i for lst in self._lists() for i in lst if i["key"] == key), None)
 
     def _lists(self):
-        return [self.data.get("items") or [], self.data.get("unfinished") or []] + \
+        later = [dict(v, key=k) for k, v in (self.data.get("later") or {}).items()]
+        return [self.data.get("items") or [], self.data.get("unfinished") or [], later] + \
                [r["items"] for r in self.data.get("rows") or []]
 
     def _drop(self, key):
+        (self.data.get("later") or {}).pop(key, None)     # watched or not interested: not "later" any more
         self.data["items"] = [i for i in self.data.get("items") or [] if i["key"] != key]
         self.data["unfinished"] = [i for i in self.data.get("unfinished") or [] if i["key"] != key]
         for r in self.data.get("rows") or []:
@@ -1065,6 +1076,8 @@ class Recs:
                     g["backs"] = (g.get("backs") or 0) + 1
                 else:
                     g[kind] = now
+                    if kind == "add":                     # it is in the library now
+                        (self.data.get("later") or {}).pop(key, None)
                 g["at"] = now
                 n += 1
             for k in [k for k, g in sig.items() if now - (g.get("at") or 0) > SIGNAL_TTL]:
@@ -1072,6 +1085,60 @@ class Recs:
             if n:
                 self._save()
         return n
+
+    def later(self, key, on=True, api=None):
+        """Save a title for later (the TV's title page), or take it off. Only the key comes from the request:
+        any device at home may call this, so the title, year, genres, overview and pictures (shown on the TV,
+        and the title in the LLM's prompt) are TMDB's, fetched by the id here."""
+        key = str(key or "")
+        if not KEY_RE.match(key):
+            raise ValueError("bad key")
+        entry = None
+        if on:
+            media, tid = key.split(":")
+            d = (api or TMDB(load_key(self.state_dir))).get("/%s/%s" % (media, tid))
+            if not d.get("id"):
+                raise ValueError("not on TMDB")
+            d["genre_ids"] = [g["id"] for g in d.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("id"), int)]
+            it = present({"key": key, "media": media, "id": int(tid), "raw": d, "because": {}, "genres": d["genre_ids"], "score": 0.0})
+            entry = {k: it.get(k) for k in ("title", "original_title", "year", "media", "tmdb", "genres", "overview",
+                                             "rating", "votes", "poster", "backdrop", "thumb")}
+            entry["at"] = time.time()
+        with self.lock:
+            self._load()
+            lst = self.data.setdefault("later", {})
+            if entry:
+                lst[key] = entry
+            else:
+                lst.pop(key, None)
+            self._save()
+        return on
+
+    def lookup(self, title, media, year=None, api=None):
+        """A library title (a series on its page, a film that just ended) as a TMDB title the TV can show and
+        ask "More like this" about: the engine's cached match, else a search; details cached for a week."""
+        api = api or TMDB(load_key(self.state_dir))
+        seed = {"key": media + ":" + _norm(title), "title": title, "media": media, "year": year}
+        with self.lock:
+            self._load()
+            matches = dict(self.data.get("matches") or {})
+            got = (self.data.get("lib_items") or {}).get(seed["key"])
+        if got and time.time() - got.get("at", 0) < LIST_TTL:
+            return got["item"]
+        m = match(api, seed, matches)
+        if not m:
+            return None
+        d = api.get("/%s/%d" % (media, m["id"]))
+        d["genre_ids"] = [g["id"] for g in d.get("genres") or [] if isinstance(g, dict) and "id" in g]
+        item = dict(present({"key": "%s:%d" % (media, m["id"]), "media": media, "id": m["id"], "raw": d,
+                             "because": {}, "genres": d["genre_ids"], "score": 0.0}), source="lib")
+        with self.lock:
+            cache = self.data.setdefault("lib_items", {})
+            cache[seed["key"]] = {"at": time.time(), "item": item}
+            for k in [k for k, v in cache.items() if time.time() - v.get("at", 0) > LIST_TTL]:
+                del cache[k]
+            self._save()
+        return item
 
     def like_questions(self, item, chat_fn=None):
         """The 2-3 questions the TV asks before "More like this" ([{q, multi, options}]), remembered per
@@ -1249,12 +1316,18 @@ class Recs:
             marked = dict(self.data.get("watched") or {})
             signals = {k: dict(v) for k, v in (self.data.get("signals") or {}).items()}
             asked = list(self.data.get("asked") or [])
+            later = dict(self.data.get("later") or {})
             cache = dict(self.data.get("lists") or {})
             looked = {k: v for k, v in (self.data.get("looked") or {}).items()
                       if time.time() - v.get("at", 0) < LOOKUP_TTL}
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history)
         keys = {s["key"] for s in seeds}
         for s in marked_seeds(marked):         # "already watched": a positive seed, not a search
+            if s["key"] not in keys:
+                seeds.append(s)
+                keys.add(s["key"])
+        for s in marked_seeds({k: v for k, v in later.items() if k not in marked and k not in hidden},
+                              weight_of=lambda g: LATER_WEIGHT):   # saved for later: wanted, and in its own row
             if s["key"] not in keys:
                 seeds.append(s)
                 keys.add(s["key"])
