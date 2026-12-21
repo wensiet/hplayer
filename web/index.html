@@ -224,6 +224,14 @@
   .ep.remote { opacity: .5; }
   .ep.remote:focus, .ep.remote.focus { opacity: .9; }
   .ep.current { background: rgba(0,145,255,.16); }
+  /* seasons as tabs, one season shown: South Park's 26 seasons were one long list to scroll through */
+  .sbar { margin: 4px -72px 14px; }
+  .sline { white-space: nowrap; overflow: hidden; padding: 14px 72px; }
+  .stab { display: inline-block; font-size: 21px; font-weight: 600; padding: 12px 24px; margin-right: 10px; border-radius: 26px;
+    background: rgba(255,255,255,.08); color: rgba(255,255,255,.75); outline: none; transition: transform .15s, background-color .15s, color .15s; }
+  .stab.on { background: #0091ff; color: #fff; }
+  .stab:focus, .stab.focus { background: #f5f5f7; color: #111; transform: scale(1.06); }
+  .stab small { font-size: 17px; margin-left: 8px; opacity: .8; }
   .ep .w.cur { color: #64b5ff; margin-right: 18px; }
   .ep .n { width: 80px; font-size: 28px; font-weight: 700; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
   .ep.current .n, .ep:focus .n { color: #fff; }
@@ -1071,31 +1079,98 @@
   }
 
   // ---------------------------------------------------------------- show page
+  // the series page: seasons as tabs, one season's episodes at a time. The season shown: the one picked on this page
+  // before, else where the viewer stopped, else the first with something unwatched.
+  var showSeason = {};
+  function seasonKey(e) { return e.season != null ? String(e.season) : "x"; }
+  function seasonEps(eps, key) {
+    var out = [];
+    for (var i = 0; i < eps.length; i++) if (seasonKey(eps[i]) === key) out.push(eps[i]);
+    return out;
+  }
+  var showSig = null;
   function renderShow() {
     var eps = groups().shows[currentShow];
     if (!eps) return go("#");
+    var again = view === "show" && showSig && showSig.show === currentShow;   // the 30 s refresh of this same page
     show("show");
-    var rs = resumeOf(eps);
+    var rs = resumeOf(eps), keys = [], i;
+    for (i = 0; i < eps.length; i++) if (keys.indexOf(seasonKey(eps[i])) < 0) keys.push(seasonKey(eps[i]));
+    var cur = showSeason[currentShow];
+    if (keys.indexOf(cur) < 0) {
+      cur = rs ? seasonKey(rs.it) : null;
+      for (i = 0; !cur && i < eps.length; i++) if (!watched(eps[i])) cur = seasonKey(eps[i]);
+      cur = cur || keys[0];
+      showSeason[currentShow] = cur;
+    }
     var html = '<div class="show-head"><div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
+      (keys.length > 1 ? " · " + keys.length + " seasons" : "") +
       (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>" +
       '<div class="show-acts"><div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
-    var season = -1;
+    if (keys.length > 1) {
+      html += '<div class="sbar"><div class="sline line">';
+      for (i = 0; i < keys.length; i++) {
+        var se = seasonEps(eps, keys[i]), left = 0;
+        for (var j = 0; j < se.length; j++) if (!watched(se[j])) left++;
+        html += '<div class="stab f' + (keys[i] === cur ? " on" : "") + '" tabindex="0" data-season="' + keys[i] + '">' +
+          (keys[i] === "x" ? "Other" : "Season " + keys[i]) + (left ? "" : "<small>✓</small>") + "</div>";
+      }
+      html += "</div></div>";
+    }
+    html += '<div id="eps">' + episodesHtml(seasonEps(eps, cur), rs) + "</div>";
+    if (again) {   // keep what the viewer is on: nothing changed, the DOM stays; else the same element and scroll
+      if (showSig.html === html) return;
+      var ae = document.activeElement, sc = $("showScroll"), top = sc.scrollTop, line = sc.querySelector(".sline"),
+        left = line ? line.scrollLeft : 0, attr = null;
+      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow"]; a < names.length; a++)
+        if (ae.getAttribute && ae.getAttribute(names[a]) != null) attr = [names[a], ae.getAttribute(names[a])];
+      sc.innerHTML = html;
+      showSig = { show: currentShow, html: html };
+      if (sc.querySelector(".sline")) sc.querySelector(".sline").scrollLeft = left;
+      var back = attr && sc.querySelector("[" + attr[0] + '="' + attr[1].replace(/"/g, '\\"') + '"]');
+      if (back) back.focus();
+      sc.scrollTop = top;
+      return;
+    }
+    $("showScroll").innerHTML = html;
+    showSig = { show: currentShow, html: html };
+    // focus: where we stopped, else remembered, else the season's first unwatched
+    var shown = seasonEps(eps, cur), all = $("eps").querySelectorAll(".ep");
+    if (rs && shown.indexOf(rs.it) >= 0) focusEl(all[shown.indexOf(rs.it)]);
+    else if (!restoreFocus("show:" + currentShow)) focusSeasonStart(shown, all);
+    var on = $("showScroll").querySelector(".stab.on");
+    if (on) focusLine(on);
+  }
+  function episodesHtml(eps, rs) {
+    var html = "";
     for (var i = 0; i < eps.length; i++) {
-      var e = eps[i];
-      if (e.season !== season) { season = e.season; html += '<h2 class="season">' + (season != null ? "Season " + season : "No season") + "</h2>"; }
-      var f = frac(e);
+      var e = eps[i], f = frac(e);
       html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
         '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
         (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "stopped at " + fmt(rs.at) : "this one next") + "</div>" : "") +
         (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
-    $("showScroll").innerHTML = html;
-    // focus: where we stopped, else remembered, else first unwatched
-    var all = $("showScroll").querySelectorAll(".ep");   // the episodes only: the header has a button too
-    if (rs) focusEl(all[eps.indexOf(rs.it)]);
-    else if (!restoreFocus("show:" + currentShow)) {
-      for (i = 0; i < eps.length; i++) if (!watched(eps[i])) { focusEl(all[i]); break; }
-    }
+    return html;
+  }
+  function focusSeasonStart(shown, all) {
+    for (var i = 0; i < shown.length; i++) if (!watched(shown[i])) return focusEl(all[i]);
+    if (all.length) focusEl(all[0]);
+  }
+  // the focus on a season tab shows that season (as on Apple TV); the tabs keep the focus
+  function pickSeason(key) {
+    if (showSeason[currentShow] === key) return;
+    var eps = groups().shows[currentShow] || [];
+    showSeason[currentShow] = key;
+    $("eps").innerHTML = episodesHtml(seasonEps(eps, key), resumeOf(eps));
+    showSig = { show: currentShow, html: "" };   // differs from the last render now: the next refresh redraws, keeping the focus
+    var tabs = $("showScroll").querySelectorAll(".stab");
+    for (var i = 0; i < tabs.length; i++) tabs[i].className = "stab f" + (tabs[i].getAttribute("data-season") === key ? " on" : "");
+  }
+  // keep a tab in view in its sideways line without moving the focus
+  function focusLine(el) {
+    var line = el.parentNode, lr = line.getBoundingClientRect(), er = el.getBoundingClientRect(), lead = er.width * 0.6;
+    if (er.right > lr.right - lead) line.scrollLeft += er.right - lr.right + lead;
+    else if (er.left < lr.left + lead) line.scrollLeft = Math.max(0, line.scrollLeft - (lr.left + lead - er.left));
   }
 
   // ---------------------------------------------------------------- clock
@@ -1152,6 +1227,7 @@
       if (line.parentNode && line.parentNode.className.indexOf("lw") === 0) lineHints(line);
     }
     var key = view === "show" ? "show:" + currentShow : view === "home" ? "home:" + homeTab : view;
+    if (view === "show" && el.getAttribute("data-season")) pickSeason(el.getAttribute("data-season"));
     if (view === "home" && el.getAttribute("data-rec")) recSig(recByKey(el.getAttribute("data-rec")), "shown");
     lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") ||
       (el.getAttribute("data-hero") ? "hero" : "");
@@ -1190,6 +1266,10 @@
       var score = primary + secondary * 3;
       if (score < bestScore) { bestScore = score; best = el; }
     }
+    if (best && best.getAttribute("data-season") != null && cur.parentNode !== best.parentNode) {
+      var son = best.parentNode.querySelector(".stab.on");   // into the season tabs: on the season shown, not the nearest
+      if (son) best = son;
+    }
     if (best && best.getAttribute("data-tab") != null && cur.parentNode !== best.parentNode) {
       var on = best.parentNode.querySelector(".tab.on.f");   // into the tab bar: on the current tab, as on Apple TV
       if (on) best = on;
@@ -1216,6 +1296,10 @@
     if (el.getAttribute("data-kclr")) return kbType("");
     var kl = el.getAttribute("data-kl");
     if (kl) { kbLang = kl; return kbRender(true); }
+    if (el.getAttribute("data-season")) {
+      var sh = seasonEps(groups().shows[currentShow] || [], el.getAttribute("data-season"));
+      return focusSeasonStart(sh, $("eps").querySelectorAll(".ep"));
+    }
     var lt = el.getAttribute("data-later");
     if (lt) return toggleLater(el, lt);
     if (el.getAttribute("data-likeshow")) {
