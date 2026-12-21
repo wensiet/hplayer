@@ -440,6 +440,10 @@ def signal_profile(signals, n=15):
     ) if t]
 
 
+def like_q_key(item):
+    return "%s|%s|%s" % (item["key"], _norm(item.get("title")), item.get("year") or "")
+
+
 def asked_profile(asked):
     """For the LLM: what the viewer said hooked them, when they pressed "More like this"."""
     return [("Said what hooked them in %s" % a["title"],
@@ -1041,9 +1045,14 @@ class Recs:
                 if not KEY_RE.match(key) or kind not in ("shown", "open", "back", "find", "add"):
                     continue
                 g = sig.setdefault(key, {})
-                for k in ("title", "year", "media", "genres"):
-                    if e.get(k) and not g.get(k):
-                        g[k] = e[k]
+                # any device at home may call this: keep only well-formed, short fields (they are stored, and
+                # titles go into the LLM's prompt)
+                if e.get("title") and not g.get("title"):
+                    g["title"] = str(e["title"])[:120]
+                if not g.get("year") and str(e.get("year") or "").isdigit() and 1880 < int(e["year"]) < 2100:
+                    g["year"] = int(e["year"])
+                if not g.get("genres") and isinstance(e.get("genres"), list):
+                    g["genres"] = [int(x) for x in e["genres"][:8] if isinstance(x, int) and not isinstance(x, bool)]
                 g["tmdb"] = int(key.split(":")[1])
                 g["media"] = key.split(":")[0]
                 if kind == "shown":
@@ -1067,7 +1076,7 @@ class Recs:
     def like_questions(self, item, chat_fn=None):
         """The 2-3 questions the TV asks before "More like this" ([{q, multi, options}]), remembered per
         title; [] without an LLM key or when it fails: the TV then goes straight to the titles."""
-        key = item["key"]
+        key = like_q_key(item)    # the title's id AND what the request says it is: a wrong title cannot poison the real one
         with self.lock:
             self._load()
             got = (self.data.get("like_q") or {}).get(key)
@@ -1104,10 +1113,16 @@ class Recs:
             people = list(self.data.get("people") or [])
             looked = {k: v for k, v in (self.data.get("looked") or {}).items()
                       if time.time() - v.get("at", 0) < LOOKUP_TTL}
-            if any(a.get("picked") for a in answers or []):
+            # kept for the taste only as the questions and options this server got from the LLM for this title:
+            # an answer is a choice, never free text a device on the network made up
+            asked_q = {q["q"]: q["options"] for q in ((self.data.get("like_q") or {}).get(like_q_key(item)) or {}).get("questions") or []}
+            kept = [{"q": a["q"], "picked": [x for x in a.get("picked") or [] if x in asked_q[a["q"]]]}
+                    for a in answers or [] if a.get("q") in asked_q]
+            kept = [a for a in kept if a["picked"]]
+            if kept:
                 asked = [a for a in self.data.get("asked") or [] if a.get("key") != item["key"]]
-                asked.insert(0, {"key": item["key"], "title": item.get("title"), "at": time.time(),
-                                 "answers": [{"q": a["q"], "picked": a["picked"]} for a in answers if a.get("picked")]})
+                asked.insert(0, {"key": item["key"], "title": str(item.get("title") or "")[:120], "at": time.time(),
+                                 "answers": kept})
                 self.data["asked"] = asked[:ASKED_KEEP]
                 self._save()
         seeds = seeds_from(items, progress, is_watched=is_watched, history=history) + marked_seeds(marked)
