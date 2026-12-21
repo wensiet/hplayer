@@ -31,6 +31,7 @@ class ClientOk(unittest.TestCase):
                              ("POST", "/api/progress"), ("POST", "/api/remote/status"),
                              ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("POST", "/api/recs/signal"),
                              ("POST", "/api/like/questions"), ("POST", "/api/like/titles"),
+                             ("POST", "/api/recs/later"), ("GET", "/api/like/lookup"),
                              ("GET", "/favicon.png"),
                              ("GET", "/api/search"), ("GET", "/api/find"), ("POST", "/api/find/voices"),
                              ("POST", "/api/find/add")):

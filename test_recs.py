@@ -598,6 +598,43 @@ class RecsTest(unittest.TestCase):
                                        self.items, self.progress, api=FakeTMDB())
         self.assertEqual([i["title"] for i in out], ["Сериал Бета-2", "Сериал Йота"])   # TMDB's "watched together"
 
+    def test_later(self):
+        r, out = self.run_engine()
+        target = next(i for i in out if i["title"] == "Сериал Гамма")
+        r.later(dict(target, title="x" * 900, poster="http://evil/x.jpg", year="2000", genres=[1, "a"]))
+        saved = r.status()["later"][0]
+        self.assertEqual((saved["key"], len(saved["title"]), saved["poster"], saved["year"], saved["genres"], saved["source"]),
+                         (target["key"], 120, None, None, [1], "later"))   # only checked fields are kept
+        with self.assertRaises(ValueError):
+            r.later({"key": "../x"})
+        seen = {}
+
+        def fake_chat(key, system, user):
+            seen["user"] = user
+            return "{}", {}
+        again = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        self.assertNotIn(target["key"], [i["key"] for i in again])       # in its own row, not suggested again
+        self.assertIn("x" * 50, seen["user"].split("Started and dropped")[0])   # and a liked seed
+        r = recs.Recs(self.dir)
+        self.assertTrue(r.watched(target["key"]))                        # watched: out of Later
+        self.assertEqual(r.status()["later"], [])
+        r.later({"key": "tv:9015", "title": "Сериал Дельта"})
+        r.signal([{"key": "tv:9015", "kind": "add"}])                    # added from the sites: in the library now
+        self.assertEqual(r.status()["later"], [])
+        r.later({"key": "tv:9016", "title": "Э"})
+        r.later({"key": "tv:9016"}, on=False)
+        self.assertEqual(r.status()["later"], [])
+
+    def test_lookup_a_library_title(self):
+        api = FakeTMDB()
+        r = recs.Recs(self.dir)
+        it = r.lookup("Хороший новый", "tv", api=api)
+        self.assertEqual((it["key"], it["title"], it["source"], it["genres"]), ("tv:9010", "Хороший новый", "lib", [DRAMA]))
+        calls = api.calls
+        self.assertEqual(recs.Recs(self.dir).lookup("Хороший новый", "tv", api=api), it)   # cached
+        self.assertEqual(api.calls, calls)
+        self.assertIsNone(r.lookup("Нет такого", "tv", api=api))
+
     def test_no_key(self):
         os.environ.pop("TMDB_API_KEY", None)
         with self.assertRaises(recs.NoKey):
