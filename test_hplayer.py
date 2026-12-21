@@ -29,7 +29,9 @@ class ClientOk(unittest.TestCase):
         for method, path in (("GET", "/"), ("GET", "/api/library"), ("GET", "/media/Show/a.mp4"),
                              ("GET", "/file/a.jpg"), ("GET", "/subs/a.srt"), ("GET", "/api/remote/poll"),
                              ("POST", "/api/progress"), ("POST", "/api/remote/status"),
-                             ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("GET", "/favicon.png"),
+                             ("GET", "/api/recs"), ("POST", "/api/recs/hide"), ("POST", "/api/recs/signal"),
+                             ("POST", "/api/like/questions"), ("POST", "/api/like/titles"),
+                             ("GET", "/favicon.png"),
                              ("GET", "/api/search"), ("GET", "/api/find"), ("POST", "/api/find/voices"),
                              ("POST", "/api/find/add")):
             self.assertTrue(server.client_ok(lan, method, path), path)
@@ -40,6 +42,24 @@ class ClientOk(unittest.TestCase):
                              ("POST", "/api/library"), ("POST", "/media/a.mp4"),
                              ("POST", "/api/recs/refresh"), ("POST", "/api/recs/history")):
             self.assertFalse(server.client_ok(lan, method, path), path)
+
+
+class Views(unittest.TestCase):
+    def test_watching_again_is_counted(self):
+        old = server.PROGRESS_FILE
+        server.PROGRESS_FILE = os.path.join(tempfile.mkdtemp(), "progress.json")
+        try:
+            server.save_progress("f", 5990, 6000)        # to the credits
+            server.save_progress("f", 30, 6000)          # started again from the beginning
+            self.assertNotIn("views", server.load_progress()["f"])   # opened and left at once: not yet
+            server.save_progress("f", 1600, 6000)        # past a quarter: watched again
+            server.save_progress("f", 1700, 6000)
+            self.assertEqual(server.load_progress()["f"]["views"], 1)
+            server.save_progress("g", 3000, 6000)
+            server.save_progress("g", 30, 6000)          # rewound a film not finished: not a view
+            self.assertNotIn("views", server.load_progress()["g"])
+        finally:
+            server.PROGRESS_FILE = old
 
 
 class Discovery(unittest.TestCase):

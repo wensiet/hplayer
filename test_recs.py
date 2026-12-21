@@ -464,6 +464,114 @@ class RecsTest(unittest.TestCase):
         finally:
             LISTS[9014]["recommendations"] = orig
 
+    def test_signals_are_counted_once_a_day(self):
+        r = recs.Recs(self.dir)
+        ev = {"key": "tv:9004", "kind": "shown", "title": "Сериал Гамма", "media": "tv"}
+        self.assertEqual(r.signal([ev, ev], now=NOW), 1)                 # the same day counts once
+        r.signal([ev], now=NOW + DAY)
+        r.signal([{"key": "tv:9004", "kind": "back"}, {"key": "../etc", "kind": "open"},
+                  {"key": "tv:1", "kind": "delete"}], now=NOW + DAY)      # junk is ignored
+        g = r.data["signals"]["tv:9004"]
+        self.assertEqual((g["shown"], g["backs"], g["tmdb"]), (2, 1, 9004))
+        self.assertEqual(set(r.data["signals"]), {"tv:9004"})
+        r.signal([{"key": "tv:9015", "kind": "open"}], now=NOW + 100 * DAY)
+        self.assertNotIn("tv:9004", r.data["signals"])                  # untouched for long: forgotten
+
+    def test_nudges(self):
+        n = recs.nudges({"tv:1": {"shown": 3}, "tv:2": {"shown": 6}, "tv:3": {"shown": 40},
+                         "tv:4": {"shown": 40, "opened": 1}, "tv:5": {"opened": 1, "backs": 1},
+                         "tv:6": {"find": NOW}, "tv:7": {"find": NOW, "add": NOW}})
+        self.assertNotIn("tv:1", n)                                     # a few days on the screen: nothing
+        self.assertLess(n["tv:3"], n["tv:2"])
+        self.assertEqual(n["tv:3"], recs.SHOWN_FLOOR)                   # sinks, never banned
+        self.assertNotIn("tv:4", n)                                     # opened: it was seen, not ignored
+        self.assertLess(n["tv:5"], 1)
+        self.assertGreater(n["tv:6"], 1)
+        self.assertNotIn("tv:7", n)                                     # added: a seed, out of the row
+
+    def test_ignored_title_sinks_and_wanted_one_seeds(self):
+        _, out = self.run_engine()
+        first = out[0]["key"]
+        r = recs.Recs(self.dir)
+        for d in range(12):                                             # on the screen for 12 days, never opened
+            r.signal([{"key": first, "kind": "shown", "title": out[0]["title"]}], now=NOW + d * DAY)
+        self.assertIn("tv:9013", [i["key"] for i in out])
+        r.signal([{"key": "tv:9013", "kind": "add", "title": "Сериал Бета-2", "media": "tv"}])
+        seen = {}
+
+        def fake_chat(key, system, user):
+            seen["user"] = user
+            return "{}", {}
+        again = r.compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        self.assertNotEqual(again[0]["key"], first)                     # no longer on top
+        self.assertIn(first, [i["key"] for i in again])                 # but still suggested
+        self.assertIn("Shown for days, never opened: " + out[0]["title"], seen["user"])
+        self.assertIn("Added from the suggestions (wants to watch it): Сериал Бета-2", seen["user"])
+        self.assertNotIn("tv:9013", [i["key"] for i in again])          # added: not suggested back
+        self.assertIn("Сериал Бета-2", seen["user"].split("Started and dropped")[0])   # and now a liked seed
+        self.assertEqual(r.status()["signals"]["sinking"], 1)
+
+    def test_binge_counts_more(self):
+        eps = [ep("Сериал Альфа", 1, e) for e in range(1, 9)]
+        fast = {e["id"]: watched(NOW - i * 3600) for i, e in enumerate(eps)}          # 8 in an evening
+        slow = {e["id"]: watched(NOW - i * 7 * DAY) for i, e in enumerate(eps)}       # one a week
+        w = lambda p: recs.seeds_from(eps, p, now=NOW)[0]["weight"]
+        self.assertGreater(w(fast), w(slow) * 1.3)
+        self.assertEqual(recs.binge([NOW, NOW - 7 * DAY]), 1.0)                       # too few to tell
+
+    def test_film_given_up_and_rewatched(self):
+        f = [{"id": "f1", "title": "Фильм", "year": 2010}]
+        prog = lambda **k: {"f1": dict({"duration": 6000, "updated": NOW - 10 * DAY}, **k)}
+        self.assertLess(recs.seeds_from(f, prog(position=1800), now=NOW)[0]["weight"], 0)       # 30%, a week gone
+        self.assertGreater(recs.seeds_from(f, prog(position=1800, updated=NOW), now=NOW)[0]["weight"], 0)  # still on it
+        once = recs.seeds_from(f, prog(position=5990), now=NOW)[0]["weight"]
+        again = recs.seeds_from(f, prog(position=100, views=1), now=NOW)[0]["weight"]           # watching it again
+        self.assertGreater(again, once)
+
+    def test_more_like_this_questions_are_remembered(self):
+        calls = []
+
+        def fake_chat(key, system, user):
+            calls.append(user)
+            return json.dumps({"questions": [
+                {"q": "Что зацепило?", "multi": True, "options": ["Чёрный юмор", "Детектив", "Чёрный юмор", "Снег"]},
+                {"q": "Формат?", "multi": False, "options": ["Короткие серии"]},          # one option: dropped
+                {"q": "Какие серии?", "multi": False, "options": ["Короткие", "По часу"]}]}), {}
+        r = recs.Recs(self.dir)
+        item = {"key": "tv:9006", "title": "Сериал Бета", "media": "tv", "year": 2008}
+        qs = r.like_questions(item, chat_fn=fake_chat)
+        self.assertEqual([q["q"] for q in qs], ["Что зацепило?", "Какие серии?"])
+        self.assertEqual(qs[0]["options"], ["Чёрный юмор", "Детектив", "Снег"])   # repeats dropped
+        self.assertTrue(qs[0]["multi"])
+        self.assertEqual(recs.Recs(self.dir).like_questions(item, chat_fn=fake_chat), qs)   # from the cache
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(recs.Recs(self.dir).like_questions(dict(item, key="tv:1")), [])   # no LLM key: none
+
+    def test_more_like_this_titles(self):
+        seen = {}
+
+        def fake_chat(key, system, user):
+            seen["user"] = user
+            return json.dumps({"titles": [
+                {"title": "Хороший новый", "year": 2019, "type": "series", "why": "тот же мрачный юмор"},
+                {"title": "Сериал Альфа", "year": 2015, "type": "series", "why": "уже смотрел"},
+                {"title": "Выдумка", "year": 2020, "type": "series", "why": "нет такого"}]}), {}
+        r = recs.Recs(self.dir)
+        item = {"key": "tv:9006", "title": "Сериал Бета", "media": "tv"}
+        out = r.like(item, [{"q": "Что зацепило?", "picked": ["Чёрный юмор"]}, {"q": "Формат?", "picked": []}],
+                     self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
+        self.assertEqual([(i["title"], i["why"], i["source"]) for i in out], [("Хороший новый", "тот же мрачный юмор", "like")])
+        self.assertIn("Что зацепило? Чёрный юмор", seen["user"])
+        self.assertIn("Сериал Альфа", seen["user"])                     # the profile: do not suggest what was watched
+        self.assertEqual(r.data["asked"][0]["title"], "Сериал Бета")     # the answers are kept for the taste
+        prof = recs.asked_profile(r.data["asked"])
+        self.assertEqual(prof, [("Said what hooked them in Сериал Бета", ["Что зацепило? Чёрный юмор"])])
+
+    def test_more_like_this_without_llm(self):
+        out = recs.Recs(self.dir).like({"key": "tv:9006", "title": "Сериал Бета", "media": "tv"}, [],
+                                       self.items, self.progress, api=FakeTMDB())
+        self.assertEqual([i["title"] for i in out], ["Сериал Бета-2", "Сериал Йота"])   # TMDB's "watched together"
+
     def test_no_key(self):
         os.environ.pop("TMDB_API_KEY", None)
         with self.assertRaises(recs.NoKey):

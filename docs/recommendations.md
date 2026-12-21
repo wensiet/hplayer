@@ -1,20 +1,22 @@
 # Recommendations
 
-Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens a page with the overview, the reason and three buttons: Back, Already watched, Not interested.
+Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. On the TV: the "You might like" row on the home screen, OK opens the title page (see ux.md): the reason, the overview, Play or Find on sites, More like this, Already watched, Not interested.
 
 ## Decisions
 
 - **No ML training: a rule-based hybrid.** TMDB provides the neighbours, our signals set the weights. One household has far too little data to train anything; this engine is understandable, predictable and fits the standard library.
 - **Source: TMDB** (free community-built catalogue, needs a key). Wikidata is truly open, but recommendations from it are weak: it has no "watched together" data.
 - **Content language is separate from the interface.** The interface is English (see AGENTS.md), but titles, overviews and the LLM's reasons follow `HPLAYER_RECS_LANG` (default `ru-RU`): the library and the imported history are in Russian, and TMDB matches titles best in the language they are written in.
-- **What leaves the machine:** titles and years of what was watched (to TMDB, and to the LLM provider if a key is set). No identifiers, no timestamps.
+- **What leaves the machine:** titles and years of what was watched (to TMDB, and to the LLM provider if a key is set), and to the LLM also the titles the viewer opened, passed on or looked for on the TV. No identifiers, no timestamps.
 
 ## How the score is computed
 
 1. **Weight of what was watched.** Both what was watched in hplayer (progress) and imported history from sites (below). `engagement × recency`, recency = `0.3 + 0.7 × 0.5^(days / 90)`. Fresh counts more, but old taste never drops below 30%: with a plain 60-day half-life, the whole 2024–2025 history counted for nothing.
    - Series: `log2(1 + episodes)`. The log keeps 140 episodes of Family Guy from drowning everything else. In history, "season 3 episode 2" counts as `(3−1)×10 + 2` episodes.
+   - **Binge:** a series watched in hplayer counts up to ×1.4 by how eagerly: episodes finished per day over the days it was watched (one a week or slower ×1, three a day or more ×1.4; from 3 episodes). Eight episodes in a weekend say more about taste than eight over half a year, and the viewer is never asked.
    - Film: `0.3 + 0.7 × share watched`; from history it counts as finished.
-   - **Dropped** is negative, and what it leads to sinks: in hplayer, under 20% of one episode and not back for 3 days (`−0.5`); in history, a single episode over a month ago (`−0.3`).
+   - **Watched again** (to the credits, then from the start past a quarter; counted in `progress.json` as `views`): ×1.3 per time, at most twice. Opening a watched title and leaving at once is not a view.
+   - **Dropped** is negative, and what it leads to sinks: in hplayer, under 20% of one episode and not back for 3 days (`−0.5`), a film stopped between 20% and 50% and not back for a week (`−0.3`: before, a film given up at a third still counted as a like); in history, a single episode over a month ago (`−0.3`).
    - Watched both here and elsewhere: the stronger signal wins. A rating the viewer gave always beats a signal guessed from watching: a film watched to the end and then rated 2 is a dislike.
    - **Rated elsewhere:** an imported title that carries the viewer's own rating takes its weight from the rating alone: 10 → `1`, 5.5 → `0`, 1 → `−0.5` (a dislike counts half: it says less about taste than a like). No time decay: a rating is a stated opinion, and its date is when it was typed in (often dozens in one evening), not when the film was watched.
 2. **Matching to TMDB** by title and year, cached in `state/recs.json`. Renamed or deleted titles drop out of the cache. A title that finds nothing (typed with "е" for "ё") is searched again by its original name when the import has one. Then one seed per TMDB title: a film rated on two sites under two names is merged and the stronger opinion stays, so nothing counts twice.
@@ -29,7 +31,30 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 6. **Rating floor:** below 6.5 with 200+ votes is never suggested; viewers clearly did not like it (live, Justice League 6.1 kept coming up).
 7. **Variety:** MMR (λ = 0.7): every next card must be good *and* unlike the ones already picked. How many cards one watched title may fill depends on its share of the interest (at least 3): a fixed cap of 3 left a 6-card row when almost everything came from one series.
 8. **Cold start:** with fewer than 3 watched titles, this week's TMDB trending fills in.
-9. **Feedback:** "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
+9. **Feedback:** what the viewer does on the TV moves titles without asking (see "Learned from the remote"). "Not interested" hides the title and slightly lowers look-alikes. "Already watched" (the viewer saw it elsewhere) drops the title with no penalty and keeps it as a positive seed for the next recompute: one title's worth of interest (we know it was watched, not how far for a series), using the TMDB id already in the row, no new search. Whatever gets watched in hplayer becomes a seed on its own.
+
+## Learned from the remote, nothing asked
+
+**The TV reports what the viewer does with the suggestions, and the engine learns from it; there are no questions, ratings or pop-ups.** The user asked for better recommendations "without bothering the user"; "Are you still watching?" was already declined as annoying (product.md), and a 👍/👎 at the credits was left for later, only if this is not enough. The TV sends batches to `POST /api/recs/signal` (allowed from the LAN, like hide / watched), stored per TMDB key in `signals` in `state/recs.json`:
+
+- **Shown, never opened:** a carousel slide or a card the remote focus passed over, counted once a day. After 3 days on the screen it sinks ×0.85 for every further day, down to 40%; never a ban (that is "Not interested"). Why: the same hits stood at the front of the row for weeks. Opening it once stops this: it was seen, not ignored.
+- **Opened, left with Back doing nothing:** ×0.85 each time, down to 60%, the title only, not its look-alikes. A mild no: the overview did not sell it.
+- **"Find on sites":** a positive seed (0.4 of one title's interest) and ×1.2 in the row: the viewer wants it. It stays in the row, the sites may not have had it. From search results too: looking a title up is intent.
+- **Added from the sites:** a positive seed (0.8), out of the row: it is in the library now. Watched later, it becomes an ordinary seed (one per TMDB title, see merge_same).
+- **Nothing on the TV changes at once:** the row is recomputed as before (once a day). Cards jumping under the remote would be worse than a day's delay.
+- **Forgotten after 60 days untouched**, so a title shown again much later starts fresh.
+- **The LLM sees them too**, as part of the profile: what was added, looked for, passed on, and shown for days but never opened, most recent first, up to 15 each. Why: otherwise the model got the same profile every day and named the same titles; this is the freshest intent there is. The prompt says passing on a title is a mild no, not a ban.
+- The admin page's "Your taste" lists the same groups.
+
+## More like this
+
+**On the title page, "More like this" asks 2-3 quick questions, then suggests titles along the answers.** The user's idea, seen at Google: on Fargo the model asks what hooked you (black humour, the crime puzzle…) and what format you want now (short episodes, hour-long and slow…). The genre of a title says little; what the viewer liked in it says a lot, and ticking two chips with the remote is not a bother because the viewer asked for it.
+
+- **The questions come from the LLM, for this title:** the first is what hooked them (4-6 options specific to the title, several may be ticked), the second the format (one answer), a third only if it helps. The TV adds "Any" to one-answer questions; "Next" with nothing ticked means no preference. Remembered per title for a month (`like_q` in `state/recs.json`): the same title gets the same questions, and the second time there is no wait.
+- **The titles come from the LLM too** (15, with a reason tied to what was ticked), with the taste profile so it does not name what was watched, and each is checked on TMDB like its own titles in the row (exists, the year within one, not watched, not hidden, rating floor). Shown as a list in the right panel; OK opens the title page, Back from it comes back to the list.
+- **Without an LLM key, or when it fails or nothing checks out:** no questions, TMDB's "watched together" list for the title. The button is always there.
+- **The answers teach the taste:** the last 10 ("what hooked them in Fargo: black humour, snowy noir") go into the LLM's profile for the daily row. The viewer told us what they like; forgetting it would be a waste.
+- **Cost:** two short LLM calls (~$0.005), only when the viewer presses the button.
 
 ## Favourite people
 
@@ -123,4 +148,4 @@ The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`
 ## On the TV home screen
 
 - **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats. A slide change keeps the remote focus on the carousel and does not move the page: the older TV browser drops focus on `innerHTML`, and the next arrow press jumped back to the top.
-- **Details page:** overview, the reason, and one row of buttons: Back · Already watched · Not interested. The page closes back to the home screen, and the card is gone from both the row and the carousel at once.
+- **Title page:** see ux.md. "Already watched" / "Not interested" close it back to the home screen, and the card is gone from both the row and the carousel at once.

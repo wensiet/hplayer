@@ -71,6 +71,24 @@ COEF = {"recommendations": 1.0, "similar": 0.5}
 QUALITY_M, QUALITY_C = 200, 6.5   # Bayesian rating: votes needed to trust it, prior mean
 MIN_RATING, MIN_RATING_VOTES = 6.5, 200   # viewers clearly did not like it: never suggest
 RATING_NEUTRAL = 5.5     # the viewer's own rating (1-10) of an imported title: above is a like, below a dislike
+# What the viewer does on the TV, learned without asking (Recs.signal, see docs/recommendations.md):
+SHOWN_FREE = 3           # days a title may be on the screen, never opened, before it starts to sink
+SHOWN_DECAY, SHOWN_FLOOR = 0.85, 0.4   # x0.85 for every further day, down to 40%
+BACK_DECAY, BACK_FLOOR = 0.85, 0.6     # opened and left with Back: x0.85 each time, down to 60%
+FIND_BOOST = 1.2         # looked for on the sites, not added (yet): kept up in the row
+WANT_WEIGHT = {"find": 0.4, "add": 0.8}   # a positive seed: looked for it / added it to the library
+LIKE_N = 15              # "More like this": titles the LLM is asked for (each checked on TMDB)
+LIKE_Q_TTL = 30 * 24 * 3600   # its questions for a title are remembered for a month: the same title, the same questions
+ASKED_KEEP = 10          # the last answers ("what hooked you in Fargo") kept for the taste profile
+SIGNAL_TTL = 60 * 86400  # a title untouched this long forgets its signals (shown again later: a fresh start)
+BINGE_MAX = 1.4          # a series watched 3+ episodes a day counts up to 40% more than one a week
+BINGE_MIN_EPISODES = 3
+FILM_DROPPED = (0.2, 0.5, 7)   # a film stopped between 20% and 50% and not back for a week: dropped
+DROPPED_FILM_WEIGHT = -0.3
+REWATCH_BONUS, REWATCH_MAX = 0.3, 2   # +30% for each time watched again, at most twice
+
+
+KEY_RE = re.compile(r"^(movie|tv):\d+$")
 
 
 class NoKey(Exception):
@@ -212,6 +230,16 @@ def merge_same(seeds):
     return [s for s in seeds if best[ident(s)] is s]
 
 
+def binge(done_at):
+    """How eagerly a series was watched: episodes finished per day over the days it was watched.
+    One a week or slower: x1; 3 a day or more: x BINGE_MAX. Eight episodes in a weekend say more
+    about taste than eight over half a year."""
+    if len(done_at) < BINGE_MIN_EPISODES:
+        return 1.0
+    rate = len(done_at) / ((max(done_at) - min(done_at)) / 86400.0 + 1)
+    return 1 + (BINGE_MAX - 1) * min(1.0, max(0.0, rate - 0.5) / 2.5)
+
+
 def seeds_from(items, progress, now=None, is_watched=None, history=None):
     """[{key, title, year, media, weight, last}] from library items with progress, plus imported history."""
     now = now or time.time()
@@ -222,27 +250,36 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
         else:
             key, title, media = "movie:" + _norm(it.get("title")), it.get("title"), "movie"
         g = groups.setdefault(key, {"key": key, "title": title, "year": it.get("year"), "media": media,
-                                    "episodes": 0, "watched": 0.0, "last": 0, "started": False})
+                                    "episodes": 0, "watched": 0.0, "last": 0, "started": False,
+                                    "done_at": [], "views": 0})
         g["episodes"] += 1
         p = progress.get(it["id"]) or {}
         if not p.get("duration"):
             continue
         g["started"] = True
         g["last"] = max(g["last"], p.get("updated") or 0)
-        done = is_watched(p) if is_watched else p.get("position", 0) >= 0.9 * p["duration"]
+        g["views"] = max(g["views"], p.get("views") or 0)   # watched again after the end (server.save_progress)
+        done = (is_watched(p) if is_watched else p.get("position", 0) >= 0.9 * p["duration"]) or bool(p.get("views"))
         g["watched"] += 1.0 if done else min(1.0, (p.get("position") or 0) / p["duration"])
+        if done and p.get("updated"):
+            g["done_at"].append(p["updated"])
     out = []
     for g in groups.values():
         if not g["started"]:
             continue
         days = (now - g["last"]) / 86400.0
         decay = recency(days)
+        lo, hi, wait = FILM_DROPPED
         if g["watched"] < 0.2 and days > 3:            # started, dropped, never came back
             weight = -0.5 * decay
+        elif g["media"] == "movie" and lo <= g["watched"] < hi and days > wait:   # gave up on the film
+            weight = DROPPED_FILM_WEIGHT * decay
         elif g["media"] == "tv":
-            weight = math.log2(1 + g["watched"]) * decay
+            weight = math.log2(1 + g["watched"]) * decay * binge(g["done_at"])
         else:
             weight = (0.3 + 0.7 * min(1.0, g["watched"])) * decay
+        if weight > 0 and g["views"]:
+            weight *= 1 + REWATCH_BONUS * min(REWATCH_MAX, g["views"])
         if weight:
             out.append({"key": g["key"], "title": g["title"], "year": g["year"], "media": g["media"],
                         "weight": round(weight, 4), "last": g["last"], "lib": True})
@@ -285,7 +322,7 @@ def seeds_from(items, progress, now=None, is_watched=None, history=None):
     return out
 
 
-def marked_seeds(marked, now=None):
+def marked_seeds(marked, now=None, weight_of=None):
     """Seeds from what the viewer marked "already watched" in the row (Recs.watched). The TMDB id is
     already known, so there is no search; it counts as one title's worth of interest, because for a
     series we only know that it was watched, not how far."""
@@ -294,7 +331,9 @@ def marked_seeds(marked, now=None):
     for key, w in (marked or {}).items():
         if not w.get("tmdb") or not w.get("title"):
             continue
-        weight = recency((now - (w.get("at") or 0)) / 86400.0)
+        weight = recency((now - (w.get("at") or 0)) / 86400.0) * (weight_of(w) if weight_of else 1.0)
+        if not weight:
+            continue
         media = w.get("media") or "movie"
         out.append({"key": key, "title": w["title"], "year": w.get("year"), "media": media,
                     "weight": round(weight, 4), "last": w.get("at") or 0,
@@ -363,10 +402,62 @@ def genre_profile(seeds):
     return profile
 
 
-def score(seeds, lists, hidden, have_ids, trending=None, fresh=None):
+def nudges(signals):
+    """{candidate key: factor} from what the viewer did with it on the TV (Recs.signal). Shown for days
+    and never opened sinks slowly; opened and left with Back sinks a little; looked for on the sites
+    stays up. Never a ban: that is what "Not interested" is for."""
+    out = {}
+    for key, g in (signals or {}).items():
+        f = 1.0
+        if not g.get("opened"):
+            f *= max(SHOWN_FLOOR, SHOWN_DECAY ** max(0, (g.get("shown") or 0) - SHOWN_FREE))
+        if g.get("backs"):
+            f *= max(BACK_FLOOR, BACK_DECAY ** g["backs"])
+        if g.get("find") and not g.get("add"):
+            f *= FIND_BOOST
+        if f != 1.0:
+            out[key] = f
+    return out
+
+
+def signal_counts(signals):
+    """For the admin page: how much the TV has taught the engine."""
+    return {"tracked": len(signals), "opened": sum(1 for g in signals.values() if g.get("opened")),
+            "passed": sum(1 for g in signals.values() if g.get("backs")),
+            "sinking": sum(1 for g in signals.values() if not g.get("opened") and (g.get("shown") or 0) > SHOWN_FREE),
+            "wanted": sum(1 for g in signals.values() if g.get("find") or g.get("add"))}
+
+
+def signal_profile(signals, n=15):
+    """For the LLM: [(label, [titles])] of what the viewer did on the TV, most recent first."""
+    recent = sorted((g for g in signals.values() if g.get("title")), key=lambda g: -(g.get("at") or 0))
+    pick = lambda f: [g["title"] for g in recent if f(g)][:n]
+    return [(l, t) for l, t in (
+        ("Added from the suggestions (wants to watch it)", pick(lambda g: g.get("add"))),
+        ("Looked for on the sites", pick(lambda g: g.get("find") and not g.get("add"))),
+        ("Opened the title page and passed on it", pick(lambda g: g.get("backs") and not (g.get("find") or g.get("add")))),
+        ("Shown for days, never opened", pick(lambda g: not g.get("opened") and (g.get("shown") or 0) > SHOWN_FREE)),
+    ) if t]
+
+
+def asked_profile(asked):
+    """For the LLM: what the viewer said hooked them, when they pressed "More like this"."""
+    return [("Said what hooked them in %s" % a["title"],
+             ["%s %s" % (x["q"], ", ".join(x["picked"])) for x in a.get("answers") or []])
+            for a in asked if a.get("title") and a.get("answers")]
+
+
+def want_weight(g):
+    """A seed's weight (before recency) from a title the viewer looked for or added from the TV."""
+    return WANT_WEIGHT["add"] if g.get("add") else WANT_WEIGHT["find"] if g.get("find") else 0.0
+
+
+def score(seeds, lists, hidden, have_ids, trending=None, fresh=None, nudge=None):
     """seeds: [{key, title, weight, match}], lists: {seed key: {"recommendations": [...], "similar": [...]}}.
     trending (cold start) and fresh (new titles in the favourite genres) join with a small weight and no reason.
+    nudge: {candidate key: factor} from the viewer's actions on the TV (see nudges).
     Returns candidates sorted by score: [{key, media, id, raw, score, because: {seed title: part}, genres}]."""
+    nudge = nudge or {}
     profile = genre_profile(seeds)
     cands = {}
 
@@ -412,7 +503,7 @@ def score(seeds, lists, hidden, have_ids, trending=None, fresh=None):
         s = c["base"] * (1 + 0.5 * max(0.0, sim)) * _quality(c["raw"])
         for hg in hidden_genres:                          # look-alikes of "not interested" sink a bit
             s *= 1 - 0.3 * _jaccard(c["genres"], hg)
-        c["score"] = s
+        c["score"] = s * nudge.get(c["key"], 1.0)
         out.append(c)
     out.sort(key=lambda c: -c["score"])
     return out
@@ -825,7 +916,7 @@ class Recs:
         self.path = os.path.join(state_dir, "recs.json")
         self.lock = threading.Lock()
         self.data = {"computed": 0, "items": [], "matches": {}, "hidden": {}, "error": None, "history": [], "lists": {},
-                     "genres": {}, "llm": None, "watched": {}}
+                     "genres": {}, "llm": None, "watched": {}, "signals": {}}
         self._mtime = None
         self._load()
         self._running = False
@@ -859,6 +950,8 @@ class Recs:
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
                     "watched": len(self.data.get("watched") or {}),
+                    "signals": signal_counts(self.data.get("signals") or {}),
+                    "actions": [{"label": l, "titles": t} for l, t in signal_profile(self.data.get("signals") or {})],
                     # for the admin page: what the taste is built from
                     "people": self.data.get("people") or [],
                     "hidden_titles": [h.get("title") for h in (self.data.get("hidden") or {}).values() if h.get("title")],
@@ -931,6 +1024,119 @@ class Recs:
             self._save()
         return True
 
+    def signal(self, events, now=None):
+        """What the viewer did on the TV, without being asked: [{key, kind, title, year, media, tmdb, genres}].
+        kind: "shown" (on the screen: a carousel slide, a card the focus passed over; counted once a day),
+        "open" (the title page), "back" (left the title page doing nothing), "find" (Find on sites),
+        "add" (added from the sites). Read by nudges / want_weight on the next recompute; the row on the
+        TV does not change now, so nothing jumps under the remote."""
+        now = now or time.time()
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        n = 0
+        with self.lock:
+            self._load()
+            sig = self.data.setdefault("signals", {})
+            for e in events or []:
+                key, kind = str(e.get("key") or ""), e.get("kind")
+                if not KEY_RE.match(key) or kind not in ("shown", "open", "back", "find", "add"):
+                    continue
+                g = sig.setdefault(key, {})
+                for k in ("title", "year", "media", "genres"):
+                    if e.get(k) and not g.get(k):
+                        g[k] = e[k]
+                g["tmdb"] = int(key.split(":")[1])
+                g["media"] = key.split(":")[0]
+                if kind == "shown":
+                    if g.get("day") == day:
+                        continue
+                    g["day"], g["shown"] = day, (g.get("shown") or 0) + 1
+                elif kind == "open":
+                    g["opened"] = (g.get("opened") or 0) + 1
+                elif kind == "back":
+                    g["backs"] = (g.get("backs") or 0) + 1
+                else:
+                    g[kind] = now
+                g["at"] = now
+                n += 1
+            for k in [k for k, g in sig.items() if now - (g.get("at") or 0) > SIGNAL_TTL]:
+                del sig[k]
+            if n:
+                self._save()
+        return n
+
+    def like_questions(self, item, chat_fn=None):
+        """The 2-3 questions the TV asks before "More like this" ([{q, multi, options}]), remembered per
+        title; [] without an LLM key or when it fails: the TV then goes straight to the titles."""
+        key = item["key"]
+        with self.lock:
+            self._load()
+            got = (self.data.get("like_q") or {}).get(key)
+        if got and time.time() - got.get("at", 0) < LIKE_Q_TTL:
+            return got["questions"]
+        k = llm.load_key(self.state_dir) if chat_fn is None else "test"
+        if not k:
+            return []
+        try:
+            qs, _ = llm.like_questions(k, item, lang=LANG, chat_fn=chat_fn)
+        except Exception as e:
+            print("hplayer: more like this: no questions from the LLM:", e)
+            return []
+        if qs:
+            with self.lock:
+                cache = self.data.setdefault("like_q", {})
+                cache[key] = {"at": time.time(), "questions": qs}
+                for k2 in [k2 for k2, v in cache.items() if time.time() - v.get("at", 0) > LIKE_Q_TTL]:
+                    del cache[k2]
+                self._save()
+        return qs
+
+    def like(self, item, answers, items, progress, is_watched=None, api=None, chat_fn=None):
+        """Titles like `item` along the viewer's answers, each checked on TMDB like the LLM's own titles
+        (exists, not watched, not hidden, rating floor). Without an LLM key, or when it fails or names
+        nothing that checks out: TMDB's "watched together" list for the title. The answers are kept for
+        the taste profile: the viewer told us what they like, it would be a waste to forget it."""
+        api = api or TMDB(load_key(self.state_dir))
+        with self.lock:
+            self._load()
+            hidden = dict(self.data.get("hidden") or {})
+            history = list(self.data.get("history") or []) + list(self.data.get("kept") or [])
+            marked = dict(self.data.get("watched") or {})
+            people = list(self.data.get("people") or [])
+            looked = {k: v for k, v in (self.data.get("looked") or {}).items()
+                      if time.time() - v.get("at", 0) < LOOKUP_TTL}
+            if any(a.get("picked") for a in answers or []):
+                asked = [a for a in self.data.get("asked") or [] if a.get("key") != item["key"]]
+                asked.insert(0, {"key": item["key"], "title": item.get("title"), "at": time.time(),
+                                 "answers": [{"q": a["q"], "picked": a["picked"]} for a in answers if a.get("picked")]})
+                self.data["asked"] = asked[:ASKED_KEEP]
+                self._save()
+        seeds = seeds_from(items, progress, is_watched=is_watched, history=history) + marked_seeds(marked)
+        have, taken = set(marked), {item["key"]}
+        out, k = [], llm.load_key(self.state_dir) if chat_fn is None else "test"
+        if k:
+            try:
+                own, _ = llm.like_titles(k, item, answers, llm.profile_text(seeds, hidden, people=people),
+                                         n=LIKE_N, lang=LANG, chat_fn=chat_fn)
+                out = verify_extras(api, own, seeds, hidden, have, taken, looked)
+            except Exception as e:
+                print("hplayer: more like this: the LLM failed, using TMDB's list:", e)
+        if not out:
+            media, tid = item["key"].split(":")
+            watched = {_norm(s["title"]) for s in seeds}
+            for r in api.get("/%s/%s/recommendations" % (media, tid)).get("results") or []:
+                key = "%s:%d" % (media, r["id"])
+                if key in hidden or key in have or key in taken or \
+                        _norm(r.get("name") or r.get("title")) in watched or \
+                        ((r.get("vote_count") or 0) >= MIN_RATING_VOTES and (r.get("vote_average") or 0) < MIN_RATING):
+                    continue
+                taken.add(key)
+                out.append({"key": key, "media": media, "id": r["id"], "raw": r, "score": 0.0, "because": {},
+                            "genres": r.get("genre_ids") or []})
+        with self.lock:
+            self.data["looked"] = dict(self.data.get("looked") or {}, **looked)
+            self._save()
+        return [dict(present(c), source="like") for c in out[:LIKE_N]]
+
     def stale(self):
         return time.time() - self.data["computed"] > REFRESH
 
@@ -967,7 +1173,8 @@ class Recs:
                 self.data["genres"] = names
         return {int(k): v for k, v in names.items()}
 
-    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None, people=None, looked=None):
+    def _llm_pick(self, seeds, hidden, cands, engine_row, api, chat_fn=None, have=None, people=None, looked=None,
+                  actions=None):
         """The LLM picks the row from the shortlist and says why; the engine's row fills any gap.
         Returns (row, info) where info says what happened (shown in the admin)."""
         key = llm.load_key(self.state_dir) if chat_fn is None else "test"
@@ -977,7 +1184,7 @@ class Recs:
         try:
             picks, own, rows, usage = llm.rerank(key, seeds, hidden, cands, self._genre_names(api), ROW,
                                                  media_quota(seeds), lang=LANG, extras=EXTRAS, chat_fn=chat_fn,
-                                                 people=people, rows=ROWS)
+                                                 people=people, rows=ROWS, actions=actions)
             for r in rows:
                 r["own"] = r.get("own") or []
         except Exception as e:      # network, quota, bad answer: the engine's row is fine too
@@ -1025,6 +1232,8 @@ class Recs:
             hidden = dict(self.data["hidden"])
             history = list(self.data.get("history") or []) + list(self.data.get("kept") or [])
             marked = dict(self.data.get("watched") or {})
+            signals = {k: dict(v) for k, v in (self.data.get("signals") or {}).items()}
+            asked = list(self.data.get("asked") or [])
             cache = dict(self.data.get("lists") or {})
             looked = {k: v for k, v in (self.data.get("looked") or {}).items()
                       if time.time() - v.get("at", 0) < LOOKUP_TTL}
@@ -1032,6 +1241,12 @@ class Recs:
         keys = {s["key"] for s in seeds}
         for s in marked_seeds(marked):         # "already watched": a positive seed, not a search
             if s["key"] not in keys:
+                seeds.append(s)
+                keys.add(s["key"])
+        wanted = {k: g for k, g in signals.items() if want_weight(g) and k not in marked and k not in hidden}
+        for s in marked_seeds(wanted, weight_of=want_weight):   # looked for / added on the TV: a positive seed
+            if s["key"] not in keys:
+                s["want"] = True
                 seeds.append(s)
                 keys.add(s["key"])
         for s in seeds:
@@ -1056,7 +1271,9 @@ class Recs:
         trending = None
         if len([s for s in seeds if s["weight"] > 0]) < 3:
             trending = api.get("/trending/all/week").get("results") or []
-        have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds if s.get("match")}
+        # a title only looked for on the sites stays in the row (maybe they did not have it); added ones go
+        have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds
+                if s.get("match") and not (s.get("want") and not signals.get(s["key"], {}).get("add"))}
         have |= set(marked)                    # "already watched" never comes back in the row
         library = {_norm(it["series"]) for it in items if it.get("series")}
         unf = unfinished(api, seeds, cache, hidden, marked, library)
@@ -1071,11 +1288,11 @@ class Recs:
         except Exception as e:    # TMDB trouble: the rest still works
             print("hplayer: recommendations: new titles failed:", e)
             fresh = []
-        cands = score(seeds + people_seeds, lists, hidden, have, trending, fresh)
+        cands = score(seeds + people_seeds, lists, hidden, have, trending, fresh, nudges(signals))
         engine_row = balanced(cands, seeds, caps=seed_caps(seeds))
         shortlist = balanced(cands, seeds, n=SHORTLIST, caps=seed_caps(seeds, n=SHORTLIST))
         picked, llm_info, themed = self._llm_pick(seeds, hidden, shortlist, engine_row, api, chat_fn, have, people,
-                                                  looked)
+                                                  looked, signal_profile(signals) + asked_profile(asked))
         try:
             franchise = franchise_next(api, seeds, cache, have, hidden)
         except Exception as e:
