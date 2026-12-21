@@ -338,6 +338,13 @@
       if (err) { toast("Server unavailable (" + err + ")"); if (cb) cb(); return; }
       items = data.items; byId = {};
       for (var i = 0; i < items.length; i++) byId[items[i].id] = items[i];
+      // the playing item may be the placeholder of an episode that was not downloaded yet (no track list):
+      // take the fresh one, so the green button sees the audio tracks the file really has
+      if (playing && byId[playing.id] && byId[playing.id] !== playing) {
+        byId[playing.id].progress = playing.progress || byId[playing.id].progress;
+        playing = byId[playing.id];
+        if (view === "player") osdInfo(playing);   // the chips now see the file's audio tracks
+      }
       if (cb) cb();
     });
   }
@@ -1128,7 +1135,17 @@
     applySubs();
   });
   v.addEventListener("waiting", function () { $("spin").className = "spin on"; });
-  v.addEventListener("playing", function () { $("spin").className = "spin"; });
+  v.addEventListener("playing", function () { $("spin").className = "spin"; trackRefresh(); });
+  // started before it was downloaded: the library knows its audio tracks only once the file is in
+  var trackTimer = null;
+  function trackRefresh() {
+    if (trackTimer || !playing || playing.audio_tracks || !playing.download) return;
+    var tries = 0;
+    trackTimer = setInterval(function () {
+      if (view !== "player" || !playing || playing.audio_tracks || ++tries > 6) { clearInterval(trackTimer); trackTimer = null; return; }
+      load();
+    }, 10000);
+  }
   v.addEventListener("canplay", function () { $("spin").className = "spin"; });
   v.addEventListener("pause", function () { saveProgress(); showOsd(true); });
   v.addEventListener("play", function () { showOsd(); });

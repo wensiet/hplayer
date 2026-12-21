@@ -493,6 +493,29 @@ ORIGINAL_VOICE = re.compile(r"original|оригинал", re.I)
 NATIVE_LANGS = ("rus", "ukr", "und", "")   # a dubbed track; "und": no language set
 
 
+def default_audio(full):
+    """The audio track a request without ?a= gets: the one chosen in the admin page, else the original
+    one for an original voice-over (original_track), else None (the file's own default). The TV may ask
+    with stale data: an episode started before it was downloaded has no track list on the TV yet."""
+    meta = {}
+    mp = find_sidecar(os.path.splitext(full)[0], (".json",))
+    if mp:
+        try:
+            with open(mp, encoding="utf-8") as f:
+                meta = json.load(f) or {}
+        except (OSError, ValueError):
+            meta = {}
+    if not isinstance(meta, dict):
+        return None
+    if meta.get("audio") not in (None, ""):
+        return _int_or_none(meta.get("audio"))
+    try:
+        auds = [t for t in mp4_tracks(os.path.realpath(full)) if t.get("type") == "soun"]
+    except (OSError, struct.error):
+        return None
+    return original_track(auds, meta.get("voice") or series_voice(meta.get("series")))
+
+
 def series_voice(name):
     """The voice-over a series was added in (episodes downloaded before the voice was written next to them)."""
     sub = next((x for x in SERIES.subs if x["name"] == name), None) if name else None
@@ -1286,7 +1309,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ext in (".mp4", ".m4v", ".mov"):
                     a = parse_qs(urlparse(self.path).query).get("a", [None])[0]
                     try:
-                        layout = build_layout(os.path.realpath(full), int(a) if a not in (None, "") else None)
+                        layout = build_layout(os.path.realpath(full), int(a) if a not in (None, "") else default_audio(full))
                     except (OSError, ValueError, struct.error) as e:
                         print("hplayer: moov rewrite failed for %s: %s" % (full, e))
                 return self._serve_file(full, VIDEO_EXT.get(ext, "application/octet-stream"), cache=True, layout=layout)
