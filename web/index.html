@@ -374,7 +374,13 @@
     if (view === "home") return;
     var before = location.hash;
     history.back();
-    setTimeout(function () { if (location.hash === before) go(view === "player" && currentShow ? "#show/" + encodeURIComponent(currentShow) : "#"); }, 250);
+    // nothing to go back to (the page was opened straight at this screen): go up one level, REPLACING this
+    // entry. Pushing it left the player under the series page, and Back from there played the episode
+    // again: a loop the viewer could not leave (seen live).
+    setTimeout(function () {
+      if (location.hash !== before) return;
+      location.replace(view === "player" && currentShow ? "#show/" + encodeURIComponent(currentShow) : "#");
+    }, 250);
   }
   window.onhashchange = route;
 
