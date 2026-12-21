@@ -897,9 +897,15 @@ def mix_rows(themed, engine, main=()):
     return out
 
 
+IMG_PATH = re.compile(r"^/[\w.-]{1,100}$")
+
+
 def present(c):
     r = c["raw"]
     because = sorted(c["because"], key=c["because"].get, reverse=True)[:2]
+    # the TV puts these in a CSS url('...'): a TMDB picture path and nothing else (no quotes, brackets, spaces)
+    r = dict(r, poster_path=r.get("poster_path") if IMG_PATH.match(str(r.get("poster_path") or "")) else None,
+             backdrop_path=r.get("backdrop_path") if IMG_PATH.match(str(r.get("backdrop_path") or "")) else None)
     return {"key": c["key"], "media": c["media"], "tmdb": c["id"],
             "title": r.get("name") or r.get("title"), "original_title": r.get("original_name") or r.get("original_title"),
             "year": _year(r), "overview": r.get("overview") or "", "rating": round(r.get("vote_average") or 0, 1),
@@ -1080,29 +1086,31 @@ class Recs:
                 self._save()
         return n
 
-    def later(self, item, on=True):
-        """Save a title for later (the TV's title page), or take it off. Kept with what the TV needs to show
-        the card and the title page, every field checked: any device at home may call this."""
-        key = str(item.get("key") or "")
+    def later(self, key, on=True, api=None):
+        """Save a title for later (the TV's title page), or take it off. Only the key comes from the request:
+        any device at home may call this, so the title, year, genres, overview and pictures (shown on the TV,
+        and the title in the LLM's prompt) are TMDB's, fetched by the id here."""
+        key = str(key or "")
         if not KEY_RE.match(key):
             raise ValueError("bad key")
+        entry = None
+        if on:
+            media, tid = key.split(":")
+            d = (api or TMDB(load_key(self.state_dir))).get("/%s/%s" % (media, tid))
+            if not d.get("id"):
+                raise ValueError("not on TMDB")
+            d["genre_ids"] = [g["id"] for g in d.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("id"), int)]
+            it = present({"key": key, "media": media, "id": int(tid), "raw": d, "because": {}, "genres": d["genre_ids"], "score": 0.0})
+            entry = {k: it.get(k) for k in ("title", "original_title", "year", "media", "tmdb", "genres", "overview",
+                                             "rating", "votes", "poster", "backdrop", "thumb")}
+            entry["at"] = time.time()
         with self.lock:
             self._load()
             lst = self.data.setdefault("later", {})
-            if not on:
-                lst.pop(key, None)
+            if entry:
+                lst[key] = entry
             else:
-                pic = lambda u: u if isinstance(u, str) and u.startswith(IMG) and len(u) < 300 else None
-                num = lambda x, t: t(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
-                year = item.get("year")
-                lst[key] = {"title": str(item.get("title") or "")[:120] or "?",
-                            "original_title": str(item.get("original_title") or "")[:120] or None,
-                            "year": year if isinstance(year, int) and 1880 < year < 2100 else None,
-                            "media": key.split(":")[0], "tmdb": int(key.split(":")[1]),
-                            "genres": [g for g in (item.get("genres") or [])[:8] if isinstance(g, int) and not isinstance(g, bool)],
-                            "overview": str(item.get("overview") or "")[:800], "rating": num(item.get("rating"), float),
-                            "votes": num(item.get("votes"), int), "poster": pic(item.get("poster")),
-                            "backdrop": pic(item.get("backdrop")), "thumb": pic(item.get("thumb")), "at": time.time()}
+                lst.pop(key, None)
             self._save()
         return on
 

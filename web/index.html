@@ -613,7 +613,7 @@
     var r = recByKey(k), on = !isLater(k), keep = [];
     if (!r) return;
     recActed = true;
-    xhr("POST", "/api/recs/later", { item: r, on: on }, function (err) { if (err) toast("Could not save it: " + errText(err)); });
+    xhr("POST", "/api/recs/later", { key: k, on: on }, function (err, d, text) { if (err) toast("Could not save it: " + errText(err, text)); });
     for (var i = 0; i < recLater.length; i++) if (recLater[i].key !== k) keep.push(recLater[i]);
     if (on) keep.unshift(r);
     recLater = keep;

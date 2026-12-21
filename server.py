@@ -1489,11 +1489,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recs/signal":        # {events: [{key, kind, ...}]}: shown / open / back / find / add
                 events = data.get("events")
                 return self._json({"ok": True, "n": RECS.signal(events[:200] if isinstance(events, list) else [])})
-            if path == "/api/recs/later":         # {item, on}: save a title for later, or take it off
+            if path == "/api/recs/later":         # {key, on}: save a title for later, or take it off
                 try:
-                    return self._json({"ok": True, "on": RECS.later(dict(data.get("item") or {}), bool(data.get("on", True)))})
+                    return self._json({"ok": True, "on": RECS.later(str(data.get("key") or ""), bool(data.get("on", True)))})
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
                 except ValueError as e:
                     return self._err(400, str(e))
+                except OSError as e:
+                    return self._err(502, str(e))
             if path in ("/api/like/questions", "/api/like/titles"):   # {item, answers: [{q, picked}]}
                 try:
                     item = like_item(dict(data.get("item") or {}))

@@ -59,7 +59,7 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 
 ## Later
 
-Titles saved with "Later" on the TV (`POST /api/recs/later`, stored in `later` in `state/recs.json`, every field checked) are positive seeds worth 0.6 of a title (fading with time like the others: a wish, not a watch) and are never suggested while saved: they have their own row on Home. "Already watched", "Not interested" and adding from the sites take a title off Later.
+Titles saved with "Later" on the TV (`POST /api/recs/later`, stored in `later` in `state/recs.json`; the TV sends only the key, the title, year, genres, overview and pictures are TMDB's, fetched by the id) are positive seeds worth 0.6 of a title (fading with time like the others: a wish, not a watch) and are never suggested while saved: they have their own row on Home. "Already watched", "Not interested" and adding from the sites take a title off Later.
 
 ## Favourite people
 
@@ -144,7 +144,7 @@ Recomputed at most once a day, in the background, when the TV opens the home scr
 
 The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`POST /api/recs/hide`) and "Already watched" (`POST /api/recs/watched`). Recompute (`POST /api/recs/refresh`, also the **Recompute now** button in the admin panel) and history import are for the Mac only, like the rest of the management API. The admin panel shows the last result (when, how many, the AI pick's time and cost, or the error) and the counts of hidden / already watched titles.
 
-**What the TV sends is checked, because any device at home may send it:** signals keep a clipped title, a plausible year and a few integer genres, the media type from the key; "More like this" answers are kept for the taste only when they are the questions and options this server got from the LLM for that title (no free text reaches the profile or the prompt); its questions are cached under the id and the title and year the request names, so a request with a wrong title cannot spoil the questions of the real one.
+**What the TV sends is checked, because any device at home may send it:** signals keep a clipped title, a plausible year and a few integer genres, the media type from the key; "More like this" answers are kept for the taste only when they are the questions and options this server got from the LLM for that title (no free text reaches the profile or the prompt); its questions are cached under the id and the title and year the request names, so a request with a wrong title cannot spoil the questions of the real one; "Later" takes only the key and fetches the rest from TMDB. Picture paths must look like TMDB's (`/abc.jpg`) or are dropped: the TV puts them in a CSS `url('…')`.
 
 ## Rejected
 

@@ -601,12 +601,21 @@ class RecsTest(unittest.TestCase):
     def test_later(self):
         r, out = self.run_engine()
         target = next(i for i in out if i["title"] == "Сериал Гамма")
-        r.later(dict(target, title="x" * 900, poster="http://evil/x.jpg", year="2000", genres=[1, "a"]))
+        DETAILS[9004] = {"id": 9004, "name": "Сериал Гамма", "overview": "o", "first_air_date": "2016-02-01",
+                         "genres": [{"id": ANIM}], "poster_path": "/p.jpg", "backdrop_path": "/x.jpg') ; background:url('//evil"}
+        try:
+            r.later(target["key"], api=FakeTMDB())
+        finally:
+            del DETAILS[9004]
         saved = r.status()["later"][0]
-        self.assertEqual((saved["key"], len(saved["title"]), saved["poster"], saved["year"], saved["genres"], saved["source"]),
-                         (target["key"], 120, None, None, [1], "later"))   # only checked fields are kept
+        self.assertEqual((saved["key"], saved["title"], saved["year"], saved["genres"], saved["source"]),
+                         (target["key"], "Сериал Гамма", 2016, [ANIM], "later"))   # from TMDB, not the request
+        self.assertEqual(saved["poster"], recs.IMG + "w342/p.jpg")
+        self.assertIsNone(saved["backdrop"])                             # a path that would break out of CSS url()
         with self.assertRaises(ValueError):
-            r.later({"key": "../x"})
+            r.later("../x", api=FakeTMDB())
+        with self.assertRaises(ValueError):
+            r.later("tv:1", api=FakeTMDB())                              # not on TMDB
         seen = {}
 
         def fake_chat(key, system, user):
@@ -614,15 +623,15 @@ class RecsTest(unittest.TestCase):
             return "{}", {}
         again = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=fake_chat)
         self.assertNotIn(target["key"], [i["key"] for i in again])       # in its own row, not suggested again
-        self.assertIn("x" * 50, seen["user"].split("Started and dropped")[0])   # and a liked seed
+        self.assertIn("Сериал Гамма", seen["user"].split("Started and dropped")[0])   # and a liked seed
         r = recs.Recs(self.dir)
         self.assertTrue(r.watched(target["key"]))                        # watched: out of Later
         self.assertEqual(r.status()["later"], [])
-        r.later({"key": "tv:9015", "title": "Сериал Дельта"})
-        r.signal([{"key": "tv:9015", "kind": "add"}])                    # added from the sites: in the library now
+        r.later("tv:9010", api=FakeTMDB())
+        r.signal([{"key": "tv:9010", "kind": "add"}])                    # added from the sites: in the library now
         self.assertEqual(r.status()["later"], [])
-        r.later({"key": "tv:9016", "title": "Э"})
-        r.later({"key": "tv:9016"}, on=False)
+        r.later("tv:9010", api=FakeTMDB())
+        r.later("tv:9010", on=False)
         self.assertEqual(r.status()["later"], [])
 
     def test_lookup_a_library_title(self):
