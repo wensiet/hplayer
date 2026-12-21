@@ -858,7 +858,12 @@ class Recs:
                     "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
-                    "watched": len(self.data.get("watched") or {})}
+                    "watched": len(self.data.get("watched") or {}),
+                    # for the admin page: what the taste is built from
+                    "people": self.data.get("people") or [],
+                    "hidden_titles": [h.get("title") for h in (self.data.get("hidden") or {}).values() if h.get("title")],
+                    "watched_titles": [w.get("title") for w in (self.data.get("watched") or {}).values() if w.get("title")],
+                    "history": len(self.data.get("history") or []) + len(self.data.get("kept") or [])}
 
     def remember(self, entries):
         """What was watched here, kept before its files and progress are deleted, so the taste stays:

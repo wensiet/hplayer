@@ -7,263 +7,482 @@
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
+  /* A Mac app in the macOS 26 look (after Apple's iOS 27 UI kit in Figma): a floating glass sidebar, a toolbar per
+     section with grouped glass buttons and the search at its trailing end, a poster grid, a glass mini player. */
   :root {
-    --bg: #0f1114; --panel: #171a1f; --panel2: #1e2228; --line: #2a2f37; --text: #e8e5de; --dim: #8b8a86;
-    --acc: #f2b84b; --acc-ink: #1a1306; --bad: #e0675a; --ok: #79b26f;
-    --r: 10px;
+    --text: #f5f5f7; --dim: rgba(235,235,245,.6); --dim2: rgba(235,235,245,.32); --line: rgba(255,255,255,.08);
+    --acc: #0091ff; --bad: #ff453a; --ok: #30d158;
+    --fill: rgba(120,120,128,.2); --fill2: rgba(120,120,128,.12);
+    /* the kit's glass rim: a hairline, brighter on the sides, a lit top edge */
+    --rim: 1.25px 0 0 -.75px rgba(166,166,166,.9), -1.25px 0 0 -.75px rgba(166,166,166,.9), 0 0 0 .5px rgba(166,166,166,.55),
+      inset 0 1px 0 rgba(255,255,255,.14);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased; background: #161618; overflow: hidden; }
   button, input, textarea, select { font: inherit; color: inherit; }
-  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
-  button:hover { border-color: #3a414b; background: #242931; }
-  button.acc { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 600; }
-  button.acc:hover { filter: brightness(1.07); }
-  button.ghost { background: transparent; border-color: transparent; color: var(--dim); }
-  button.ghost:hover { color: var(--text); background: var(--panel2); }
-  button.danger:hover { color: var(--bad); border-color: var(--bad); }
-  button:disabled { opacity: .45; cursor: default; }
-  input, textarea, select { background: #0c0e11; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%; }
-  input:focus, textarea:focus { outline: none; border-color: var(--acc); }
-  label { display: block; font-size: 12px; color: var(--dim); margin: 0 0 4px; }
+  a { color: var(--acc); }
+  code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-  .wrap { max-width: 1240px; margin: 0 auto; padding: 22px 28px 80px; }
-  .top { display: flex; align-items: center; gap: 18px; margin-bottom: 22px; }
-  .brand { font-size: 22px; font-weight: 750; color: var(--acc); letter-spacing: .3px; }
-  .urls { color: var(--dim); font-size: 13px; }
-  .urls code { color: var(--text); background: var(--panel); padding: 2px 7px; border-radius: 6px; margin-left: 4px; user-select: all; }
+  .glass { background-color: rgba(44,44,48,.62); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: var(--rim), 0 8px 40px rgba(0,0,0,.4); }
+
+  /* buttons: the kit's small glass capsules. Plain = glass; .acc = prominent (tinted); .ghost = borderless */
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 13px; border: 0;
+    border-radius: 1000px; cursor: pointer; white-space: nowrap; font-weight: 510; color: var(--text);
+    background: rgba(255,255,255,.09); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
+    box-shadow: var(--rim); transition: background-color .12s, transform .12s; }
+  button:hover { background: rgba(255,255,255,.15); }
+  button:active { transform: scale(.96); }
+  button.acc { background: var(--acc); color: #fff; font-weight: 600;
+    box-shadow: 1.25px 0 0 -.75px rgba(255,255,255,.5), -1.25px 0 0 -.75px rgba(255,255,255,.5), inset 0 1px 0 rgba(255,255,255,.3), 0 6px 16px rgba(0,145,255,.25); }
+  button.acc:hover { background: #1a9bff; }
+  /* a row's action in a list is tinted, not filled: a screen keeps one prominent button */
+  .dli button.acc, td button.acc { background: rgba(0,145,255,.2); color: #64b5ff;
+    box-shadow: 1.25px 0 0 -.75px rgba(100,181,255,.6), -1.25px 0 0 -.75px rgba(100,181,255,.6), 0 0 0 .5px rgba(100,181,255,.35); }
+  .dli button.acc:hover, td button.acc:hover { background: rgba(0,145,255,.32); }
+  button.ghost { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--dim); }
+  button.ghost:hover { color: var(--text); background: var(--fill2); }
+  button.danger:hover { color: var(--bad); }
+  button.icon { width: 28px; padding: 0; }
+  button:disabled { opacity: .35; cursor: default; transform: none; }
+  /* buttons that belong together sit in one glass capsule, as in a macOS 26 toolbar */
+  .group { display: inline-flex; align-items: center; height: 32px; padding: 2px; border-radius: 1000px; gap: 0;
+    background: rgba(255,255,255,.07); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%); box-shadow: var(--rim); }
+  .group button { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; height: 28px; }
+  .group button:hover { background: rgba(255,255,255,.1); }
+  .group button.on { background: rgba(255,255,255,.16); }
+
+  input, textarea, select { background: var(--fill2); border: 0; border-radius: 9px; padding: 6px 11px; width: 100%;
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); }
+  input:not([type=checkbox]) { height: 28px; border-radius: 1000px; }
+  textarea { border-radius: 12px; }
+  input:focus, textarea:focus, select:focus { outline: none; box-shadow: 0 0 0 3.5px rgba(0,145,255,.5); }
+  input[type=checkbox] { accent-color: var(--acc); width: 15px; height: 15px; box-shadow: none; margin: 0; }
+  label { display: block; font-size: 11.5px; color: var(--dim); margin: 0 0 4px 4px; }
+
+  /* the window: a floating glass sidebar and the section next to it */
+  .app { display: flex; height: 100vh; }
+  .sidebar { width: 232px; flex: none; margin: 10px 0 10px 10px; border-radius: 22px; padding: 14px 10px 12px; display: flex; flex-direction: column;
+    background-color: rgba(48,48,52,.55); }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 2px 10px 16px; font-size: 15px; font-weight: 700; letter-spacing: -.2px; }
+  .brand img { width: 26px; height: 26px; }
+  .nav a { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 10px; color: var(--text);
+    text-decoration: none; font-weight: 500; cursor: pointer; }
+  .nav a:hover { background: rgba(255,255,255,.06); }
+  .nav a.on { background: rgba(255,255,255,.12); }
+  .nav a svg { width: 17px; height: 17px; color: var(--acc); flex: none; }
+  .nav .count { margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .nav .count.live { color: #fff; background: var(--acc); border-radius: 1000px; padding: 0 7px; line-height: 18px; font-weight: 600; }
+  .nav-h { font-size: 11px; font-weight: 600; color: var(--dim2); padding: 14px 10px 4px; }
+  .side-foot { margin-top: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--dim); }
+  .tvst { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 500; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.25); flex: none; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(48,209,88,.2); }
+  .urls code { color: var(--text); }
+  .disk { cursor: help; } .disk.low { color: var(--bad); }
+  .side-foot a { color: var(--dim); text-decoration: none; } .side-foot a:hover { color: var(--text); }
+
+  main { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; }
+  .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .view.on { display: flex; }
+  .scroll { flex: 1; overflow-y: auto; padding: 4px 24px 120px; }
+  /* the toolbar: the title on the left, grouped controls, the search at the trailing end */
+  .toolbar { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 20px 0 24px; flex: none; }
+  .toolbar h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar .sub { color: var(--dim); font-size: 12px; white-space: nowrap; }
   .sp { flex: 1; }
+  .search { width: 210px; padding-left: 30px !important; background: rgba(255,255,255,.07) no-repeat 11px 50% / 13px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aaa' stroke-width='2.6' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5l5 5'/%3E%3C/svg%3E");
+    box-shadow: var(--rim) !important; }
+  .search:focus { box-shadow: var(--rim), 0 0 0 3.5px rgba(0,145,255,.5) !important; }
 
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
-  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-  .panel > .hd { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  .panel > .hd h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1.4px; color: var(--dim); font-weight: 600; }
-  .panel > .bd { padding: 14px 16px; }
+  /* selecting: a bar floating above the mini player */
+  .bulk { position: absolute; bottom: 104px; left: 50%; transform: translateX(-50%); z-index: 25; display: none; gap: 8px; align-items: center;
+    padding: 6px 6px 6px 18px; border-radius: 1000px; white-space: nowrap; }
+  .bulk.on { display: flex; }
+  .bulk b { margin-right: 8px; font-weight: 600; }
+  .vsep { width: 1px; height: 18px; background: rgba(255,255,255,.15); margin: 0 4px; }
+  /* the selection mark: an empty ring, blue with a tick when selected, a dash when a series is partly selected */
+  .selmark { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.9); background: rgba(0,0,0,.3);
+    display: inline-flex; align-items: center; justify-content: center; color: #fff; flex: none; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .selmark svg { width: 13px; height: 13px; opacity: 0; }
+  .selmark.on, .selmark.part { background: var(--acc); border-color: #fff; }
+  .selmark.on svg, .selmark.part svg { opacity: 1; }
+  .art .selmark { position: absolute; top: 9px; left: 9px; }
+  .selecting .tile .hov { display: none; }
+  .selecting .tile:not(:has(.selmark)), .selecting tr.lrow:not(:has(.selmark)) { opacity: .4; }   /* nothing on disk to select */
+  .selecting .tile .art { cursor: default; }
+  .tile.sel .art { box-shadow: 0 0 0 3px var(--acc), 0 10px 26px rgba(0,0,0,.5); }
+  .tile.sel .art:after { content: ""; position: absolute; inset: 0; background: rgba(0,145,255,.18); }
+  tr.sel td { background: rgba(0,145,255,.2) !important; }
+  .selecting tr[data-id], .selecting tr[data-selshow] { cursor: default; }
+  /* the downloads column, beside the library */
+  .lib-body { flex: 1; min-height: 0; display: flex; }
+  .lib-body .scroll { flex: 1; min-width: 0; }
+  .dlcol { width: 300px; flex: none; margin: 4px 16px 104px 0; border-radius: 20px; padding: 14px 12px 12px; overflow-y: auto;
+    background: rgba(255,255,255,.04); box-shadow: 0 0 0 .5px rgba(255,255,255,.08); }
+  .dlcol-h { display: flex; align-items: baseline; gap: 8px; padding: 0 4px 10px; }
+  .dlcol-h h3 { margin: 0; font-size: 13px; font-weight: 650; }
+  .dl-none { color: var(--dim); font-size: 12px; padding: 4px; line-height: 1.5; }
+  @media (max-width: 1000px) { .dlcol { display: none; } }
+  /* the list view */
+  table.list td { padding: 7px 8px; }
+  td.pthumb { width: 46px; }
+  td.pthumb span { display: block; width: 34px; height: 50px; border-radius: 6px; background: var(--fill) center/cover; box-shadow: 0 0 0 .5px rgba(255,255,255,.12); }
+  tr.lrow { cursor: pointer; }
 
-  /* drop zone */
-  .drop { border: 2px dashed var(--line); border-radius: var(--r); padding: 22px; text-align: center; color: var(--dim); transition: .15s; cursor: pointer; }
-  .drop.over { border-color: var(--acc); background: rgba(242,184,75,.06); color: var(--text); }
-  .drop b { color: var(--text); }
-  .up-opts { display: flex; gap: 10px; margin-top: 12px; align-items: end; }
+  /* the library: a poster grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 26px 20px; }
+  .tile { cursor: pointer; min-width: 0; position: relative; }
+  .art { position: relative; aspect-ratio: 2 / 3; border-radius: 14px; background: #2a2a2e center / cover no-repeat; overflow: hidden;
+    box-shadow: 0 0 0 .5px rgba(255,255,255,.12), 0 8px 22px rgba(0,0,0,.45); transition: transform .18s, box-shadow .18s;
+    display: flex; align-items: center; justify-content: center; color: var(--dim2); font-size: 42px; font-weight: 700; }
+  .tile:hover .art { transform: translateY(-3px); box-shadow: 0 0 0 .5px rgba(255,255,255,.2), 0 16px 32px rgba(0,0,0,.55); }
+  .tile.remote .art { opacity: .55; }
+  .art .bar { position: absolute; left: 10px; right: 10px; bottom: 10px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); overflow: hidden; }
+  .art .bar i { display: block; height: 100%; background: #fff; border-radius: 2px; }
+  .art .tag { position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 1000px;
+    background: rgba(30,30,32,.6); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: #fff; box-shadow: var(--rim); }
+  .art .tag.live { background: var(--acc); }
+  /* on hover: play on the TV and "more", as in Music on the Mac */
+  .art .hov { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; display: flex; justify-content: space-between; align-items: flex-end;
+    opacity: 0; transition: opacity .15s; background: linear-gradient(to top, rgba(0,0,0,.55), transparent 70%); }
+  .tile:hover .hov { opacity: 1; }
+  .hov button { width: 34px; height: 34px; padding: 0; font-size: 13px; }
+  .hov button.play { background: #f5f5f7; color: #111; }
+  .hov button.play:hover { background: #fff; }
+  .tile .t { margin-top: 9px; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .s { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .s.now { color: var(--acc); }
+  .tile .warn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* a series' page */
+  .show-hd { display: flex; gap: 22px; align-items: flex-end; margin: 6px 0 22px; }
+  .show-hd .art { width: 140px; flex: none; font-size: 40px; }
+  .show-hd h2 { margin: 0 0 4px; font-size: 26px; letter-spacing: -.6px; }
+  .show-hd .meta { color: var(--dim); }
+  .show-hd .where { margin-top: 3px; }
+  .show-hd .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+  .season-h { display: flex; align-items: center; gap: 10px; padding: 12px 6px 8px; font-weight: 650; font-size: 15px; cursor: pointer; user-select: none; }
+  .season-h small { color: var(--dim); font-weight: 400; font-size: 12px; }
+  .arr { width: 12px; display: inline-block; color: var(--dim2); }
+  .dlall { margin-left: auto; color: var(--acc); font-size: 12px; font-weight: 500; text-decoration: none; }
+  .dlall:hover { text-decoration: underline; }
+  .delsub { color: var(--dim); font-size: 12px; text-decoration: none; }
+  .delsub:hover { color: var(--bad); text-decoration: underline; }
+  .laglink { color: inherit; font-weight: 600; text-decoration: underline; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; }
+  td { padding: 6px 8px; vertical-align: middle; }
+  tr td { border-top: .5px solid var(--line); }
+  tr:hover td { background: rgba(255,255,255,.04); }
+  tr.current td { background: rgba(0,145,255,.12); }
+  tr.remote { opacity: .55; } tr.remote:hover { opacity: .9; }
+  td.ck { width: 30px; padding-left: 10px; }
+  td.th { width: 76px; }
+  .thumb { width: 64px; height: 36px; border-radius: 7px; background: var(--fill) center/cover no-repeat; display: flex; align-items: center; justify-content: center; color: var(--dim); font-weight: 700; }
+  td.ep { width: 64px; color: var(--dim); font-variant-numeric: tabular-nums; font-weight: 600; }
+  td.tl { max-width: 0; width: 100%; }
+  .tt { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .warn { color: var(--bad); font-size: 12px; }
+  td.pr { width: 100px; }
+  .mini { height: 4px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; } .mini i { display: block; height: 100%; background: var(--acc); }
+  td.sz { width: 74px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+  td.act { width: 1%; white-space: nowrap; text-align: right; padding-right: 10px; }
+  td.act button { height: 26px; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 1000px; background: rgba(0,145,255,.18); color: #64b5ff; margin-left: 6px; font-weight: 500; }
+  .empty { padding: 60px 16px; text-align: center; color: var(--dim); }
+
+  /* cards in the other sections */
+  .card { border-radius: 20px; padding: 16px 18px; margin-bottom: 16px; background: rgba(255,255,255,.04); box-shadow: 0 0 0 .5px rgba(255,255,255,.08); }
+  .card h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; color: var(--dim); }
+  .hintbox { color: var(--dim); font-size: 12.5px; }
+  .drop { border: 1.5px dashed rgba(255,255,255,.2); border-radius: 18px; padding: 40px 22px; text-align: center; color: var(--dim); transition: .15s; cursor: pointer; }
+  .drop b { color: var(--text); font-size: 15px; }
+  .drop.over, body.dragging .drop { border-color: var(--acc); background: rgba(0,145,255,.1); color: var(--text); }
+  .up-opts { display: flex; gap: 10px; margin-top: 14px; align-items: end; max-width: 420px; }
   .queue { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .qi { background: var(--panel2); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-  .qi .row { display: flex; gap: 8px; }
+  .qi, .dli { background: rgba(255,255,255,.05); border-radius: 14px; padding: 9px 10px 9px 14px; font-size: 12.5px; }
+  .qi .row { display: flex; gap: 8px; align-items: center; }
   .qi .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .qi .st { color: var(--dim); font-variant-numeric: tabular-nums; }
   .qi.err .st { color: var(--bad); } .qi.done .st { color: var(--ok); }
-  .pbar { height: 4px; background: #0c0e11; border-radius: 2px; margin-top: 6px; overflow: hidden; }
-  .pbar i { display: block; height: 100%; background: var(--acc); width: 0; transition: width .2s; }
-
-  /* library */
-  .tools { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .tools input[type=search] { max-width: 260px; }
-  .bulk { display: none; gap: 8px; align-items: center; background: rgba(242,184,75,.08); border-bottom: 1px solid var(--line); padding: 10px 16px; flex-wrap: wrap; }
-  .bulk.on { display: flex; }
-  .bulk input { width: 160px; }
-  .group-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; color: var(--acc); font-weight: 650; font-size: 15px; }
-  .group-h small { color: var(--dim); font-weight: 400; }
-  .fold { cursor: pointer; user-select: none; border-radius: 8px; }
-  .fold:hover { background: rgba(255,255,255,.04); }
-  .fold .arr { width: 14px; display: inline-block; color: var(--dim); }
-  .entry { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
-  .entry:first-child { border-top: 0; }
-  .entry.fold { border-radius: 0; }
-  .entry.remote { opacity: .5; }
-  .entry .ck { width: 16px; display: flex; justify-content: center; flex: none; }
-  .entry .ck input { margin: 0; }
-  .entry .arr { width: 12px; margin-left: -4px; display: flex; justify-content: center; color: var(--dim); flex: none; }
-  .gthumb { width: 34px; height: 50px; border-radius: 5px; background: var(--panel2) center/cover; flex: none;
-    display: flex; align-items: center; justify-content: center; color: var(--dim); font-weight: 700; }
-  .ebody { flex: 1; min-width: 0; }
-  .etitle { color: var(--acc); font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .etitle small { color: var(--dim); font-weight: 400; }
-  .emeta { color: var(--dim); font-size: 12.5px; margin-top: 2px; }
-  .entry .mini { max-width: 220px; margin-top: 5px; }
-  .entry .act { flex: none; white-space: nowrap; }
-  .disk { color: var(--dim); font-size: 12.5px; margin-right: 8px; cursor: help; }
-  .disk.low { color: #e5534b; }
-  .eresume { color: var(--text); font-size: 12.5px; margin-top: 3px; }
-  tr.current td { background: rgba(242,184,75,.07); }
-  tr.current td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
-  .season-h { display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 44px; border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 14px; }
-  .season-h small { color: var(--dim); font-weight: 400; }
-  table.nested { margin-left: 24px; width: calc(100% - 24px); }
-  .subfoot { padding: 6px 0 14px 46px; }
-  .dlall { margin-left: auto; margin-right: 12px; color: var(--acc); font-size: 12px; font-weight: 400; text-decoration: none; }
-  .dlall:hover { text-decoration: underline; }
-  .subfoot .dlall { margin-right: 18px; }
-  .delsub { color: var(--dim); font-size: 12px; text-decoration: none; opacity: .7; }
-  .delsub:hover { color: var(--bad); opacity: 1; text-decoration: underline; }
-  .laglink { color: inherit; font-weight: 600; text-decoration: underline; }
-  tr.remote { opacity: .5; }
-  tr.remote:hover { opacity: .85; }
-  table { width: 100%; border-collapse: collapse; }
-  td { padding: 7px 8px; border-top: 1px solid #20242a; vertical-align: middle; }
-  tr:hover td { background: #1b1f24; }
-  td.ck { width: 34px; padding-left: 16px; } td.ck input { width: auto; }
-  td.th { width: 74px; }
-  .thumb { width: 64px; height: 36px; border-radius: 5px; background: #262b33 center/cover no-repeat; display: flex; align-items: center; justify-content: center; color: #4a505b; font-weight: 700; }
-  td.ep { width: 74px; color: var(--acc); font-variant-numeric: tabular-nums; font-weight: 600; }
-  .tt { font-weight: 550; }
-  /* the title cell takes what is left and its description is cut with "…": an opened season must not
-     widen the list and push the TV column out of the window */
-  td.tl { max-width: 0; width: 100%; } td.tl .sub { max-width: none; }
-  .sub { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
-  .warn { color: var(--bad); font-size: 12px; }
-  td.pr { width: 110px; }
-  .mini { height: 4px; background: #0c0e11; border-radius: 2px; overflow: hidden; } .mini i { display: block; height: 100%; background: var(--acc); }
-  td.sz { width: 80px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
-  td.act { width: 1%; white-space: nowrap; text-align: right; padding-right: 16px; }
-  .empty { padding: 40px 16px; text-align: center; color: var(--dim); }
-
-  /* downloads */
-  .dl { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
-  .dli { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: var(--panel2); border-radius: 8px; font-size: 13px; }
+  .pbar { height: 4px; background: rgba(255,255,255,.1); border-radius: 2px; margin-top: 7px; overflow: hidden; }
+  .pbar i { display: block; height: 100%; background: var(--acc); width: 0; transition: width .2s; border-radius: 2px; }
+  .dl { display: flex; flex-direction: column; gap: 6px; }
+  .dli { display: flex; gap: 8px; align-items: center; }
   .dli .nm { flex: 1; min-width: 0; }
-  .dli .nm div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dli .nm div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .dli .meta { color: var(--dim); font-size: 12px; }
   .dli .meta.live { color: var(--acc); } .dli .meta.bad { color: var(--bad); }
-  .dli .pbar { margin-top: 4px; }
-  .dli .x { padding: 3px 8px; }
-  .gq { margin-top: 8px; font-size: 12px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .dli .x { padding: 0 9px; }
+  .gq { margin-top: 10px; font-size: 12px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
   .gq span { flex: 1; } .gq .bad { color: var(--bad); }
   #grabs { display: flex; flex-direction: column; gap: 8px; }
-  .dl-empty { color: var(--dim); font-size: 13px; }
-  .pill { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(242,184,75,.15); color: var(--acc); margin-left: 6px; }
+  .dl-empty { color: var(--dim); font-size: 12.5px; }
+  .ctl { display: flex; gap: 8px; margin-top: 12px; }
 
-  /* tv panel */
-  .tvst { display: flex; align-items: center; gap: 8px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; }
-  .dot.on { background: var(--ok); box-shadow: 0 0 0 4px rgba(121,178,111,.15); }
-  .np { margin-top: 12px; }
-  .np .tt { font-size: 16px; }
-  .seek { height: 8px; background: #0c0e11; border-radius: 4px; margin: 12px 0 6px; position: relative; cursor: pointer; overflow: hidden; }
-  .seek .b { position: absolute; top: 0; bottom: 0; background: #3a3f48; } .seek .p { position: absolute; left: 0; top: 0; bottom: 0; background: var(--acc); }
-  .times { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .ctl { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
-  .ctl button { flex: 1; }
-  .hintbox { color: var(--dim); font-size: 13px; }
-  #tvAudioRow { margin-top: 12px; display: none; }
-  #tvAudioRow.on { display: block; }
-  .hintbox ol { padding-left: 18px; margin: 8px 0 0; }
+  /* Now Playing: a glass mini player floating at the bottom of the window, as in Music: three columns, the
+     controls exactly in the middle (the side columns are equal), icons drawn to one size */
+  .miniplayer { position: absolute; left: 16px; right: 16px; bottom: 14px; z-index: 20; border-radius: 22px; height: 76px; padding: 0 16px 0 12px;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 520px) minmax(0, 1fr); align-items: center; gap: 20px; }
+  #tvNp { display: contents; }
+  .np-l { grid-column: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .np-l.wide { grid-column: 1 / 3; }
+  .np-art { width: 52px; height: 52px; border-radius: 10px; background: var(--fill) center/cover; flex: none; box-shadow: 0 0 0 .5px rgba(255,255,255,.15), 0 4px 12px rgba(0,0,0,.35); }
+  .np-art.blank { display: flex; align-items: center; justify-content: center; color: var(--dim2); }
+  .np-art.blank svg { width: 24px; height: 24px; }
+  .np-l .tt { font-size: 13px; font-weight: 600; }
+  .np-l .sub { font-size: 12px; }
+  .np-m { grid-column: 2; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+  .transport { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .transport button { width: 32px; height: 32px; padding: 0; color: var(--text); background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .transport button:hover { background: rgba(255,255,255,.1); }
+  .transport button svg { width: 18px; height: 18px; }
+  .transport button.big { width: 40px; height: 40px; background: #f5f5f7; color: #111; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+  .transport button.big svg { width: 18px; height: 18px; }
+  .transport button.big:hover { background: #fff; }
+  .seekrow { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .seekrow span { width: 44px; } .seekrow span:last-child { text-align: right; }
+  .seek { flex: 1; height: 4px; background: rgba(255,255,255,.16); border-radius: 2px; position: relative; cursor: pointer; overflow: hidden; transition: height .12s; }
+  .seek:hover { height: 6px; }
+  .seek .b { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.22); } .seek .p { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 2px; }
+  .np-r { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+  #tvAudioRow { display: none; min-width: 0; } #tvAudioRow.on { display: block; }
+  #tvAudio { width: 200px; max-width: 100%; height: 28px; border-radius: 1000px; padding: 0 12px; }
 
-  /* modal */
-  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 50; }
+  /* the edit sheet */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; z-index: 50; }
   .modal-bg.on { display: flex; }
-  .modal { width: 560px; max-width: calc(100vw - 32px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
-  .modal .hd { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
-  .modal .hd b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .modal .bd { padding: 16px 18px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .modal { width: 580px; max-width: calc(100vw - 32px); border-radius: 30px; background-color: rgba(40,40,44,.78); }
+  .modal .hd { padding: 18px 16px 4px 24px; display: flex; align-items: center; }
+  .modal .hd b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; letter-spacing: -.3px; }
+  .modal .bd { padding: 12px 24px 16px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
   .modal .bd .full { grid-column: 1 / -1; } .modal .bd .two { grid-column: span 2; }
-  .modal .ft { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+  .modal .ft { padding: 10px 18px 18px; display: flex; gap: 8px; }
   .side { display: flex; gap: 10px; align-items: center; }
   .side .thumb { width: 96px; height: 54px; }
   .file { color: var(--dim); font-size: 12px; word-break: break-all; }
-  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #262b33; border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; display: none; z-index: 60; }
-  .toast.on { display: block; } .toast.bad { border-color: var(--bad); }
+  .toast { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 1000px; display: none; z-index: 60; font-weight: 500; }
+  .toast.on { display: block; } .toast.bad { color: #ff8a80; }
+
+  /* ---- Liquid Glass, the macOS 26 way -------------------------------------------------------------------------
+     What makes it read as glass: a specular rim (bright along the top and left, darker at the bottom), a soft inner
+     light, a blur of what passes under it, and content that does pass under it (the toolbar and the mini player
+     float over the scrolling library). */
+  body { background: linear-gradient(180deg, #1c1c1f, #121214 60%) fixed; }
+  .sidebar, .group, button:not(.ghost):not(.plain), .sheet, .dlcol { position: relative; isolation: isolate; }
+  .miniplayer, .bulk, .toast { isolation: isolate; }   /* already positioned (absolute / fixed) */
+  .sidebar::before, .group::before, button:not(.ghost):not(.plain)::before, .miniplayer::before, .bulk::before, .sheet::before, .dlcol::before, .toast::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 1;
+    background: linear-gradient(165deg, rgba(255,255,255,.55), rgba(255,255,255,.12) 28%, rgba(255,255,255,.04) 55%, rgba(255,255,255,.18) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .group button::before, .transport button::before, .hov button.play::before { display: none; }
+  .glass, .sidebar, .miniplayer, .bulk, .toast {
+    background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.015) 40%), rgba(38,38,42,.58);
+    -webkit-backdrop-filter: blur(34px) saturate(190%); backdrop-filter: blur(34px) saturate(190%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.12), inset 0 -1px 1px rgba(0,0,0,.25), 0 12px 40px rgba(0,0,0,.45); }
+  .sidebar { background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 35%), rgba(50,50,56,.5); border-radius: 24px; }
+  .nav a.on { background: rgba(255,255,255,.14); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+
+  /* buttons: glass capsules with a sheen; the prominent one is tinted blue glass */
+  button { height: 30px; padding: 0 14px; background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.05)) ;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.12), 0 2px 8px rgba(0,0,0,.25); }
+  button:hover { background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.08)); }
+  button.icon { width: 30px; }
+  button.acc { background: linear-gradient(180deg, rgba(255,255,255,.28), rgba(255,255,255,0) 55%), #0a84ff;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), 0 4px 14px rgba(10,132,255,.35); }
+  button.acc:hover { background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0) 55%), #2a95ff; }
+  button.plain { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--acc); padding: 0 8px; }
+  button.plain:hover { background: rgba(255,255,255,.06); }
+  button.plain.danger { color: var(--bad); }
+  .group { height: 34px; padding: 2px; background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.03)), rgba(40,40,44,.5);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.1), 0 4px 14px rgba(0,0,0,.3); }
+  .group button { height: 30px; background: transparent; }
+  .group button.on { background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.12)); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 1px 4px rgba(0,0,0,.3); }
+  .search { height: 34px !important; background-color: rgba(40,40,44,.5) !important;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.1), inset 0 0 0 .5px rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.3) !important; }
+  /* fields: rounded rectangles as on macOS (only the search is a capsule) */
+  input:not([type=checkbox]):not(.search), select { height: 30px; border-radius: 9px; }
+
+  /* the toolbar floats over the content, with Apple's scroll edge: what scrolls under it blurs and fades */
+  .view { position: relative; }
+  .toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 10; height: 64px; }
+  .toolbar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 92px; z-index: -1; pointer-events: none;
+    background: linear-gradient(180deg, rgba(20,20,22,.85), rgba(20,20,22,0));
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent); mask-image: linear-gradient(180deg, #000 55%, transparent); }
+  .scroll { padding-top: 72px; }
+  .dlcol { margin-top: 72px; background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), rgba(34,34,38,.6);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.08), 0 10px 30px rgba(0,0,0,.3); }
+  .miniplayer { border-radius: 26px; }
+
+  /* sheets: a thick, nearly opaque material (as macOS sheets), grouped form rows as in System Settings */
+  .modal-bg { background: rgba(0,0,0,.45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  .sheet { width: 560px; border-radius: 26px; padding: 18px 18px 16px;
+    background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 30%), rgba(36,36,40,.94);
+    -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.14), 0 30px 80px rgba(0,0,0,.6); }
+  .sheet-hd { display: flex; align-items: center; gap: 14px; margin: 2px 2px 16px; }
+  .sheet-hd b { display: block; font-size: 17px; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sheet-hd .file { margin-top: 2px; }
+  .sheet .poster { width: 46px; height: 68px; flex: none; border-radius: 8px; background: var(--fill) center/cover; box-shadow: 0 0 0 .5px rgba(255,255,255,.15), 0 4px 12px rgba(0,0,0,.4); }
+  .form { border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.08); margin-bottom: 12px; }
+  .frow { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 14px; }
+  .frow + .frow { border-top: .5px solid rgba(255,255,255,.08); }
+  .frow > label { width: 104px; flex: none; margin: 0; font-size: 13px; color: var(--text); }
+  .frow > label.l2 { width: auto; margin-left: 8px; }
+  .frow input, .frow select { flex: 1; background: rgba(255,255,255,.06); }
+  .frow input.num { flex: none; width: 90px; }
+  .frow .val { flex: 1; color: var(--dim); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frow.col { flex-direction: column; align-items: stretch; padding: 10px 10px 10px 14px; }
+  .frow.col > label { width: auto; margin-bottom: 6px; }
+  .frow textarea { background: rgba(255,255,255,.06); border-radius: 9px; min-height: 66px; resize: vertical; }
+  .sheet .ft { padding: 6px 0 0; display: flex; gap: 8px; align-items: center; }
+
+  /* Recommendations: what the TV shows, and what the taste is built from */
+  .rsec { margin: 26px 0 0; }
+  .rsec h2 { margin: 0 0 12px; font-size: 17px; font-weight: 700; letter-spacing: -.3px; display: flex; align-items: baseline; gap: 8px; }
+  .rsec h2 small { color: var(--dim); font-size: 12px; font-weight: 500; }
+  .rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 22px 16px; }
+  .rstrip { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+  .rc { position: relative; min-width: 0; }
+  .rc .art { font-size: 30px; }
+  .rc .t { margin-top: 8px; font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc .s { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rc .why { color: var(--text); opacity: .8; font-size: 11.5px; line-height: 1.35; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .rc .ai { position: absolute; top: 8px; left: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 1000px; color: #fff;
+    background: rgba(30,30,32,.6); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .rc .hide { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 9px; font-size: 11px; opacity: 0; transition: opacity .15s; }
+  .rc:hover .hide { opacity: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 6px 12px; border-radius: 1000px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); font-size: 12.5px; }
+  .chip small { color: var(--dim); margin-left: 6px; }
+  .chip.muted { color: var(--dim); }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="top">
-    <div class="brand">hplayer</div>
-    <div class="urls" id="urls"></div>
-    <div class="sp"></div>
-    <a href="/" target="_blank"><button class="ghost">Open the TV interface ↗</button></a>
-  </div>
+<div class="app">
+  <aside class="sidebar glass">
+    <div class="brand"><img src="/favicon.png" alt="">hplayer</div>
+    <nav class="nav">
+      <a data-go="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg>Library<span class="count" id="cLib"></span></a>
+      <a data-go="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M12 8v8M8 12h8"/></svg>Add videos</a>
+      <a data-go="recs"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9z"/><path d="M18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>Recommendations</a>
+    </nav>
+    <div class="side-foot">
+      <div class="tvst"><span class="dot" id="tvDot"></span><span id="tvState">no connection</span></div>
+      <div class="urls" id="urls"></div>
+      <span class="disk" id="disk"></span>
+      <a href="/" target="_blank">Open the TV interface ↗</a>
+    </div>
+  </aside>
 
-  <div class="grid">
-    <div class="panel">
-      <div class="tools">
-        <input type="search" id="q" placeholder="Search…">
+  <main>
+    <section class="view" id="v-library">
+      <div class="toolbar">
+        <button class="ghost icon" id="libBack" title="Back to the library" hidden>‹</button>
+        <h1 id="libTitle">Library</h1>
+        <div class="group" id="libSeg"><button data-f="all">All</button><button data-f="films">Films</button><button data-f="series">Series</button></div>
         <div class="sp"></div>
-        <span class="disk" id="disk"></span>
-        <button class="ghost" id="selAll">Select all</button>
-        <button id="refresh">Refresh</button>
+        <div class="group" id="libView"><button class="icon" data-v="grid" title="Grid"><svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2"/></svg></button><button class="icon" data-v="list" title="List"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="15" height="15"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="17.5" r="1.2" fill="currentColor" stroke="none"/></svg></button></div>
+        <div class="group"><button id="selMode">Select</button><button class="icon" id="refresh" title="Refresh">↻</button></div>
+        <input type="search" id="q" class="search" placeholder="Search">
       </div>
-      <div class="bulk" id="bulk">
-        <b id="bulkN"></b>
-        <input id="bSeries" placeholder="Series" list="seriesList">
-        <input id="bSeason" placeholder="Season" type="number" style="width:90px">
-        <input id="bStart" placeholder="From episode" type="number" style="width:110px" title="Number the selected ones in order, starting from this number">
-        <button class="acc" id="bApply">Apply</button>
-        <button class="danger" id="bDelete">Delete</button>
-        <button class="ghost" id="bClear">Clear selection</button>
+      <div class="lib-body">
+        <div class="scroll"><div id="lib"></div></div>
+        <aside class="dlcol">
+          <div class="dlcol-h"><h3>Downloads</h3><span class="sub" id="grabsSum"></span></div>
+          <div id="grabsBox"><div id="grabs"></div><div id="grabsQueue"></div></div>
+          <div class="dl-none" id="grabsEmpty">Nothing is downloading. Films and series added from the extension or the TV show up here.</div>
+        </aside>
       </div>
-      <div id="lib"></div>
+    </section>
+
+    <section class="view" id="v-add">
+      <div class="toolbar"><h1>Add videos</h1><div class="sp"></div><button class="acc" id="pick">Choose files…</button></div>
+      <div class="scroll">
+        <div class="drop" id="drop"><b>Drop videos anywhere in this window</b><br>or click to choose. A .json / .jpg / .srt of the same name may come along.</div>
+        <input type="file" id="fileIn" multiple accept=".mp4,.m4v,.mov,.webm,.json,.jpg,.jpeg,.png,.webp,.srt,.vtt" hidden>
+        <div class="up-opts"><div style="flex:1"><label>Folder (series), optional</label><input id="upFolder" placeholder="for example: Breaking Bad" list="seriesList"></div></div>
+        <div class="queue" id="queue"></div>
+        <div class="card" style="margin-top:22px"><div style="display:flex;align-items:center"><h3 style="margin:0">From Downloads</h3><div class="sp"></div><button class="ghost" id="dlRefresh">Refresh</button></div>
+          <div class="dl" id="dl" style="margin-top:10px"><div class="dl-empty">…</div></div>
+          <div class="hintbox" style="margin-top:10px;font-size:12px">Finished files move into the library (into the folder above). Unfinished ones can be watched right away and move in by themselves once the download is done.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="v-recs">
+      <div class="toolbar"><h1>Recommendations</h1><span class="sub" id="recsState">…</span><div class="sp"></div>
+        <button class="acc" id="recsRun" title="Runs in the background: about 30 s with the AI pick. The rows on the TV change when it is done.">Recompute now</button></div>
+      <div class="scroll"><div class="card"><div class="hintbox" id="recsInfo">…</div></div><div id="recsBody"></div></div>
+    </section>
+
+    <!-- selecting: a bar above the mini player, as in Photos -->
+    <div class="bulk glass" id="bulk">
+      <b id="bulkN"></b>
+      <button id="bGroup" title="Put the selected videos into a series, set the season and number the episodes">Group into series…</button>
+      <button class="danger" id="bDelete">Delete…</button>
+      <span class="vsep"></span>
+      <button class="ghost" id="selAll">Select all</button>
+      <button class="acc" id="bClear">Done</button>
     </div>
 
-    <div style="display:flex;flex-direction:column;gap:18px">
-      <div class="panel">
-        <div class="hd"><h3>TV</h3><div class="sp"></div><div class="tvst"><span class="dot" id="tvDot"></span><span id="tvState" class="hintbox">no connection</span></div></div>
-        <div class="bd">
-          <div id="tvNp"></div>
-          <div id="tvAudioRow"><label>Audio track</label><select id="tvAudio"></select></div>
-          <div class="ctl"><button id="tvLaunch">Open the player on the TV</button></div>
-        </div>
-      </div>
-
-      <div class="panel" id="grabsBox" hidden>
-        <div class="hd"><h3>Downloading</h3><div class="sp"></div><span class="hintbox" id="grabsSum"></span></div>
-        <div class="bd"><div id="grabs"></div><div id="grabsQueue"></div></div>
-      </div>
-
-      <div class="panel">
-        <div class="hd"><h3>Upload</h3></div>
-        <div class="bd">
-          <div class="drop" id="drop"><b>Drop an MP4 here</b><br>or click to choose.<br><span style="font-size:12px">Together with a .json / .jpg / .srt of the same name, if you like</span></div>
-          <input type="file" id="fileIn" multiple accept=".mp4,.m4v,.mov,.webm,.json,.jpg,.jpeg,.png,.webp,.srt,.vtt" hidden>
-          <div class="up-opts">
-            <div style="flex:1"><label>Folder (series), optional</label><input id="upFolder" placeholder="for example: Breaking Bad" list="seriesList"></div>
-          </div>
-          <div class="queue" id="queue"></div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="hd"><h3>From Downloads</h3><div class="sp"></div><button class="ghost" id="dlRefresh">Refresh</button></div>
-        <div class="bd">
-          <div class="dl" id="dl"><div class="dl-empty">…</div></div>
-          <div class="hintbox" style="margin-top:10px;font-size:12px">Finished files move into the library (into the folder from the "Folder" field above). Unfinished ones can be watched right away, and they move into the library by themselves once the download is done.</div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="hd"><h3>Recommendations</h3><div class="sp"></div><span class="hintbox" id="recsState">…</span></div>
-        <div class="bd">
-          <div class="hintbox" id="recsInfo">…</div>
-          <div class="ctl" style="margin-top:10px"><button class="acc" id="recsRun" title="Runs in the background: about 20 s with the AI pick, up to a minute on the first run. The row on the TV changes when it is done.">Recompute now</button></div>
-        </div>
+    <div class="miniplayer glass">
+      <div id="tvNp"></div>
+      <div class="np-r">
+        <div id="tvAudioRow"><select id="tvAudio" title="Audio track"></select></div>
+        <button class="icon" id="tvStop" title="Stop and close the film on the TV" hidden><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
+        <button id="tvLaunch">Open the player on the TV</button>
       </div>
     </div>
-  </div>
+  </main>
 </div>
 
 <datalist id="seriesList"></datalist>
 
 <div class="modal-bg" id="modalBg">
-  <div class="modal">
-    <div class="hd"><b id="mTitle"></b><button class="ghost" id="mClose">✕</button></div>
-    <div class="bd">
-      <div class="full"><label>Title</label><input id="fTitle"></div>
-      <div class="full"><label>Series (empty: it is a film)</label><input id="fSeries" list="seriesList"></div>
-      <div><label>Season</label><input id="fSeason" type="number"></div>
-      <div><label>Episode</label><input id="fEpisode" type="number"></div>
-      <div><label>Year</label><input id="fYear" type="number"></div>
-      <div class="full"><label>Description</label><textarea id="fDesc" rows="3"></textarea></div>
-      <div class="full" id="fAudioRow"><label>Default audio track (on the TV the green button switches it)</label><select id="fAudio"></select></div>
-      <div class="two side"><div class="thumb" id="fPoster"></div><div><button id="fPosterBtn">Poster…</button><div class="file" id="fPosterName"></div></div></div>
-      <div class="side"><div><button id="fSubsBtn">Subtitles…</button><div class="file" id="fSubsName"></div></div></div>
-      <div class="full file" id="fFile"></div>
+  <div class="modal sheet">
+    <div class="sheet-hd"><div class="poster" id="fPoster"></div>
+      <div style="min-width:0;flex:1"><b id="mTitle"></b><div class="file" id="fFile"></div></div>
+      <button class="icon" id="mClose" title="Close (Esc)">✕</button></div>
+    <div class="form">
+      <div class="frow"><label for="fTitle">Title</label><input id="fTitle"></div>
+      <div class="frow"><label for="fSeries">Series</label><input id="fSeries" list="seriesList" placeholder="none: it is a film"></div>
+      <div class="frow"><label for="fSeason">Season</label><input id="fSeason" type="number" class="num"><label for="fEpisode" class="l2">Episode</label><input id="fEpisode" type="number" class="num"></div>
+      <div class="frow"><label for="fYear">Year</label><input id="fYear" type="number" class="num"></div>
+    </div>
+    <div class="form"><div class="frow col"><label for="fDesc">Description</label><textarea id="fDesc" rows="3"></textarea></div></div>
+    <div class="form">
+      <div class="frow" id="fAudioRow"><label for="fAudio">Audio track</label><select id="fAudio" title="The default; on the TV the green button switches it"></select></div>
+      <div class="frow"><label>Poster</label><span class="val" id="fPosterName"></span><button id="fPosterBtn">Choose…</button></div>
+      <div class="frow"><label>Subtitles</label><span class="val" id="fSubsName"></span><button id="fSubsBtn">Choose…</button></div>
     </div>
     <div class="ft">
-      <button class="danger" id="mDelete">Delete</button>
-      <button class="ghost" id="mReset">Reset progress</button>
+      <button class="plain danger" id="mDelete">Delete…</button>
+      <button class="plain" id="mReset">Reset progress</button>
       <div class="sp"></div>
-      <button class="ghost" id="mCancel">Cancel</button>
+      <button id="mCancel">Cancel</button>
       <button class="acc" id="mSave">Save</button>
     </div>
+  </div>
+</div>
+<div class="modal-bg" id="groupBg">
+  <div class="modal sheet" style="width:460px">
+    <div class="sheet-hd"><div style="flex:1"><b id="gTitle">Group into a series</b>
+      <div class="file">The selected videos become episodes of one series, in the order they are shown. An empty field keeps what each video has.</div></div>
+      <button class="icon" id="gClose" title="Close (Esc)">✕</button></div>
+    <div class="form">
+      <div class="frow"><label for="bSeries">Series</label><input id="bSeries" placeholder="for example: Breaking Bad" list="seriesList"></div>
+      <div class="frow"><label for="bSeason">Season</label><input id="bSeason" type="number" min="0" class="num" placeholder="keep"></div>
+      <div class="frow"><label for="bStart">Number from</label><input id="bStart" type="number" min="0" class="num" placeholder="keep"><span class="val" style="flex:1">episode 1, 2, 3… in order</span></div>
+    </div>
+    <div class="ft"><div class="sp"></div><button id="gCancel">Cancel</button><button class="acc" id="bApply">Apply</button></div>
   </div>
 </div>
 <input type="file" id="posterIn" accept=".jpg,.jpeg,.png,.webp" hidden>
@@ -368,102 +587,166 @@ const pillOf = (d) => d ? `<span class="pill">${d.remote ? (d.status === "queued
 function row(it, current) {
   const p = it.progress, f = fracOf(it), d = it.download, warns = warnsOf(it);
   const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  return `<tr class="${d && d.remote ? "remote" : ""} ${current ? "current" : ""}" data-id="${esc(it.id)}">
-    <td class="ck">${d && d.remote ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</td>
+  return `<tr class="${d && d.remote ? "remote" : ""} ${current ? "current" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
+    <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="th"><div class="thumb" style="${it.poster ? `background-image:url('${esc(it.poster)}')` : ""}">${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}</div></td>
     <td class="ep">${esc(ep(it))}</td>
     <td class="tl"><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
         <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</td>
     <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "watched" : fmt(p.position)}</div>` : ""}</td>
     <td class="sz">${d && d.remote ? "" : size(it.size)}</td>
-    <td class="act">${fetchable(it) ? '<button data-dl title="Download now, ahead of watching">⬇</button> ' : ""}<button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button>${d && d.remote ? "" : ' <button data-edit>Edit</button>'}</td>
+    <td class="act">${fetchable(it) ? '<button data-dl title="Download now, ahead of watching">⬇</button> ' : ""}<button data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button>${d && d.remote ? "" : ' <button class="icon" data-edit title="Details">•••</button>'}</td>
   </tr>`;
 }
 
-// one list, films and series together, alphabetically; a series folds open into seasons and episodes
-function entryThumb(poster, title) {
-  return `<span class="gthumb" style="${poster ? `background-image:url('${esc(poster)}')` : ""}">${poster ? "" : esc((title[0] || "?").toUpperCase())}</span>`;
+// the library: a poster grid of films and series (alphabetical); a series opens its own page with its seasons
+let libFilter = localStorage.getItem("hp.filter") || "all", libShow = null, selectMode = false;
+const posterOf = (g) => (g.find((i) => i.poster) || {}).poster;
+let libLayout = localStorage.getItem("hp.layout") || "grid";
+const selmark = (state) => `<span class="selmark ${state}">${state === "part"
+  ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"><path d="M6 12h12"/></svg>'
+  : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</span>`;
+// a series is selected through its downloaded episodes: all, some or none
+function showSel(g) {
+  const local = g.filter((i) => !(i.download && i.download.remote)), n = local.filter((i) => selected.has(i.id)).length;
+  return { local, state: n && n === local.length ? "on" : n ? "part" : "" };
 }
-
-function filmEntry(it) {
+const artStyle = (poster) => poster ? ` style="background-image:url('${esc(poster)}')"` : "";
+const stats = (g) => {
+  const have = g.filter((i) => !(i.download && i.download.remote)).length, seen = g.filter(isWatched).length;
+  return `${g.length} ep.${have < g.length ? ` · ${have} downloaded` : ""}${seen ? ` · ${seen} watched` : ""}`;
+};
+function seriesResume(g) {
+  const playing = tvStatus && tvStatus.view === "player" ? g.find((i) => i.id === tvStatus.id) : null;
+  const rs = playing ? { it: playing, at: tvStatus.position || 0, live: true } : resumeOf(g);
+  const where = rs.done ? "all watched" : rs.fresh ? "" : rs.after ? `next ${ep(rs.it)}`
+    : `${rs.live ? "on the TV now" : "stopped at"} ${ep(rs.it)} · ${fmt(rs.at)}`;
+  return { rs, where };
+}
+function tagOf(d) {
+  if (!d) return "";
+  if (d.remote) return d.status === "queued" ? `<span class="tag">⏳</span>` : "";
+  return `<span class="tag live">⬇ ${d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have)}</span>`;
+}
+function filmTile(it) {
   const d = it.download, f = fracOf(it), warns = warnsOf(it);
-  const playingNow = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
-  return `<div class="entry ${d && d.remote ? "remote" : ""}" data-id="${esc(it.id)}">
-    <span class="ck">${d && d.remote ? "" : `<input type="checkbox" ${selected.has(it.id) ? "checked" : ""} data-sel>`}</span><span class="arr"></span>
-    ${entryThumb(it.poster, it.title)}
-    <div class="ebody"><div class="etitle">${esc(it.title)}${it.subtitles ? ' <small>· CC</small>' : ""}${pillOf(d)}</div>
-      <div class="emeta">${esc(bits.join(" · "))}${playingNow ? " · ▶ on the TV now" : ""}</div>
-      ${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
-      ${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</div>
-    <div class="act"><button class="acc" data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button>${d && d.remote ? "" : ' <button data-edit>Edit</button>'}</div>
+  const now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
+  const bits = [it.year, isWatched(it) ? "watched" : f > 0.01 ? fmt(it.progress.position) + " in" : "", d && d.remote ? "" : size(it.size)].filter(Boolean);
+  return `<div class="tile ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
+    <div class="art"${artStyle(it.poster)}>${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}${tagOf(d)}
+      ${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}
+      ${f > 0.01 && !isWatched(it) ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
+      <div class="hov"><button class="play" data-play title="Play on the TV" ${d && !d.streamable ? "disabled" : ""}>▶</button>${d && d.remote ? "" : `<button data-edit title="Details">•••</button>`}</div></div>
+    <div class="t" title="${esc(it.title)}">${esc(it.title)}${it.subtitles ? " · CC" : ""}</div>
+    <div class="s ${now ? "now" : ""}">${now ? "▶ on the TV now" : esc(bits.join(" · "))}</div>
+    ${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns[0]) : ""}${lagLink(it)}</div>` : ""}
   </div>`;
+}
+function showTile(k, g) {
+  const { rs, where } = seriesResume(g), next = rs.it;
+  const { local, state } = showSel(g);
+  return `<div class="tile ${state === "on" ? "sel" : ""}" data-openshow="${esc(k)}" data-selshow="${esc(k)}">
+    <div class="art"${artStyle(posterOf(g))}>${posterOf(g) ? "" : esc((k[0] || "?").toUpperCase())}<span class="tag">${g.length}</span>
+      ${selectMode && local.length ? selmark(state) : ""}
+      ${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="bar"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}
+      <div class="hov"><button class="play" data-cont="${esc(next.id)}" title="${esc((rs.at > 5 ? "Continue " : "Watch ") + ep(next) + " on the TV")}">▶</button></div></div>
+    <div class="t" title="${esc(k)}">${esc(k)}</div>
+    <div class="s ${rs.live ? "now" : ""}">${esc(where || stats(g))}</div>
+  </div>`;
+}
+// the list view: one row per film or series
+function filmRow(it) {
+  const d = it.download, f = fracOf(it), now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
+  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
+  return `<tr class="lrow ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
+    <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
+    <td class="pthumb"><span${artStyle(it.poster)}></span></td>
+    <td class="tl"><div class="tt">${now ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
+      <div class="sub">${esc(bits.join(" · "))}</div>${warnsOf(it).length ? `<div class="warn">⚠ ${esc(warnsOf(it)[0])}</div>` : ""}</td>
+    <td class="pr">${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}</td>
+    <td class="act">${selectMode ? "" : `<button data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button> ${d && d.remote ? "" : '<button class="icon" data-edit title="Details">•••</button>'}`}</td></tr>`;
+}
+function showRow(k, g) {
+  const { rs, where } = seriesResume(g), next = rs.it, { local, state } = showSel(g);
+  return `<tr class="lrow ${state === "on" ? "sel" : ""}" data-openshow="${esc(k)}" data-selshow="${esc(k)}">
+    <td class="ck">${selectMode && local.length ? selmark(state) : ""}</td>
+    <td class="pthumb"><span${artStyle(posterOf(g))}></span></td>
+    <td class="tl"><div class="tt">${esc(k)}</div><div class="sub">${esc(stats(g) + (where ? " · " + where : ""))}</div></td>
+    <td class="pr">${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="mini"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}</td>
+    <td class="act">${selectMode ? "" : `<button data-cont="${esc(next.id)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))}</button>`}</td></tr>`;
+}
+function showPage(k, g, q) {
+  const { rs, where } = seriesResume(g), next = rs.it;
+  const playingIn = (eps) => tvStatus && tvStatus.view === "player" && eps.some((i) => i.id === tvStatus.id);
+  const all = dlLink(g, "Download all");
+  let html = `<div class="show-hd"><div class="art"${artStyle(posterOf(g))}>${posterOf(g) ? "" : esc((k[0] || "?").toUpperCase())}</div><div>
+    <h2>${esc(k)}</h2><div class="meta">${stats(g)}</div>${where ? `<div class="where">${esc(where)}</div>` : ""}
+    <div class="acts"><button class="acc" data-cont="${esc(next.id)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))} on the TV</button>
+      ${all ? all.replace('class="dlall"', 'class="dlall" style="margin-left:6px"') : ""}</div></div></div>`;
+  const seasons = new Map();
+  for (const it of g) { const n = it.season ?? 0; if (!seasons.has(n)) seasons.set(n, []); seasons.get(n).push(it); }
+  for (const [n, eps] of seasons) {
+    const ek = "e:" + k + ":" + n;
+    const eOpen = !!q || seasons.size === 1 || (toggled.has(ek) ? openFolds.has(ek) : (next.season ?? 0) === n);
+    if (seasons.size > 1) html += `<div class="season-h" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Season " + n : "No season"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ on the TV now" : ""}</small>${dlLink(eps, "download season")}</div>`;
+    if (eOpen) html += `<table>${eps.map((i) => row(i, i === next)).join("")}</table>`;
+  }
+  // tucked away at the bottom: removing a series should not be one stray click away
+  if (subOf(k)) html += `<div style="margin-top:22px"><a href="#" class="delsub" data-delsub="${esc(subOf(k).id)}">Remove series…</a></div>`;
+  return html;
 }
 
 function render() {
   const q = $("q").value.trim().toLowerCase();
+  $("cLib").textContent = items.length ? new Set(items.map((i) => i.series || "\u0000" + i.id)).size : "";   // titles, not episodes
+  for (const b of $("libSeg").children) b.classList.toggle("on", b.dataset.f === libFilter);
+  if (libShow && items.length && !items.some((i) => i.series === libShow)) libShow = null;
+  $("libBack").hidden = !libShow; $("libSeg").hidden = !!libShow;
+  $("libTitle").textContent = libShow || "Library";
+  if (!items.length) { $("lib").innerHTML = `<div class="empty">The library is empty. Drop videos into this window or put files into the <code>inputs/</code> folder.</div>`; renderBulk(); return; }
   const list = items.filter((i) => !q || [i.title, i.series, i.id, i.description].join(" ").toLowerCase().includes(q));
-  if (!items.length) { $("lib").innerHTML = `<div class="empty">The library is empty. Drop an MP4 into "Upload" on the right or put files into the <code>inputs/</code> folder.</div>`; renderBulk(); return; }
-  const entries = [];   // {name, film} or {name, eps}
-  const shows = new Map();
-  for (const it of list) {
-    if (!it.series) { entries.push({ name: it.title, film: it }); continue; }
-    if (!shows.has(it.series)) { const e = { name: it.series, eps: [] }; shows.set(it.series, e); entries.push(e); }
-    shows.get(it.series).eps.push(it);
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const stats = (g) => {
-    const have = g.filter((i) => !(i.download && i.download.remote)).length;
-    const seen = g.filter(isWatched).length;
-    return `${g.length} ep.${have < g.length ? ` · downloaded ${have}` : ""}${seen ? ` · watched ${seen}` : ""}`;
-  };
-  const playingIn = (g) => tvStatus && tvStatus.view === "player" && g.some((i) => i.id === tvStatus.id);
-  let html = "";
-  for (const en of entries) {
-    if (en.film) { html += filmEntry(en.film); continue; }
-    const g = en.eps, k = en.name;
-    const sk = "s:" + k, sOpen = !!q || openFolds.has(sk);
-    const poster = (g.find((i) => i.poster) || {}).poster;
-    const playing = tvStatus && tvStatus.view === "player" ? g.find((i) => i.id === tvStatus.id) : null;
-    const rs = playing ? { it: playing, at: tvStatus.position || 0, live: true } : resumeOf(g);
-    const next = rs.it;
-    const where = rs.done ? "all watched" : rs.fresh ? "" : rs.after
-      ? `finished ${ep(rs.after)}, next ${ep(next)}`
-      : `${rs.live ? "on the TV now" : "stopped at"} ${ep(next)} · ${fmt(rs.at)}${next.progress && next.progress.duration ? " of " + fmt(next.progress.duration) : ""}`;
-    const local = g.filter((i) => !(i.download && i.download.remote)), nSel = local.filter((i) => selected.has(i.id)).length;
-    const ck = local.length
-      ? `<input type="checkbox" data-selshow="${esc(k)}" ${nSel && nSel === local.length ? "checked" : ""} ${nSel && nSel < local.length ? 'data-ind="1"' : ""} title="Select all downloaded episodes">`
-      : `<input type="checkbox" disabled title="No downloaded episodes">`;
-    html += `<div class="entry fold" data-fold="${esc(sk)}"><span class="ck">${ck}</span><span class="arr">${sOpen ? "▾" : "▸"}</span>
-      ${entryThumb(poster, k)}
-      <div class="ebody"><div class="etitle">${esc(k)}</div><div class="emeta">${stats(g)}</div>
-        ${where ? `<div class="eresume">${esc(where)}</div>` : ""}
-        ${!rs.after && !rs.done && fracOf(next) > 0.01 ? `<div class="mini"><i style="width:${(fracOf(next) * 100).toFixed(1)}%"></i></div>` : ""}</div>
-      <div class="act"><button class="acc" data-cont="${esc(next.id)}" title="${esc(ep(next) + " " + next.title)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))}</button></div></div>`;
-    if (!sOpen) continue;
-    const seasons = new Map();
-    for (const it of g) { const n = it.season ?? 0; if (!seasons.has(n)) seasons.set(n, []); seasons.get(n).push(it); }
-    for (const [n, eps] of seasons) {
-      const ek = "e:" + k + ":" + n;
-      const eOpen = !!q || seasons.size === 1 || (toggled.has(ek) ? openFolds.has(ek) : (next.season ?? 0) === n);
-      if (seasons.size > 1) html += `<div class="season-h fold" data-fold="${esc(ek)}"><span class="arr">${eOpen ? "▾" : "▸"}</span>${n ? "Season " + n : "No season"} <small>${stats(eps)}${playingIn(eps) ? " · ▶ on the TV now" : ""}</small>${dlLink(eps, "download season")}</div>`;
-      if (eOpen) html += `<table class="nested">${eps.map((i) => row(i, i === next)).join("")}</table>`;
+  if (libShow) {
+    const g = items.filter((i) => i.series === libShow), shown = q ? g.filter((i) => list.includes(i)) : g;
+    $("lib").innerHTML = showPage(libShow, shown.length ? shown : g, q);
+  } else {
+    const entries = [], shows = new Map();
+    for (const it of list) {
+      if (!it.series) { if (libFilter !== "series") entries.push({ name: it.title, film: it }); continue; }
+      if (libFilter === "films") continue;
+      if (!shows.has(it.series)) { const e = { name: it.series, eps: [] }; shows.set(it.series, e); entries.push(e); }
+      shows.get(it.series).eps.push(it);
     }
-    // tucked away at the bottom of an opened series: removing it should not be one stray click away
-    if (subOf(k)) html += `<div class="subfoot">${dlLink(g, "download all")}<a href="#" class="delsub" data-delsub="${esc(subOf(k).id)}">Remove series…</a></div>`;
+    entries.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    $("lib").innerHTML = !entries.length ? `<div class="empty">Nothing found.</div>`
+      : libLayout === "list" ? `<table class="list">${entries.map((en) => en.film ? filmRow(en.film) : showRow(en.name, en.eps)).join("")}</table>`
+      : `<div class="grid">${entries.map((en) => en.film ? filmTile(en.film) : showTile(en.name, en.eps)).join("")}</div>`;
   }
-  $("lib").innerHTML = html || `<div class="empty">Nothing found.</div>`;
-  $("lib").querySelectorAll("[data-ind]").forEach((x) => (x.indeterminate = true));
+  $("lib").classList.toggle("selecting", selectMode);
+  for (const b of $("libView").children) b.classList.toggle("on", b.dataset.v === libLayout);
+  $("libView").hidden = !!libShow;
   renderBulk();
 }
+$("libView").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; libLayout = b.dataset.v; localStorage.setItem("hp.layout", libLayout); render(); });
+function openShow(k) { libShow = k; history.replaceState(null, "", k ? "#show/" + encodeURIComponent(k) : "#library"); $("lib").parentNode.scrollTop = 0; render(); }
+$("libBack").onclick = () => openShow(null);
+$("libSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; libFilter = b.dataset.f; localStorage.setItem("hp.filter", libFilter); render(); });
+$("selMode").onclick = () => { selectMode = !selectMode; if (!selectMode) selected.clear(); render(); };
 
 $("lib").addEventListener("click", async (e) => {
-  const show = e.target.closest("[data-selshow]");
-  if (show) {   // a series' checkbox: all its downloaded episodes
-    for (const i of items) if (i.series === show.dataset.selshow && !(i.download && i.download.remote)) show.checked ? selected.add(i.id) : selected.delete(i.id);
-    return render();
+  const fold0 = e.target.closest("[data-fold]"); if (fold0) return toggleFold(fold0.dataset.fold);
+  if (selectMode) {     // selecting: a click on a poster or a row toggles it; a series means its downloaded episodes
+    const show = e.target.closest("[data-selshow]");
+    if (show) {
+      const { local, state } = showSel(items.filter((i) => i.series === show.dataset.selshow));
+      for (const i of local) state === "on" ? selected.delete(i.id) : selected.add(i.id);
+      return render();
+    }
+    const r = e.target.closest("[data-id]");
+    if (r && !r.classList.contains("remote")) { selected.has(r.dataset.id) ? selected.delete(r.dataset.id) : selected.add(r.dataset.id); render(); }
+    return;
   }
-  if (e.target.matches(".entry.fold input[disabled]")) return;
+  const sh = e.target.closest("[data-openshow]");
+  if (sh && !e.target.closest("button,input,a")) return openShow(sh.dataset.openshow);
   const del = e.target.closest("[data-delsub]");
   if (del) { e.preventDefault(); return deleteSeries(del.dataset.delsub); }
   const dl = e.target.closest("[data-dlids]");
@@ -472,10 +755,10 @@ $("lib").addEventListener("click", async (e) => {
   const fold = e.target.closest("[data-fold]"); if (fold) return toggleFold(fold.dataset.fold);
   const tr = e.target.closest("[data-id]"); if (!tr) return;
   const id = tr.dataset.id;
-  if (e.target.matches("[data-sel]")) { e.target.checked ? selected.add(id) : selected.delete(id); render(); }
-  else if (e.target.matches("[data-play]")) playOnTv(id);
-  else if (e.target.matches("[data-edit]")) openEdit(id);
-  else if (e.target.matches("[data-dl]")) prefetch([id]);
+  if (e.target.closest("[data-play]")) playOnTv(id);
+  else if (e.target.closest("[data-edit]")) openEdit(id);
+  else if (e.target.closest("[data-dl]")) prefetch([id]);
+  else if ((tr.classList.contains("tile") || tr.classList.contains("lrow")) && !tr.classList.contains("remote") && !e.target.closest("button,input,a")) openEdit(id);
 });
 
 async function prefetch(ids) {
@@ -485,18 +768,32 @@ async function prefetch(ids) {
   } catch (err) { toast("Not queued: " + err.message, true); }
   load();
 }
-$("lib").addEventListener("dblclick", (e) => { const tr = e.target.closest("[data-id]"); if (tr && !tr.classList.contains("remote") && !e.target.closest("button,input")) openEdit(tr.dataset.id); });
+$("lib").addEventListener("dblclick", (e) => { const tr = e.target.closest("tr[data-id]"); if (!selectMode && tr && !tr.classList.contains("remote") && !e.target.closest("button,input")) openEdit(tr.dataset.id); });
 $("q").addEventListener("input", render);
 $("refresh").onclick = load;
-$("selAll").onclick = () => { const q = $("q").value.trim().toLowerCase(); items.forEach((i) => !(i.download && i.download.remote) && (!q || [i.title, i.series, i.id].join(" ").toLowerCase().includes(q)) && selected.add(i.id)); render(); };
+$("selAll").onclick = () => { selectMode = true; if (libShow) { items.forEach((i) => i.series === libShow && !(i.download && i.download.remote) && selected.add(i.id)); return render(); } const q = $("q").value.trim().toLowerCase(); items.forEach((i) => !(i.download && i.download.remote) && (!q || [i.title, i.series, i.id].join(" ").toLowerCase().includes(q)) && selected.add(i.id)); render(); };
 
 function renderBulk() {
-  $("bulk").classList.toggle("on", selected.size > 0);
-  $("bulkN").textContent = `Selected: ${selected.size}`;
+  $("bulk").classList.toggle("on", selectMode);
+  $("selMode").classList.toggle("on", selectMode);
+  $("bulkN").textContent = selected.size ? `${selected.size} selected` : "Click videos to select them";
+  $("bGroup").disabled = $("bDelete").disabled = !selected.size;
 }
-$("bClear").onclick = () => { selected.clear(); render(); };
+$("bClear").onclick = () => { selected.clear(); selectMode = false; render(); };
+$("bGroup").onclick = () => {
+  const sel = items.filter((i) => selected.has(i.id)), same = [...new Set(sel.map((i) => i.series || ""))];
+  $("gTitle").textContent = `Group ${sel.length} ${sel.length === 1 ? "video" : "videos"} into a series`;
+  $("bSeries").value = same.length === 1 ? same[0] : ""; $("bSeason").value = ""; $("bStart").value = "";
+  $("groupBg").classList.add("on"); $("bSeries").focus();
+};
+const closeGroup = () => $("groupBg").classList.remove("on");
+$("gClose").onclick = $("gCancel").onclick = closeGroup;
+$("groupBg").addEventListener("mousedown", (e) => { if (e.target === $("groupBg")) closeGroup(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("groupBg").classList.contains("on")) closeGroup(); });
 $("bApply").onclick = async () => {
   const series = $("bSeries").value.trim(), season = $("bSeason").value, start = $("bStart").value;
+  if (!series && season === "" && start === "") return toast("Enter a series, a season or the first episode number", true);
+  closeGroup();
   const sel = items.filter((i) => selected.has(i.id)); // already in display order
   let n = start === "" ? null : parseInt(start, 10);
   for (const it of sel) {
@@ -506,7 +803,7 @@ $("bApply").onclick = async () => {
     if (n != null) meta.episode = n++;
     await api("/api/meta", { id: it.id, meta });
   }
-  toast(`Updated: ${sel.length}`); await load();
+  toast(`Updated: ${sel.length}`); selected.clear(); selectMode = false; await load();
 };
 const subOf = (name) => subs.find((s) => s.name === name);
 async function deleteSeries(sid) {
@@ -519,7 +816,7 @@ async function deleteSeries(sid) {
   await load();
 }
 $("bDelete").onclick = async () => {
-  if (!confirm(`Delete ${selected.size} videos from the disk (with their .json/poster/subtitles)?`)) return;
+  if (!selected.size || !confirm(`Delete ${selected.size} videos from the disk (with their .json/poster/subtitles)?`)) return;
   for (const id of selected) await api("/api/delete", { id });
   selected.clear(); toast("Deleted"); await load();
 };
@@ -540,7 +837,7 @@ function openEdit(id) {
     $("fAudio").value = it.audio ?? "";
   }
   $("fPoster").style.backgroundImage = it.poster ? `url('${it.poster}?${Date.now()}')` : "";
-  $("fPosterName").textContent = it.poster ? "yes" : "none";
+  $("fPosterName").textContent = it.poster ? "set" : "none";
   $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "none";
   $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · metadata guessed from the file name"}`;
   $("modalBg").classList.add("on"); $("fTitle").focus();
@@ -578,16 +875,19 @@ for (const [inp, label] of [["posterIn", "Poster"], ["subsIn", "Subtitles"]]) {
 const queue = [];
 let uploading = false;
 const drop = $("drop");
-drop.onclick = () => $("fileIn").click();
+drop.onclick = $("pick").onclick = () => $("fileIn").click();
 $("fileIn").onchange = (e) => { enqueue([...e.target.files]); e.target.value = ""; };
 ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => enqueue([...e.dataTransfer.files]));
 // whole-page drop goes to the queue too
-window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => { e.preventDefault(); if (!drop.contains(e.target)) enqueue([...e.dataTransfer.files]); });
+window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+window.addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("dragging"); if (!drop.contains(e.target)) enqueue([...e.dataTransfer.files]); });
 
 function enqueue(files) {
+  if (!files.length) return;
+  go("add");                                   // show the queue where the files went
   const folder = $("upFolder").value.trim();
   // videos first so sidecars land next to them
   files.sort((a, b) => (/\.(mp4|m4v|mov|webm)$/i.test(b.name)) - (/\.(mp4|m4v|mov|webm)$/i.test(a.name)));
@@ -681,6 +981,7 @@ async function loadGrabs() {
   if ([...grabsActive].some((k) => !now.has(k))) load();   // one finished or was cancelled: refresh the library
   grabsActive = now;
   $("grabsBox").hidden = !live.length && !queue.length;
+  $("grabsEmpty").hidden = !$("grabsBox").hidden;
   const speed = live.reduce((s, j) => s + (j.status === "downloading" ? j.speed : 0), 0);
   $("grabsSum").textContent = live.length ? `${live.length}${speed > 0 ? " · " + (speed / 1048576).toFixed(1) + " MB/s" : ""}` : "";
   $("grabs").innerHTML = live.map((j) => {
@@ -745,24 +1046,33 @@ async function pollTv() {
     const online = tv && tv.age < 6;
     tvStatus = online ? tv : null;
     $("tvDot").classList.toggle("on", !!online);
-    $("tvState").textContent = online ? `online · ${tv.ip}` : tv ? `offline ${Math.round(tv.age)} s` : "the player is not open on the TV";
+    $("tvState").textContent = online ? "TV online" : "TV offline";
+    $("tvState").title = online ? tv.ip : tv ? `last seen ${Math.round(tv.age)} s ago` : "the player is not open on the TV";
     let html = "";
+    const ic = (d, fill) => `<svg viewBox="0 0 24 24" ${fill ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'}>${d}</svg>`;
+    const TV = ic('<rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M8.5 20h7"/>');
     if (online && tv.view === "player" && tv.id) {
-      const d = tv.duration || 0, p = tv.position || 0, b = tv.buffered || 0;
-      html = `<div class="np"><div class="tt">${esc(tv.title)}</div>
-        <div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div>
-        <div class="times"><span>${fmt(p)}</span><span>buffer +${fmt(b)}</span><span>${fmt(d)}</span></div>
-        <div class="ctl"><button data-c="prev" title="Previous episode">⏮</button><button data-c="seek" data-t="-30">−30</button><button data-c="seek" data-t="-10">−10</button>
-        <button class="acc" data-c="toggle">${tv.paused ? "▶" : "❚❚"}</button>
-        <button data-c="seek" data-t="10">+10</button><button data-c="seek" data-t="30">+30</button><button data-c="next" title="Next episode">⏭</button><button data-c="stop">■</button></div></div>`;
+      const d = tv.duration || 0, p = tv.position || 0, b = tv.buffered || 0, it = items.find((i) => i.id === tv.id);
+      const art = it && (it.poster || (it.series && posterOf(items.filter((i) => i.series === it.series))));
+      html = `<div class="np-l"><span class="np-art"${artStyle(art)}></span><div style="min-width:0"><div class="tt" title="${esc(tv.title)}">${esc(tv.title)}</div>
+          <div class="sub">${esc(it && it.series ? it.series + " · " + ep(it) : it && it.year ? String(it.year) : "On the TV")}${tv.paused ? " · Paused" : ""}</div></div></div>
+        <div class="np-m"><div class="transport">
+          <button data-c="prev" title="Previous episode">${ic('<rect x="5" y="5" width="2.4" height="14" rx="1"/><path d="M19 5.5v13L9 12z"/>', true)}</button>
+          <button data-c="seek" data-t="-10" title="Back 10 s (←)">${ic('<path d="M12 3.5a8.5 8.5 0 1 1-8.1 6"/><path d="M12 1.2l-3.4 2.4L12 6"/><text x="12" y="16" text-anchor="middle" font-size="8.2" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">10</text>')}</button>
+          <button class="big" data-c="toggle" title="Play / pause (Space)">${tv.paused ? ic('<path d="M8 5.5v13l11-6.5z"/>', true) : ic('<rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/>', true)}</button>
+          <button data-c="seek" data-t="10" title="Forward 10 s (→)">${ic('<path d="M12 3.5a8.5 8.5 0 1 0 8.1 6"/><path d="M12 1.2l3.4 2.4L12 6"/><text x="12" y="16" text-anchor="middle" font-size="8.2" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">10</text>')}</button>
+          <button data-c="next" title="Next episode">${ic('<path d="M5 5.5v13L15 12z"/><rect x="16.6" y="5" width="2.4" height="14" rx="1"/>', true)}</button></div>
+          <div class="seekrow"><span>${fmt(p)}</span><div class="seek" id="seek"><div class="b" style="left:${d ? p / d * 100 : 0}%;width:${d ? b / d * 100 : 0}%"></div><div class="p" style="width:${d ? p / d * 100 : 0}%"></div></div><span>−${fmt(d - p)}</span></div></div>`;
     } else if (online) {
-      html = `<div class="hintbox">The TV is on the library screen. Press "▶ On TV" next to any video.</div>`;
+      html = `<div class="np-l wide"><span class="np-art blank">${TV}</span><div><div class="tt">Nothing is playing</div><div class="sub">The TV is on the library screen. Hover a poster and press ▶.</div></div></div>`;
     } else {
-      html = `<div class="hintbox">Open the browser on the TV and go to <code>${esc(window.__lanUrl || location.host)}</code>, or press the button below. As soon as the page opens, the remote appears here.</div>`;
+      html = `<div class="np-l wide"><span class="np-art blank">${TV}</span><div><div class="tt">The TV is not connected</div><div class="sub">Open <code>${esc(window.__lanUrl || location.host)}</code> in the TV's browser, or open the player from here.</div></div></div>`;
     }
+    $("tvLaunch").hidden = !!(online && tv.view === "player" && tv.id);   // while it plays, the controls take its place
+    $("tvStop").hidden = !$("tvLaunch").hidden;
     if (html !== lastTvRender) { $("tvNp").innerHTML = html; lastTvRender = html; render(); }
     renderTvAudio(online && tv.view === "player" ? tv : null);
-  } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "server unavailable"; }
+  } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "Server unavailable"; }
   setTimeout(pollTv, 1500);
 }
 let tvAudioKey = "", tvAudioPending = null;
@@ -801,6 +1111,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "ArrowRight") cmd({ cmd: "seek", t: 10 });
 });
 
+$("tvStop").onclick = () => cmd({ cmd: "stop" });
 $("tvLaunch").onclick = async () => {
   const b = $("tvLaunch"); b.disabled = true; b.textContent = "Opening…";
   try { await api("/api/tv/open", { path: "/" }); toast("The player is open on the TV"); }
@@ -816,29 +1127,59 @@ function secs(sec) {
   if (sec < 5400) return `${Math.round(sec / 60)} min`;
   return `${(sec / 3600).toFixed(1)} h`;
 }
+function recCard(r, why) {
+  const meta = [r.year, r.rating ? "★ " + r.rating.toFixed(1) : "", r.media === "tv" ? "series" : "film"].filter(Boolean).join(" · ");
+  const sub = r.source === "unfinished" && r.next ? `Next ${ep({ season: r.next[0], episode: r.next[1] })} · ${r.left} left`
+    : r.because && r.because.length ? "because of " + r.because[0] : meta;
+  return `<div class="rc"><div class="art"${artStyle(r.poster)}>${r.poster ? "" : esc((r.title || "?")[0])}
+      ${r.source === "llm" ? '<span class="ai">✦ AI</span>' : ""}<button class="hide" data-rhide="${esc(r.key)}" title="Not interested: hide it on the TV too">Hide</button></div>
+    <div class="t" title="${esc(r.title)}">${esc(r.title)}</div><div class="s">${esc(sub)}</div>
+    ${why && r.why ? `<div class="why">${esc(r.why)}</div>` : ""}</div>`;
+}
 function renderRecs() {
   const d = recs;
   if (!d) return;
   const has = !!d.has_key, running = !!d.running;
-  $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : "idle";
+  $("recsState").textContent = !has ? "no TMDB key" : running ? "recomputing…" : d.computed ? `computed ${secs(Date.now() / 1000 - d.computed)} ago` : "";
   const bits = [];
-  if (d.computed) bits.push(`${d.items.length} titles + ${(d.rows || []).length} rows, computed ${secs(Date.now() / 1000 - d.computed)} ago`);
-  else bits.push("not computed yet");
+  if (d.computed) bits.push(`${d.items.length} picks and ${(d.rows || []).length} rows on the TV, from ${d.history || 0} titles of watch history and what was watched here`);
+  else bits.push("Not computed yet");
   if (!has) bits.push("put a TMDB key in state/tmdb_key.txt and restart the server");
-  if (d.hidden) bits.push(`${d.hidden} not interested`);
-  if (d.watched) bits.push(`${d.watched} already watched`);
   const llm = d.llm;
   if (llm && llm.error) bits.push(`AI pick failed: ${llm.error}`);
-  else if (llm && llm.model) bits.push(`AI pick: ${llm.picked} picks + ${llm.own} of its own, ${llm.rows || 0} themes` +
-    (llm.row_own ? ` (+${llm.row_own} of its own)` : "") + `, ${llm.seconds} s` +
-    (llm.cost != null ? `, $${llm.cost.toFixed(3)}` : ""));
+  else if (llm && llm.model) bits.push(`AI (${llm.model.split("/").pop()}): ${llm.picked} picks, ${llm.own + (llm.row_own || 0)} titles of its own, ${llm.rows || 0} themes in ${llm.seconds} s` +
+    (llm.cost != null ? ` for $${llm.cost.toFixed(3)}` : ""));
   let html = esc(bits.join(" · "));
   if (d.error) html += `<div class="warn">⚠ ${esc(d.error)}</div>`;
   $("recsInfo").innerHTML = html;
   const b = $("recsRun");
   b.disabled = running || !has;
   b.textContent = running ? "Recomputing…" : "Recompute now";
+
+  let body = "";
+  const sec = (title, n, inner) => `<div class="rsec"><h2>${esc(title)}${n ? ` <small>${n}</small>` : ""}</h2>${inner}</div>`;
+  if (d.items.length) body += sec("You might like", d.items.length, `<div class="rgrid">${d.items.map((r) => recCard(r, true)).join("")}</div>`);
+  if ((d.unfinished || []).length) body += sec("Finish what you started", d.unfinished.length, `<div class="rstrip">${d.unfinished.map((r) => recCard(r)).join("")}</div>`);
+  for (const row of d.rows || []) if (row.items.length) body += sec(row.title, row.items.length, `<div class="rstrip">${row.items.map((r) => recCard(r)).join("")}</div>`);
+  const people = d.people || [];
+  if (people.length || (d.hidden_titles || []).length || (d.watched_titles || []).length) {
+    let taste = "";
+    if (people.length) taste += `<div class="hintbox" style="margin-bottom:8px">Favourite people: behind several of the titles you liked; their other works are suggested</div>
+      <div class="chips">${people.map((p) => `<span class="chip" title="${esc(p.titles.join(", "))}">${esc(p.name)}<small>${p.role === "maker" ? "director / creator" : "actor"} · ${p.titles.length}</small></span>`).join("")}</div>`;
+    if ((d.watched_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">Marked "Already watched" on the TV: they count as liked</div>
+      <div class="chips">${d.watched_titles.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>`;
+    if ((d.hidden_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">"Not interested": never suggested, and look-alikes sink a little</div>
+      <div class="chips">${d.hidden_titles.map((t) => `<span class="chip muted">${esc(t)}</span>`).join("")}</div>`;
+    body += sec("Your taste", "", `<div class="card">${taste}</div>`);
+  }
+  $("recsBody").innerHTML = body;
 }
+$("recsBody").addEventListener("click", async (e) => {
+  const h = e.target.closest("[data-rhide]");
+  if (!h) return;
+  try { await api("/api/recs/hide", { key: h.dataset.rhide }); toast("Hidden: it will not be suggested again"); await loadRecs(); }
+  catch (err) { toast("Failed: " + err.message, true); }
+});
 async function loadRecs() {
   try { recs = await api("/api/recs"); } catch { recs = null; }
   renderRecs();
@@ -862,11 +1203,28 @@ $("recsRun").onclick = async () => {
   } catch (e) { toast("Failed: " + e.message, true); renderRecs(); }
 };
 
+// sections: the sidebar, kept in the address (#library, #downloads, #add, #recs, #show/<series>)
+function go(v) {
+  for (const sec of document.querySelectorAll(".view")) sec.classList.toggle("on", sec.id === "v-" + v);
+  for (const a of document.querySelectorAll(".nav a")) a.classList.toggle("on", a.dataset.go === v);
+  if (v !== "library" || !libShow) history.replaceState(null, "", "#" + v);
+}
+document.querySelector(".nav").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-go]"); if (!a) return;
+  if (a.dataset.go === "library" && libShow) openShow(null);
+  go(a.dataset.go);
+});
+{
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith("show/")) { libShow = h.slice(5); go("library"); history.replaceState(null, "", "#show/" + encodeURIComponent(libShow)); }
+  else go(["add", "recs"].includes(h) ? h : "library");
+}
+
 (async () => {
   try {
     const info = await api("/api/info");
     window.__lanUrl = (info.urls[0] || "").replace(/^http:\/\//, "");
-    $("urls").innerHTML = "TV: " + info.urls.map((u) => `<code>${esc(u)}</code>`).join(" ");
+    $("urls").innerHTML = info.urls.map((u) => `<code>${esc(u.replace(/^http:\/\//, ""))}</code>`).join(" ");
   } catch {}
   await load(); pollTv(); loadDownloads(); loadGrabs(); loadRecs();
   setInterval(() => { if (!uploading && !editing) { load(); loadRecs(); } }, 15000);

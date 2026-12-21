@@ -443,6 +443,8 @@ class RecsTest(unittest.TestCase):
         self.assertEqual([(p["name"], p["role"], sorted(p["titles"])) for p in r.data["people"]],
                          [("Режиссёр Икс", "maker", ["Фильм Два", "Фильм Один"])])   # not the franchise one,
                                                                                       # nor a one-title actor
+        self.assertEqual([p["name"] for p in r.status()["people"]], ["Режиссёр Икс"])   # shown in the admin
+        self.assertEqual(r.status()["history"], 4)
         by = {i["title"]: i for i in out}
         self.assertIn("Фильм Три", by)                                  # the director's other film
         self.assertEqual(by["Фильм Три"]["because"], ["Режиссёр Икс"])
