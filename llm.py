@@ -81,7 +81,7 @@ Rules:
     "extras": [{{"title": "...", "original_title": "...", "year": 2020, "type": "film|series", "why": "..."}}]}}"""
 
 
-def profile_text(seeds, hidden, n=45, people=None):
+def profile_text(seeds, hidden, n=45, people=None, actions=None):
     liked = [s for s in seeds if s["weight"] > 0][:n]
     dropped = [s for s in seeds if s["weight"] < 0][:15]
     lines = ["Watched (by interest, highest first; for series the weight grows with episodes watched):"]
@@ -95,6 +95,10 @@ def profile_text(seeds, hidden, n=45, people=None):
         lines.append("Started and dropped: " + "; ".join(s["title"] for s in dropped))
     if hidden:
         lines.append("Said \"not interested\": " + "; ".join(h.get("title") or "?" for h in hidden.values()))
+    if actions:   # what the viewer did with earlier suggestions on the TV (recs.signal_profile)
+        lines.append("On the TV, with earlier suggestions (fresh intent; passing on a title is a mild no, not a ban):")
+        for label, titles in actions:
+            lines.append("- %s: %s" % (label, "; ".join(titles)))
     return "\n".join(lines)
 
 
@@ -173,14 +177,94 @@ def parse_rows(text, valid, max_rows=10, min_items=4, max_items=12, max_own=3):
 
 
 def rerank(key, seeds, hidden, cands, genre_names, n, films, lang="ru-RU", extras=4, chat_fn=None, people=None, rows=4,
-           today=None):
+           today=None, actions=None):
     """The LLM's choice: (picks from cands [{key, why}], possibly fewer than n; its own unchecked
     suggestions [{title, original_title, year, media, why}]; themed rows [{title, keys, own}]; usage info)."""
     system = SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"), extras=extras, rows=rows)
-    user = ("Today is %s.\n\n" % (today or time.strftime("%Y-%m-%d")) + profile_text(seeds, hidden, people=people) +
+    user = ("Today is %s.\n\n" % (today or time.strftime("%Y-%m-%d")) + profile_text(seeds, hidden, people=people, actions=actions) +
             "\n\nCandidates (JSON):\n" + candidates_text(cands, genre_names) +
             "\n\nChoose %d: about %d films and %d series." % (n, films, n - films))
     text, usage = (chat_fn or chat)(key, system, user)
     valid = {c["key"] for c in cands}
     picks, own = parse_picks(text, valid, extras)
     return picks, own, parse_rows(text, valid, rows), usage
+
+
+# ------------------------------------------------------------------ "More like this" (the TV's title page)
+
+LIKE_Q_SYSTEM = """A viewer on a TV pressed "More like this" on one title. Before suggesting anything, ask them
+2 or 3 quick questions they answer with the remote by ticking options, so the suggestions follow what they
+actually liked in it.
+
+Rules:
+- The first question: what hooked them in this title. 4 to 6 options specific to THIS title: its tone,
+  humour, themes, setting, makers, way of telling the story (for Fargo: "Black humour", "A crime puzzle",
+  "Small-town snow noir", "Odd, vivid characters", "A new story every season"). Several may be ticked.
+- The second: the format they want now (for a series: short episodes / hour-long and slow / a short
+  miniseries / a film instead; for a film: a film or a series, length, era). One answer.
+- A third only if it really helps (era, country, how dark), one answer.
+- In {lang}. A question up to 50 characters, an option up to 28. No "Other" or "Any" option: the TV adds it.
+- Answer with JSON only: {{"questions": [{{"q": "...", "multi": true, "options": ["...", "..."]}}]}}"""
+
+LIKE_SYSTEM = """You suggest titles like one the viewer pressed "More like this" on, along what they said
+they liked in it and the format they want now.
+
+Rules:
+- Only real, released titles; give the exact title, the original title and the year so they can be looked up.
+- Not anything the viewer watched (their profile is below) and not the title itself.
+- Follow the answers first: what hooked them matters more than the genre; respect the format they asked for.
+- Variety: different makers and decades where it fits; at most 2 from one franchise.
+- The reason ("why"): in {lang}, up to 90 characters, tied to what they ticked ("the same snowy black humour").
+- Answer with JSON only: {{"titles": [{{"title": "...", "original_title": "...", "year": 2020,
+  "type": "film|series", "why": "..."}}]}}"""
+
+
+def _about(item):
+    return "%s (%s, %s%s)%s" % (item.get("title"), item.get("year") or "?", "series" if item.get("media") == "tv" else "film",
+                               ", original: " + item["original_title"] if item.get("original_title") and
+                               item["original_title"] != item.get("title") else "",
+                               "\nOverview: " + item["overview"][:400] if item.get("overview") else "")
+
+
+def parse_questions(text, n=3):
+    """[{q, multi, options}] from the model's answer; questions with fewer than 2 options dropped."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return []
+    out = []
+    for q in data.get("questions") or []:
+        if not isinstance(q, dict) or not str(q.get("q") or "").strip():
+            continue
+        opts = []
+        for o in q.get("options") or []:
+            o = str(o).strip()[:40]
+            if o and o not in opts:
+                opts.append(o)
+        if len(opts) >= 2:
+            out.append({"q": str(q["q"]).strip()[:80], "multi": bool(q.get("multi")), "options": opts[:6]})
+    return out[:n]
+
+
+def like_questions(key, item, lang="ru-RU", chat_fn=None):
+    """The questions to ask before "More like this": ([{q, multi, options}], usage)."""
+    system = LIKE_Q_SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"))
+    text, usage = (chat_fn or chat)(key, system, "The title: " + _about(item))
+    return parse_questions(text), usage
+
+
+def like_titles(key, item, answers, profile, n=15, lang="ru-RU", chat_fn=None):
+    """Titles like `item` along the viewer's answers ([{q, picked: [...]}]): unchecked
+    [{title, original_title, year, media, why}] (recs.verify_extras looks each one up), usage."""
+    system = LIKE_SYSTEM.format(lang=LANGS.get(lang.split("-")[0], "English"))
+    said = "\n".join("- %s %s" % (a.get("q"), "; ".join(a.get("picked") or []) or "(no preference)") for a in answers or [])
+    user = ("More like: " + _about(item) + "\n\nTheir answers:\n" + (said or "- (skipped the questions)") +
+            "\n\n" + profile + "\n\nSuggest %d." % n)
+    text, usage = (chat_fn or chat)(key, system, user)
+    m = re.search(r"\{.*\}", text or "", re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        data = {}
+    return _own(data.get("titles"), n + 5), usage

@@ -553,9 +553,23 @@ def load_progress():
 
 
 def save_progress(item_id, position, duration):
+    """Also counts views: a title watched to the credits, started again from the beginning and
+    watched past a quarter is watched again, a strong like for the recommendations (recs.seeds_from).
+    Opening a watched title and leaving at once is not a view."""
     with _progress_lock:
         data = load_progress()
+        old = data.get(item_id) or {}
+        views, again = old.get("views") or 0, bool(old.get("again"))
+        d = float(duration or 0)
+        if series.is_watched(old) and float(position) < 0.1 * d:
+            again = True
+        if again and d and float(position) >= 0.25 * d:
+            views, again = views + 1, False
         data[item_id] = {"position": float(position), "duration": float(duration), "updated": time.time()}
+        if views:
+            data[item_id]["views"] = views
+        if again:
+            data[item_id]["again"] = True
         write_json(PROGRESS_FILE, data)
 
 
@@ -716,6 +730,8 @@ TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remot
           "/api/find", "/api/find/status")
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
 TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched",   # feedback on the TV
+           "/api/recs/signal",                    # what the viewer does with the suggestions (recs.Recs.signal)
+           "/api/like/questions", "/api/like/titles",   # "More like this" on the title page
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
 
 
@@ -1014,10 +1030,7 @@ def tmdb_search(q):
     "have" says where it already is in the library."""
     api = recs.TMDB(recs.load_key(STATE_DIR))
     res = api.get("/search/multi", query=q, include_adult="false").get("results") or []
-    lib = {}
-    for it in library_items():
-        name = it.get("series") or it.get("title")
-        lib.setdefault(recs._norm(name), {"show": it["series"]} if it.get("series") else {"id": it["id"]})
+    lib = library_index()
     out = []
     for r in res:
         media = r.get("media_type")
@@ -1025,11 +1038,36 @@ def tmdb_search(q):
             continue
         it = recs.present({"key": "%s:%d" % (media, r["id"]), "media": media, "id": r["id"], "raw": r, "because": {},
                            "genres": r.get("genre_ids") or [], "score": 0.0, "source": "search"})
-        have = lib.get(recs._norm(it["title"])) or lib.get(recs._norm(it["original_title"]))
-        if have:
-            it["have"] = have
+        mark_have(it, lib)
         out.append(it)
     return out[:24]
+
+
+def library_index():
+    """{normalised title: where it is in the library}, to mark titles the TV shows ("▶ Play")."""
+    lib = {}
+    for it in library_items():
+        name = it.get("series") or it.get("title")
+        lib.setdefault(recs._norm(name), {"show": it["series"]} if it.get("series") else {"id": it["id"]})
+    return lib
+
+
+def mark_have(it, lib):
+    have = lib.get(recs._norm(it.get("title"))) or lib.get(recs._norm(it.get("original_title")))
+    if have:
+        it["have"] = have
+    return it
+
+
+def like_item(d):
+    """The title the TV pressed "More like this" on, from the request: only the fields the LLM reads."""
+    item = {k: d.get(k) for k in ("key", "title", "original_title", "year", "media", "overview")}
+    if not recs.KEY_RE.match(str(item["key"] or "")) or not str(item["title"] or "").strip():
+        raise ValueError("no title")
+    item["media"] = item["key"].split(":")[0]
+    for k in ("title", "original_title", "overview"):
+        item[k] = str(item[k] or "")[:600] or None
+    return item
 
 
 def find_on_sites(title, original=None, year=None, media=None):
@@ -1430,6 +1468,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/recs/watched":       # "Already watched": out of the row, a seed later
                 return self._json({"ok": RECS.watched(str(data["key"]))})
+            if path == "/api/recs/signal":        # {events: [{key, kind, ...}]}: shown / open / back / find / add
+                events = data.get("events")
+                return self._json({"ok": True, "n": RECS.signal(events[:200] if isinstance(events, list) else [])})
+            if path in ("/api/like/questions", "/api/like/titles"):   # {item, answers: [{q, picked}]}
+                try:
+                    item = like_item(dict(data.get("item") or {}))
+                    if path == "/api/like/questions":
+                        return self._json({"questions": RECS.like_questions(item)})
+                    answers = [{"q": str(a.get("q") or "")[:80], "picked": [str(x)[:40] for x in (a.get("picked") or [])][:6]}
+                               for a in (data.get("answers") or [])[:3] if isinstance(a, dict)]
+                    lib = library_index()
+                    return self._json({"items": [mark_have(it, lib) for it in
+                                                 RECS.like(item, answers, library_items(), load_progress(), series.is_watched)]})
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
+                except ValueError as e:
+                    return self._err(400, str(e))
+                except OSError as e:
+                    return self._err(502, str(e))
             if path == "/api/recs/history":       # {text}: a history page copied from a site or a JSON list, see recs.parse_import
                 n = RECS.import_history(recs.parse_import(str(data.get("text") or "")))
                 return self._json({"ok": True, "imported": n})
