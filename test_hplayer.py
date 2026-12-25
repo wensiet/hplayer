@@ -33,7 +33,7 @@ class ClientOk(unittest.TestCase):
                              ("POST", "/api/like/questions"), ("POST", "/api/like/titles"),
                              ("POST", "/api/recs/later"), ("GET", "/api/like/lookup"),
                              ("GET", "/favicon.png"),
-                             ("GET", "/api/search"), ("GET", "/api/find"), ("POST", "/api/find/voices"),
+                             ("GET", "/api/search"), ("GET", "/api/find"), ("POST", "/api/find/voices"), ("GET", "/api/voices"), ("POST", "/api/voice"),
                              ("POST", "/api/find/add")):
             self.assertTrue(server.client_ok(lan, method, path), path)
         for method, path in (("GET", "/admin"), ("GET", "/api/downloads"), ("GET", "/api/info"),
@@ -215,8 +215,89 @@ class SeriesVoice(unittest.TestCase):
     def test_chosen_voice_only(self):
         self.assertEqual(self.eps("Voice A"), [(1, "Voice A"), (2, "Voice A")])      # episode 3 waits for Voice A
 
-    def test_voice_gone_falls_back(self):
-        self.assertEqual(self.eps("Renamed"), [(1, "Voice A"), (2, "Voice A"), (3, "Voice B")])
+    def test_voice_gone_is_never_another_voice(self):
+        # seen live: the chosen voice vanished from the playlist and the next episode came in another one
+        self.assertEqual(self.eps("Renamed"), [(1, "Renamed"), (2, "Renamed"), (3, "Renamed")])
+        self.assertTrue(all(v["data"] is None for _s, _e, _t, v in series.Series._episodes(None, self.sub("Renamed"))))
+
+    def test_a_voice_missing_from_a_fresh_playlist_is_kept(self):
+        old, new = self.sub("")["seasons"], self.sub("")["seasons"]
+        for e in new[0]["episodes"]:
+            e["voices"] = [v for v in e["voices"] if v["title"] != "Voice A"]
+        got = series.keep_lost_voices(old, new)
+        self.assertEqual([[v["title"] for v in e["voices"]] for e in got[0]["episodes"]],
+                         [["Voice B", "Voice A"], ["Voice B", "Voice A"], ["Voice B"]])
+        self.assertEqual(series.keep_lost_voices(old, []), old)        # even when only that voice had the season
+
+
+class SwitchVoice(unittest.TestCase):
+    """Another voice-over for a whole series: files in other voices go, the ones it does not have stay."""
+
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        d = self.d.name
+        self.grabs = series.grab.Grabber(os.path.join(d, "grabs"), os.path.join(d, "in"))
+        self.S = series.Series(os.path.join(d, "s.json"), os.path.join(d, "in"), self.grabs)
+        self.sub = dict(SeriesVoice().sub("Voice B"), id="1", embed="x", quality=1080)
+        self.S.subs = [self.sub]
+        os.makedirs(os.path.join(d, "in", "Show"))
+        for n, side in ((1, {"title": "mine"}), (2, {"voice": "Voice A"}), (3, {})):
+            open(self.path(n), "wb").close()
+            if side:
+                series.grab.write_sidecar(self.path(n), side)
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def path(self, n):
+        return os.path.join(self.d.name, "in", "Show", "Show.S01E%02d.mp4" % n)
+
+    def test_switch(self):
+        with mock.patch.object(self.grabs, "_fresh_url", return_value=("u", 1080)):
+            self.S.set_voice(self.sub, "Voice A")
+        self.assertFalse(os.path.exists(self.path(1)))                  # was in Voice B (the series' voice then)
+        self.assertTrue(os.path.exists(self.path(2)))                   # in Voice A already
+        self.assertTrue(os.path.exists(self.path(3)))                   # not out in Voice A: stays, labelled
+        self.assertEqual(series.grab.read_sidecar(self.path(3))["voice"], "Voice B")
+        self.assertEqual(len(self.S._local_episodes()), 2)              # and retention still sees it
+
+    def test_nothing_changes_when_the_voice_gives_no_video(self):
+        with mock.patch.object(self.grabs, "_fresh_url", side_effect=ValueError("no link")):
+            with self.assertRaises(ValueError):
+                self.S.set_voice(self.sub, "Voice A")
+        self.assertEqual(self.sub["voice"], "Voice B")
+        self.assertTrue(os.path.exists(self.path(1)))
+
+    def test_refused(self):
+        with self.assertRaises(ValueError):
+            self.S.set_voice(self.sub, "Nobody")
+        with self.assertRaises(ValueError):                             # the episode on the screen is not out in it
+            self.S.set_voice(self.sub, "Voice A", "Show/Show.S01E03.mp4")
+
+    def test_queued_episodes_change_voice(self):
+        self.S.prefetch(["Show/Show.S01E03.mp4"])
+        os.remove(self.path(1))
+        self.S.prefetch(["Show/Show.S01E01.mp4"])
+        with mock.patch.object(self.grabs, "_fresh_url", return_value=("u", 1080)):
+            self.S.set_voice(self.sub, "Voice A")
+        self.assertEqual([(q["episode"], q["voice"], q["data"]) for q in self.grabs.queue], [(1, "Voice A", "Voice A1")])
+
+
+class FilmVersions(unittest.TestCase):
+    def test_same_film_is_one(self):
+        f = lambda iid, title, year=2010, show=None: {"id": iid, "title": title, "year": year, "series": show}
+        got = server.mark_versions([f("a.mp4", "Film"), f("a [2].mp4", "Film", "2010"), f("b.mp4", "Film", 1980),
+                                    f("s.mp4", "Film", 2010, "Show")])
+        self.assertEqual([i.get("film") for i in got], ["a.mp4", "a.mp4", None, None])
+
+    def test_download_writes_where_it_came_from(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = server.grab.Grabber(os.path.join(d, "grabs"), os.path.join(d, "in"))
+            job = server.grab.Job(g, {"key": "k", "url": "u", "name": "Film.mp4", "page": "https://site.example/1",
+                                      "meta": {"title": "Film", "voice": "Dub", "embed": "e"}})
+            g.link(job)
+            self.assertEqual(server.grab.read_sidecar(job.dest),
+                             {"title": "Film", "voice": "Dub", "embed": "e", "page": "https://site.example/1"})
 
 
 class OriginalTrack(unittest.TestCase):

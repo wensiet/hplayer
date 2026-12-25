@@ -36,6 +36,35 @@ def is_watched(p):
 
 REFETCH_EVERY = 6 * 3600   # playlists of series are re-read this often (new episodes, voices catching up)
 
+
+def keep_lost_voices(old, new):
+    """The seasons just read, plus every voice-over that was there before and is in no episode now.
+    A site may list each voice with a request of its own, and one that failed looks like a voice that is
+    gone (seen live: the chosen one vanished for a few hours, and the next episode came in another)."""
+    have = {v["title"] for s in new for e in s["episodes"] for v in e["voices"]}
+    lost = set()
+    for s in old or []:
+        for e in s["episodes"]:
+            for v in e["voices"]:
+                if v["title"] in have:
+                    continue
+                lost.add(v["title"])
+                ns = next((x for x in new if x["season"] == s["season"]), None)
+                if ns is None:
+                    ns = dict(s, episodes=[])
+                    new.append(ns)
+                    new.sort(key=lambda x: x["season"])
+                ne = next((x for x in ns["episodes"] if x["episode"] == e["episode"]), None)
+                if ne is None:
+                    ne = dict(e, voices=[])
+                    ns["episodes"].append(ne)
+                    ns["episodes"].sort(key=lambda x: x["episode"])
+                ne["voices"].append(v)
+    if lost:
+        print("hplayer: voice-overs missing from the fresh playlist, kept: %s" % ", ".join(sorted(lost)))
+    return new
+
+
 class Series:
     def __init__(self, path, inputs, grabs):
         self.path = path
@@ -74,9 +103,12 @@ class Series:
             if not sub:
                 sub = {"id": "%x" % int(time.time() * 1000), "name": name, "created": time.time()}
                 self.subs.append(sub)
+            before = sub.get("voice")
+            same = sub.get("embed") and (sub["embed"] == embed or (
+                playlist.video_prefix(embed) and playlist.video_prefix(embed) == playlist.video_prefix(sub["embed"])))
             sub.update({"embed": embed, "page": page, "voice": voice, "quality": int(quality),
                         "description": description or sub.get("description"),
-                        "seasons": pl["seasons"], "fetched": time.time(), "cookie": cookie or sub.get("cookie")})
+                        "seasons": keep_lost_voices(sub.get("seasons"), pl["seasons"]) if same else pl["seasons"], "fetched": time.time(), "cookie": cookie or sub.get("cookie")})
             self._save()
         folder = os.path.join(self.inputs, name)
         os.makedirs(folder, exist_ok=True)
@@ -88,7 +120,80 @@ class Series:
             with open(os.path.join(folder, "folder" + ext), "wb") as f:
                 f.write(data)
         self.note.pop(sub["id"], None)
+        if before and before != voice:   # added again in another voice-over: that is a switch, not a second series
+            self._replace_files(sub, before)
         return sub
+
+    # -- voice-overs
+    def by_name(self, name):
+        return next((s for s in self.subs if s["name"] == name), None)
+
+    def voices(self, sub):
+        """[{title, episodes, current}], the one out in most episodes first."""
+        count = {}
+        for se in sub["seasons"]:
+            for e in se["episodes"]:
+                for t in {v["title"] for v in e["voices"]}:
+                    count[t] = count.get(t, 0) + 1
+        return [{"title": t, "episodes": count[t], "current": t == sub.get("voice")}
+                for t in sorted(count, key=lambda t: (-count[t], t))]
+
+    def set_voice(self, sub, voice, item_id=None):
+        """Switch the series to another voice-over. Its link is tried first (for item_id, what the viewer is
+        on), so a voice that gives no video changes nothing. Then the episodes downloaded in other voices are
+        removed: they come back in the new one when played, at the same place (the id is the same)."""
+        if not any(v["title"] == voice for v in self.voices(sub)):
+            raise ValueError("this series has no such voice-over")
+        trial = dict(sub, voice=voice)
+        eps = self._episodes(trial)
+        pick = next((x for x in eps if self._ep_id(sub, x[0], x[1]) == item_id), None) if item_id else eps[0]
+        if not pick:
+            raise ValueError("this episode is not out in this voice-over")
+        try:
+            self.grabs._fresh_url(self._source(trial, pick[0], pick[1], pick[3]))
+        except (OSError, ValueError) as e:
+            raise ValueError("the site gives no video in this voice-over (%s)" % str(e)[:80])
+        before = sub.get("voice")
+        with self.lock:
+            sub["voice"] = voice
+            self._save()
+        self.note.pop(sub["id"], None)
+        self._replace_files(sub, before)
+        print("hplayer: series %s: voice-over %s (was %s)" % (sub["name"], voice, before))
+
+    def _replace_files(self, sub, before):
+        """After a switch: drop what is downloaded, downloading or queued in another voice, for the episodes
+        the new voice has. An episode it does not have stays as it is, labelled with its own voice."""
+        voice, prefix = sub.get("voice"), grab.series_folder(sub["name"]) + "/"
+        self._prefetched = {i for i in self._prefetched if not i.startswith(prefix)}
+        with self.grabs.lock:
+            ours = [q for q in self.grabs.queue if grab.series_folder(q["series"]) + "/" == prefix]
+            self.grabs.queue = [q for q in self.grabs.queue if not any(q is x for x in ours)]
+            self.grabs._save_queue()
+        has = {self._ep_id(sub, s, e) for s, e, _t, _v in self._episodes(sub)}
+        for se in sub["seasons"]:
+            for e in se["episodes"]:
+                rel = grab.series_rel(sub["name"], se["season"], e["episode"])
+                iid, path = rel.replace(os.sep, "/"), os.path.join(self.inputs, rel)
+                with self._starting.setdefault(rel, threading.Lock()):
+                    job = next((j for j in list(self.grabs.jobs.values()) if j.name == rel), None)
+                    there = os.path.lexists(path)
+                    if not job and not there:
+                        continue
+                    side = grab.read_sidecar(path) if there else {}
+                    now = side.get("voice") or (job.meta.get("voice") if job else None) or before
+                    if now == voice:
+                        continue
+                    if iid not in has:
+                        if there and now and not side.get("voice"):   # from before the voice was written down
+                            grab.write_sidecar(path, dict(side, voice=now))
+                        continue
+                    if job:
+                        self.grabs.cancel(job.key, delete=job.status != "done")
+                    for f in (path, os.path.splitext(path)[0] + ".json"):
+                        if os.path.lexists(f):
+                            os.remove(f)
+        self.prefetch([self._ep_id(sub, q["season"], q["episode"]) for q in ours])
 
     def remove(self, sid):
         """Forget a series. Returns its folder name (None if unknown); files are the caller's business."""
@@ -149,7 +254,7 @@ class Series:
             return
         before = len(self._episodes(sub))
         with self.lock:
-            sub["seasons"], sub["fetched"] = pl["seasons"], time.time()
+            sub["seasons"], sub["fetched"] = keep_lost_voices(sub["seasons"], pl["seasons"]), time.time()
             self._save()
         self.note.pop(sub["id"], None)
         added = len(self._episodes(sub)) - before
@@ -168,7 +273,7 @@ class Series:
         for s in self.subs:
             eps = [(se, ep) for se, ep, _t, _v in self._episodes(s)]   # in its voice only
             have = sum(1 for k in eps if os.path.lexists(os.path.join(self.inputs, grab.series_rel(s["name"], *k))))
-            out.append({"id": s["id"], "name": s["name"], "voice": s.get("voice"), "quality": s.get("quality"),
+            out.append({"id": s["id"], "name": s["name"], "voice": s.get("voice"), "voices": self.voices(s), "quality": s.get("quality"),
                         "page": s.get("page"),
                         "episodes": len(eps), "downloaded": have, "note": self.note.get(s["id"])})
         return out
@@ -177,16 +282,17 @@ class Series:
     def _episodes(self, sub):
         """[(season, episode, title, voice data)] in watch order, in the chosen voice only: an episode
         not out in that voice yet is left out until it is (the playlist is re-read, refetch_stale),
-        instead of coming in another voice. Only if the chosen voice is in no episode at all (renamed
-        on the site, or none chosen) does each episode fall back to its first voice."""
+        instead of coming in another voice. If the chosen voice is in no episode at all (renamed on the
+        site), all are listed but with no data: playing one says so (ensure), never another voice.
+        Without a chosen voice each episode has its first one."""
         want = sub.get("voice")
-        strict = bool(want) and any(v["title"] == want for se in sub["seasons"] for e in se["episodes"] for v in e["voices"])
+        gone = bool(want) and not any(v["title"] == want for se in sub["seasons"] for e in se["episodes"] for v in e["voices"])
         out = []
         for se in sub["seasons"]:
             for e in se["episodes"]:
-                v = next((v for v in e["voices"] if v["title"] == want), None)
-                if v is None and not strict:
-                    v = (e["voices"] or [None])[0]
+                v = next((v for v in e["voices"] if not want or v["title"] == want), None)
+                if gone:
+                    v = {"title": want, "data": None}
                 if v:
                     out.append((se["season"], e["episode"], e.get("title") or "Episode %d" % e["episode"], v))
         return out
@@ -215,12 +321,12 @@ class Series:
             poster = next(("/file/" + "/".join((sub["name"], "folder" + x)) for x in (".jpg", ".png", ".webp")
                            if os.path.exists(os.path.join(folder, "folder" + x))), None)
             note = self.note.get(sub["id"])
-            for s, e, title, _v in self._episodes(sub):
+            for s, e, title, v in self._episodes(sub):
                 iid = self._ep_id(sub, s, e)
                 if iid in present_ids:
                     continue
                 items.append({
-                    "id": iid, "title": title, "series": sub["name"], "season": s, "episode": e,
+                    "id": iid, "title": title, "series": sub["name"], "season": s, "episode": e, "voice": v["title"],
                     "year": None, "description": sub.get("description") or "", "size": 0, "added": sub.get("created", 0),
                     "has_meta": False, "url": "/media/" + "/".join(map(_q, iid.split("/"))), "poster": poster,
                     "subtitles": None, "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
@@ -249,6 +355,13 @@ class Series:
         # The TV asks again while a slow CDN is still picking a link: the second request must wait
         # for the first one's download, not start another copy ("S01E05 [2]").
         with self._starting.setdefault(rel, threading.Lock()):
+            hit = self.find(item_id)   # the voice-over may have been switched while we waited
+            if not hit:
+                return None
+            v = self._episodes(sub)[hit[1]][3]
+            if v["data"] is None:
+                self.note[sub["id"]] = "the site has no “%s” any more: choose another voice-over" % v["title"]
+                raise ValueError(self.note[sub["id"]])
             job = next((j for j in self.grabs.jobs.values()
                         if j.name == rel and j.status not in ("cancelled", "done")), None)
             if not job:
@@ -284,6 +397,8 @@ class Series:
                 continue
             sub, i = hit
             s, e, title, v = self._episodes(sub)[i]
+            if v["data"] is None:
+                continue
             n += self.grabs.enqueue(sub["embed"], sub.get("page"), sub["name"], sub.get("quality", 1080),
                                     [{"season": s, "episode": e, "title": title, "voice": v["title"], "data": v["data"]}],
                                     description=sub.get("description"), cookie=sub.get("cookie"))
@@ -312,7 +427,8 @@ class Series:
         """[(path, item id, size, mtime)] of finished downloads of our series (not in-progress ones)."""
         out = []
         for sub in self.subs:
-            for s, e, _t, _v in self._episodes(sub):
+            # every episode, not only those out in the chosen voice: one kept in another voice is ours too
+            for s, e in [(se["season"], x["episode"]) for se in sub["seasons"] for x in se["episodes"]]:
                 rel = grab.series_rel(sub["name"], s, e)
                 path = os.path.join(self.inputs, rel)
                 if os.path.isfile(path) and not os.path.islink(path):

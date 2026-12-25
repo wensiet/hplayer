@@ -143,7 +143,7 @@ To take into account what you watched on sites before, copy the watch history pa
 
 ## TV remote
 
-OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.
+OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles · red button: voice-over · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.
 
 **Search** (🔍 at the top right of the home screen): an on-screen keyboard, results from TMDB (needs the TMDB key, see Recommendations). With a local source module that can search its site ([docs/sources.md](docs/sources.md)), a title's page also has "Find on sites": pick the match and the voice-over, and the series or film is added and plays from there.
 

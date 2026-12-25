@@ -126,10 +126,10 @@ async function startGrab() {
   const meta = {
     title, year: $("year").value, description: $("desc").value.trim(),
     series: $("series").value.trim(), season: $("season").value, episode: $("episode").value,
-    audio: v.audio,
+    audio: v.audio, voice: filmVoice || (page.episodes ? "" : page.voice) || "",   // hplayer shows it and can switch it later
   };
   try {
-    const r = await api("/api/grab", { url: q.url, referer: v.referer, page: tab.url, meta, poster: await posterDataUrl(page.image) });
+    const r = await api("/api/grab", { url: q.url, referer: v.referer, page: tab.url, embed: filmEmbed, meta, poster: await posterDataUrl(page.image) });
     $("msg").textContent = r.created ? "Downloading. It can be watched as soon as it shows up in the library (a couple of seconds)." : "Already downloading, the link is refreshed.";
     loadJobs();
   } catch (e) {
@@ -150,6 +150,7 @@ async function siteCookie(embed) {
   } catch { return null; }
 }
 
+let filmEmbed = null, filmVoice = null;   // a film's player and the voice-over it plays now
 async function loadSeries(embed, current) {
   $("seriesBox").hidden = false;
   const cookie = await siteCookie(embed);
@@ -161,6 +162,8 @@ async function loadSeries(embed, current) {
     return;
   }
   if (pl.kind !== "series") {
+    filmEmbed = embed;
+    filmVoice = ((pl.voices || []).find((v) => current && v.data === current) || {}).title || null;
     // the page itself lists episodes, yet the source read no series: say so instead of hiding the box
     if (page.episodes && embed === tab.url.split("#")[0]) {
       $("seriesBody").innerHTML = `<span class="bad">This page lists episodes, but hplayer could not read them. Reload the extension and open the page again.</span>`;

@@ -191,6 +191,10 @@
   .fi:focus .s, .fi.focus .s { color: #555; }
   .fi .pic { width: 56px; height: 80px; flex: none; margin-right: 16px; border-radius: 10px; background: rgba(255,255,255,.1) center / cover no-repeat; }
   .fi .t { font-size: 22px; font-weight: 600; }
+  .vbox { z-index: 20; }                    /* the voice-overs: over the series page or the film */
+  .fi .now { color: #64b5ff; }
+  .fi:focus .now, .fi.focus .now { color: #0068c9; }
+  .findbox .note { font-size: 18px; color: rgba(255,255,255,.55); line-height: 1.4; margin-top: 14px; }
   .fi .s { font-size: 17px; color: rgba(255,255,255,.55); margin-top: 4px; }
 
   /* search: the field and our own keyboard on one glass panel (the remote has no microphone, and the TV's
@@ -274,7 +278,7 @@
     margin-right: 12px; color: #fff; white-space: nowrap; cursor: pointer; }
   .chip:empty, .chip.off { display: none; }
   .chip .dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 10px; display: inline-block; }
-  .dot.g { background: #30d158; } .dot.y { background: #ffd60a; }
+  .dot.r { background: #ff453a; } .dot.g { background: #30d158; } .dot.y { background: #ffd60a; }
   .chip b { font-weight: 600; color: rgba(255,255,255,.6); margin-right: 8px; }
   .chips .keys { font-size: 17px; color: rgba(255,255,255,.42); }
   .center { position: absolute; top: 50%; left: 50%; margin: -64px 0 0 -170px; width: 340px; height: 128px; border-radius: 64px;
@@ -315,10 +319,11 @@
     <div class="d" id="osdDesc"></div>
     <div class="track"><div class="buf" id="buf"></div><div class="pos" id="pos"></div><div class="knob" id="knob"></div></div>
     <div class="times"><span id="cur">0:00</span><span class="sp"></span><span class="bufi" id="bufInfo"></span><span id="dur">0:00</span><span class="ends" id="ends"></span></div>
-    <div class="chips"><span class="chip" id="chipAudio"></span><span class="chip" id="chipSubs"></span><span class="chip off" id="nextBtn"></span>
+    <div class="chips"><span class="chip" id="chipVoice"></span><span class="chip" id="chipAudio"></span><span class="chip" id="chipSubs"></span><span class="chip off" id="nextBtn"></span>
       <span class="sp"></span><span class="keys">OK pause · ◀ ▶ 10 s · ▲ ▼ 1 min · Back exit</span></div>
   </div>
 </div>
+<div class="findbox vbox" id="voiceBox"><div class="k" id="voiceHead"></div><div class="findlist" id="voiceList"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -414,7 +419,26 @@
         shows[it.series].push(it);
       } else movies.push(it);
     }
-    return { shows: shows, order: order, movies: movies };
+    return { shows: shows, order: order, movies: movies.filter(isShown) };
+  }
+  // one film in several voice-overs is one card: the version watched last, else the first that can be played
+  function isShown(it) {
+    if (!it.film) return true;
+    var best = null;
+    for (var i = 0; i < items.length; i++) {
+      var x = items[i];
+      if (x.film !== it.film) continue;
+      if (!best || seenAt(x) > seenAt(best) || (seenAt(x) === seenAt(best) && preparing(best) && !preparing(x))) best = x;
+    }
+    return best === it;
+  }
+  function seenAt(it) { return it.progress && it.progress.updated || 0; }
+  function preparing(it) { return !!(it.download && it.download.preparing); }
+  function voiceText(it) {                 // a film's card: its voice-over, or how many there are
+    if (!it.film) return it.voice || "";
+    var n = 0;
+    for (var i = 0; i < items.length; i++) if (items[i].film === it.film) n++;
+    return n + " voice-overs";
   }
 
   function nextEpisode(it) {
@@ -677,6 +701,7 @@
     like: svg('<path d="M12 2.5l2.1 6.2 6.4 1.3-6.4 1.9L12 18.5l-2.1-6.6-6.4-1.9 6.4-1.3z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>', true),
     later: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>'),
     laterOn: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>', true),
+    voice: svg('<path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/>'),
     seen: svg('<path d="M21 11.1V12a9 9 0 1 1-5.3-8.2"/><path d="M21 4.5L12 13.5l-2.8-2.8"/>'),
     down: svg('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4v7a2.3 2.3 0 0 1-2.3 2H17"/>')
   };
@@ -772,6 +797,9 @@
   function findMsg(head, msg) { findShow(head, '<div class="msg">' + esc(msg) + "</div>"); }
   // waiting for the Mac (the sites, the LLM): placeholders of what is coming, pulsing one after another
   function findWait(head, kind) {
+    findShow(head, skeleton(kind));
+  }
+  function skeleton(kind) {
     var html = "", i, d = function (n) { var t = (n * 0.12).toFixed(2) + "s"; return ' style="-webkit-animation-delay:' + t + ";animation-delay:" + t; };
     if (kind === "chips") {
       html = '<div class="sk q"></div><div class="sk h"' + d(1) + '"></div>';
@@ -781,7 +809,7 @@
         (kind === "rows" ? "" : '<div class="sk pic"' + d(i) + '"></div>') +
         '<div class="sk t"' + d(i) + ";width:" + (55 + (i * 17) % 35) + '%"></div><div class="sk s"' + d(i) + '"></div></div>';
     }
-    findShow(head, html);
+    return html;
   }
   // what went wrong, in the server's words when it said any ("net": the Mac did not answer)
   function errText(err, text) {
@@ -1004,7 +1032,7 @@
     var cont = [];
     for (var i = 0; i < items.length; i++) {
       var p = items[i].progress;
-      if (p && p.position > 15 && !watched(items[i])) cont.push(items[i]);
+      if (p && p.position > 15 && !watched(items[i]) && isShown(items[i])) cont.push(items[i]);
     }
     // also: next unwatched episode of a show whose last-watched ep is finished
     cont.sort(function (a, b) { return b.progress.updated - a.progress.updated; });
@@ -1058,7 +1086,7 @@
     if (mine && g.movies.length) {
       for (i = 0; i < g.movies.length; i++) {
         var m = g.movies[i];
-        html += card(m, { sub: [m.year, watched(m) ? "watched" : ""].filter(Boolean).join(" · ") });
+        html += card(m, { sub: [m.year, watched(m) ? "watched" : "", voiceText(m)].filter(Boolean).join(" · ") });
       }
     }
     if (mine && (g.order.length || g.movies.length)) html += LINE_END;
@@ -1094,7 +1122,7 @@
     if (!eps) return go("#");
     var again = view === "show" && showSig && showSig.show === currentShow;   // the 30 s refresh of this same page
     show("show");
-    var rs = resumeOf(eps), keys = [], i;
+    var rs = resumeOf(eps), keys = [], i, voice = showVoice(eps);
     for (i = 0; i < eps.length; i++) if (keys.indexOf(seasonKey(eps[i])) < 0) keys.push(seasonKey(eps[i]));
     var cur = showSeason[currentShow];
     if (keys.indexOf(cur) < 0) {
@@ -1106,7 +1134,8 @@
     var html = '<div class="show-head"><div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
       (keys.length > 1 ? " · " + keys.length + " seasons" : "") +
       (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>" +
-      '<div class="show-acts"><div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
+      '<div class="show-acts">' + (voice ? '<div class="btn sm f" tabindex="0" data-voice="1">' + ICON.voice + "Voice-over · " + esc(voice) + "</div>" : "") +
+      '<div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
     if (keys.length > 1) {
       html += '<div class="sbar"><div class="sline line">';
       for (i = 0; i < keys.length; i++) {
@@ -1117,12 +1146,12 @@
       }
       html += "</div></div>";
     }
-    html += '<div id="eps">' + episodesHtml(seasonEps(eps, cur), rs) + "</div>";
+    html += '<div id="eps">' + episodesHtml(seasonEps(eps, cur), rs, voice) + "</div>";
     if (again) {   // keep what the viewer is on: nothing changed, the DOM stays; else the same element and scroll
       if (showSig.html === html) return;
       var ae = document.activeElement, sc = $("showScroll"), top = sc.scrollTop, line = sc.querySelector(".sline"),
         left = line ? line.scrollLeft : 0, attr = null;
-      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow"]; a < names.length; a++)
+      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow", "data-voice"]; a < names.length; a++)
         if (ae.getAttribute && ae.getAttribute(names[a]) != null) attr = [names[a], ae.getAttribute(names[a])];
       sc.innerHTML = html;
       showSig = { show: currentShow, html: html };
@@ -1141,12 +1170,21 @@
     var on = $("showScroll").querySelector(".stab.on");
     if (on) focusLine(on);
   }
-  function episodesHtml(eps, rs) {
+  // the series' voice-over: what most of its episodes are in (one not out in it keeps its own, and says so)
+  function showVoice(eps) {
+    var n = {}, best = "";
+    for (var i = 0; i < eps.length; i++) if (eps[i].voice) {
+      n[eps[i].voice] = (n[eps[i].voice] || 0) + 1;
+      if (!best || n[eps[i].voice] > n[best]) best = eps[i].voice;
+    }
+    return best;
+  }
+  function episodesHtml(eps, rs, voice) {
     var html = "";
     for (var i = 0; i < eps.length; i++) {
       var e = eps[i], f = frac(e);
       html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
-        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc(e.description || "") + "</div></div>" +
+        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc((e.voice && e.voice !== voice ? "Voice-over: " + e.voice + " · " : "") + (e.description || "")) + "</div></div>" +
         (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "stopped at " + fmt(rs.at) : "this one next") + "</div>" : "") +
         (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
@@ -1189,7 +1227,7 @@
   function focusables() {
     // a panel open on the title page: only its own items. The page's buttons are hidden under it, and the arrows
     // picked them (a hidden element takes no focus, so the focus just stayed: "Next" could not be reached)
-    var root = view === "rec" && findStage ? $("findBox") : $(view);
+    var root = voiceOn ? $("voiceList") : view === "rec" && findStage ? $("findBox") : $(view);
     return root ? root.querySelectorAll(".f") : [];
   }
   function scrollParent(el) {
@@ -1215,10 +1253,11 @@
       else if (r.bottom > H - 80) sc.scrollTop += r.bottom - (H - 80);
     }
     var fl = el.parentNode;
-    if (fl && fl.id === "findList") {
+    if (fl && fl.className === "findlist") {
       if (el.offsetTop + el.offsetHeight > fl.scrollTop + fl.clientHeight) fl.scrollTop = el.offsetTop + el.offsetHeight - fl.clientHeight;
       else if (el.offsetTop < fl.scrollTop) fl.scrollTop = el.offsetTop;
     }
+    if (voiceOn) return;                   // the panel's rows are not a place to come back to
     var line = el.parentNode;
     if (line && /(^| )line( |$)/.test(line.className)) {   // keep the focused card in view, one card of lead
       var lr = line.getBoundingClientRect(), er = el.getBoundingClientRect(), lead = er.width * 0.6;
@@ -1302,6 +1341,9 @@
     }
     var lt = el.getAttribute("data-later");
     if (lt) return toggleLater(el, lt);
+    if (el.getAttribute("data-voice")) return voiceOpen({ show: currentShow });
+    var vc = el.getAttribute("data-vc");
+    if (vc) return voicePick(+vc);
     if (el.getAttribute("data-likeshow")) {
       var se = groups().shows[currentShow] || [];
       return likeFromLibrary(currentShow, "tv", se.length ? se[0].year : null, el);
@@ -1380,7 +1422,8 @@
   }
   function mediaUrl(it) {
     var a = audioIndex(it);
-    return it.url + (a != null ? "?a=" + a : "");
+    // v: another voice-over has the same address, and the browser must not mix in what it kept of the old file
+    return it.url + "?v=" + encodeURIComponent(it.voice || "") + (a != null ? "&a=" + a : "");
   }
   function audioLabel(it) {
     if (!it.audio_tracks) return "";
@@ -1399,6 +1442,7 @@
   // the chips say what the coloured keys switch and what is on now
   function updateChips() {
     var it = playing, a = $("chipAudio"), sb = $("chipSubs");
+    $("chipVoice").innerHTML = it && it.voice ? '<span class="dot r"></span><b>Voice-over</b>' + esc(it.voice) : "";
     if (it && it.audio_tracks && it.audio_tracks.length > 1) {
       var i = currentAudio(), tr = it.audio_tracks[i];
       a.innerHTML = '<span class="dot g"></span><b>Audio</b>' + esc(tr.name || tr.lang || String(i + 1));
@@ -1426,6 +1470,91 @@
     center(audioLabel(playing));
     updateChips();
   }
+
+  // ---------------------------------------------------------------- the voice-over panel
+  // On the series page (its button) and in the player (the red key): the voice-overs there are, the current one
+  // marked; picking one switches the whole series, or plays the film in it, from the same second.
+  var voiceOn = null, voiceRows = [];      // voiceOn: what it is open for, {show} or {id}
+  function voiceShow(head, html) {
+    $("voiceHead").innerHTML = esc(head);
+    $("voiceList").innerHTML = html;
+    $("voiceList").scrollTop = 0;
+    $("voiceBox").className = "findbox vbox on";
+  }
+  function voiceMsg(msg) { voiceShow("Voice-over", '<div class="msg">' + esc(msg) + "</div>"); }
+  function voiceClose() {
+    voiceOn = null;
+    $("voiceBox").className = "findbox vbox";
+    var b = view === "show" && $("showScroll").querySelector("[data-voice]");
+    if (b) focusEl(b);
+    else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  function voiceOpen(what) {
+    voiceOn = what; voiceRows = [];
+    voiceShow("Voice-over", skeleton("rows"));
+    xhr("GET", "/api/voices?" + (what.id ? "id=" + encodeURIComponent(what.id) : "show=" + encodeURIComponent(what.show)), null, function (err, data, text) {
+      if (voiceOn !== what) return;
+      if (err || !data) return voiceMsg("Could not read the voice-overs: " + errText(err, text));
+      voiceRows = data.voices || [];
+      var html = "";
+      for (var i = 0; i < voiceRows.length; i++) {
+        var x = voiceRows[i], sub = [x.current ? '<span class="now">✓ on now</span>' : "",
+          x.episodes ? x.episodes + (x.episodes === 1 ? " episode" : " episodes") : x.here ? "in the library" : "will be downloaded"].filter(Boolean).join(" · ");
+        html += '<div class="fi f" tabindex="0" data-vc="' + (i + 1) + '"><div><div class="t">' + esc(x.title) + '</div><div class="s">' + sub + "</div></div></div>";
+      }
+      if (data.note) html += '<div class="note">' + esc(data.note) + "</div>";
+      voiceShow("Voice-over" + (voiceRows.length ? " · " + voiceRows.length : ""), html);
+      var all = $("voiceList").querySelectorAll(".f"), at = 0;
+      for (i = 0; i < voiceRows.length; i++) if (voiceRows[i].current) at = i;
+      if (all[at]) focusEl(all[at]);
+    });
+  }
+  function voicePick(n) {
+    var x = voiceRows[n - 1], what = voiceOn;
+    if (!x || !what) return;
+    if (x.current && what.id && playing && playing.voice === x.title) return voiceClose();
+    saveProgress();                        // before the switch: the episode's old file is gone after it
+    voiceMsg("Switching to " + x.title + "…");
+    xhr("POST", "/api/voice", { show: what.show, id: what.id, voice: x.title, version: x.id }, function (err, data, text) {
+      if (err || !data) {
+        if (voiceOn === what) voiceMsg("It did not switch: " + errText(err, text));
+        else toast("The voice-over did not switch: " + errText(err, text));
+        return;
+      }
+      if (data.add) return voicePoll(data.add, what, x.title);
+      voiceDone(what, data.id, x.title);
+    });
+  }
+  // the server switched: play it from the same second, even if the panel was closed meanwhile
+  function voiceDone(what, id, title) {
+    load(function () {
+      if (voiceOn === what) voiceClose();
+      if (view === "player" && playing && playing.id === what.id && byId[id]) {
+        var at = v.currentTime;
+        delete audioSel[id];
+        center("▶ " + title);
+        if (id === what.id) openPlayer(byId[id], at);
+        else { saveProgress(); location.replace("#play/" + encodeURIComponent(id) + "@" + at.toFixed(1)); }
+      } else if (view === "show") {
+        renderShow();
+        toast("Voice-over: " + title + ". Episodes download in it as you watch them");
+      }
+    });
+  }
+  // a film in a voice-over that is not here yet: the old one plays on until the start of the new one is in
+  function voicePoll(aid, what, title) {
+    if (voiceOn !== what) return toast(title + " is downloading: the red key will have it");
+    xhr("GET", "/api/find/status?add=" + aid, null, function (err, st, text) {
+      if (voiceOn !== what) return toast(title + " is downloading: the red key will have it");
+      if (err || !st) return voiceMsg("Lost track of it: " + errText(err, text));
+      if (st.state === "error") return voiceMsg("It did not work: " + (st.error || "error"));
+      if (st.state === "ready") return voiceDone(what, st.id, title);
+      voiceMsg(title + ": " + (st.state === "preparing" ? "getting the link from the site…" :
+        Math.round((st.have || 0) / 1048576) + " MB in" + (st.speed ? ", " + (st.speed / 1048576).toFixed(1) + " MB/s" : "") + ". It switches by itself once its beginning is here. Back leaves this, the download goes on"));
+      setTimeout(function () { voicePoll(aid, what, title); }, 2000);
+    });
+  }
+  $("chipVoice").addEventListener("click", function (e) { e.stopPropagation(); if (playing) voiceOpen({ id: playing.id }); });
 
   function openPlayer(it, at) {
     if (it.download && it.download.preparing) {
@@ -1597,6 +1726,7 @@
   }
 
   function stopPlayer() {
+    if (voiceOn) voiceClose();
     saveProgress();
     clearInterval(progressTimer); hideNext();
     v.pause(); v.removeAttribute("src"); v.load();
@@ -1673,6 +1803,15 @@
   document.addEventListener("keydown", function (e) {
     var k = e.keyCode, handled = true;
     if (k === K.OK && fsJustAsked()) { e.preventDefault(); return; }   // see goFullscreen
+    if (voiceOn) {                          // the panel takes the keys: the film plays on behind it
+      if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC || k === K.RED) voiceClose();
+      else if (k === K.UP) move(0, -1);
+      else if (k === K.DOWN) move(0, 1);
+      else if (k === K.OK) { if ($("voiceList").contains(document.activeElement)) activate(document.activeElement); }
+      else if (k === K.PLAYPAUSE || k === K.S_PLAYPAUSE) { if (view === "player") togglePlay(); }
+      e.preventDefault();
+      return;
+    }
     if (view === "search" && k === K.BKSP) { kbType("\b"); e.preventDefault(); return; }
     if ((k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) && view === "rec" && findStepBack()) {
       e.preventDefault();
@@ -1696,7 +1835,8 @@
       else if (k === K.GREEN) cycleAudio();
       else if (k === K.CHUP || k === K.NEXT || k === K.S_CHUP || k === K.S_NEXT) gotoEpisode(1);
       else if (k === K.CHDOWN || k === K.PREV || k === K.S_CHDOWN || k === K.S_PREV) gotoEpisode(-1);
-      else if (k === K.YELLOW || k === K.RED) {
+      else if (k === K.RED) { if (playing) voiceOpen({ id: playing.id }); }
+      else if (k === K.YELLOW) {
         subsOn = !subsOn; applySubs(); updateChips(); showOsd();
         center(playing && playing.subtitles ? (subsOn ? "Subtitles: on" : "Subtitles: off") : "No subtitles");
       }
@@ -1735,6 +1875,10 @@
       return byId[c.id] ? go2() : load(go2);
     }
     if (view !== "player") return;
+    if (c.cmd === "reload") {               // the Mac switched the voice-over of what plays: its file is another one now
+      if (playing && playing.id === c.id) load(function () { if (byId[c.id]) openPlayer(byId[c.id], v.currentTime || +c.t || null); });
+      return;
+    }
     if (c.cmd === "pause") { if (!v.paused) togglePlay(); }
     else if (c.cmd === "resume") { if (v.paused) togglePlay(); }
     else if (c.cmd === "toggle") togglePlay();
