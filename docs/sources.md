@@ -26,6 +26,7 @@ def fetch(embed, page=None, cookie=None) -> dict: ...
     # {"kind": "series", "seasons": [{"season": 1, "title": "...", "episodes": [
     #     {"episode": 1, "title": "...", "voices": [{"title": "...", "data": <anything JSON>}]}]}]}
     # or {"kind": "film", "voices": [...]}
+    # If a voice needs a request of its own, retry it: a voice left out here looks removed.
 
 def mp4_url(embed, data, quality, size_of, cookie=None) -> tuple: ...
     # A fresh MP4 link for one item ("data" from fetch) at `quality` or the best one below it:

@@ -459,6 +459,8 @@
     </div>
     <div class="form"><div class="frow col"><label for="fDesc">Description</label><textarea id="fDesc" rows="3"></textarea></div></div>
     <div class="form">
+      <div class="frow" id="fVoiceRow"><label for="fVoice">Voice-over</label><input id="fVoice" placeholder="not known"></div>
+      <div class="frow" id="fVersionRow"><label for="fVersion">Version</label><select id="fVersion" title="This film is here in several voice-overs: which file to edit"></select></div>
       <div class="frow" id="fAudioRow"><label for="fAudio">Audio track</label><select id="fAudio" title="The default; on the TV the green button switches it"></select></div>
       <div class="frow"><label>Poster</label><span class="val" id="fPosterName"></span><button id="fPosterBtn">Choose…</button></div>
       <div class="frow"><label>Subtitles</label><span class="val" id="fSubsName"></span><button id="fSubsBtn">Choose…</button></div>
@@ -628,10 +630,15 @@ function tagOf(d) {
   if (d.remote) return d.status === "queued" ? `<span class="tag">⏳</span>` : "";
   return `<span class="tag live">⬇ ${d.total ? Math.floor(d.have / d.total * 100) + "%" : size(d.have)}</span>`;
 }
+// one film in several voice-overs is one entry (selecting shows every file): the version watched last, else the first
+const versions = (it) => it.film ? items.filter((i) => i.film === it.film) : [it];
+const seenAt = (it) => (it.progress && it.progress.updated) || 0;
+const isShown = (it) => versions(it).reduce((a, b) => seenAt(b) > seenAt(a) ? b : a) === it;
+const voiceText = (it) => it.film && !selectMode ? versions(it).length + " voice-overs" : it.voice || "";
 function filmTile(it) {
   const d = it.download, f = fracOf(it), warns = warnsOf(it);
   const now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  const bits = [it.year, isWatched(it) ? "watched" : f > 0.01 ? fmt(it.progress.position) + " in" : "", d && d.remote ? "" : size(it.size)].filter(Boolean);
+  const bits = [it.year, voiceText(it), isWatched(it) ? "watched" : f > 0.01 ? fmt(it.progress.position) + " in" : "", d && d.remote ? "" : size(it.size)].filter(Boolean);
   return `<div class="tile ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
     <div class="art"${artStyle(it.poster)}>${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}${tagOf(d)}
       ${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}
@@ -657,7 +664,7 @@ function showTile(k, g) {
 // the list view: one row per film or series
 function filmRow(it) {
   const d = it.download, f = fracOf(it), now = tvStatus && tvStatus.id === it.id && tvStatus.view === "player";
-  const bits = [it.year, d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
+  const bits = [it.year, voiceText(it), d && d.remote ? "" : size(it.size), isWatched(it) ? "watched" : f > 0.01 ? "stopped at " + fmt(it.progress.position) : ""].filter(Boolean);
   return `<tr class="lrow ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
     <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="pthumb"><span${artStyle(it.poster)}></span></td>
@@ -681,6 +688,7 @@ function showPage(k, g, q) {
   const all = dlLink(g, "Download all");
   let html = `<div class="show-hd"><div class="art"${artStyle(posterOf(g))}>${posterOf(g) ? "" : esc((k[0] || "?").toUpperCase())}</div><div>
     <h2>${esc(k)}</h2><div class="meta">${stats(g)}</div>${where ? `<div class="where">${esc(where)}</div>` : ""}
+    ${subOf(k) ? `<div class="where"><label>Voice-over <select data-voice="${esc(k)}" title="Switches the whole series">${voiceOptions(subOf(k))}</select></label></div>` : ""}
     <div class="acts"><button class="acc" data-cont="${esc(next.id)}">▶ ${rs.at > 5 ? "Continue" : "Watch"} ${esc(ep(next))} on the TV</button>
       ${all ? all.replace('class="dlall"', 'class="dlall" style="margin-left:6px"') : ""}</div></div></div>`;
   const seasons = new Map();
@@ -711,7 +719,7 @@ function render() {
   } else {
     const entries = [], shows = new Map();
     for (const it of list) {
-      if (!it.series) { if (libFilter !== "series") entries.push({ name: it.title, film: it }); continue; }
+      if (!it.series) { if (libFilter !== "series" && (selectMode || isShown(it))) entries.push({ name: it.title, film: it }); continue; }
       if (libFilter === "films") continue;
       if (!shows.has(it.series)) { const e = { name: it.series, eps: [] }; shows.set(it.series, e); entries.push(e); }
       shows.get(it.series).eps.push(it);
@@ -805,6 +813,17 @@ $("bApply").onclick = async () => {
   }
   toast(`Updated: ${sel.length}`); selected.clear(); selectMode = false; await load();
 };
+const voiceOptions = (sub) => (sub.voices.some((v) => v.current) ? "" : `<option selected disabled>${esc(sub.voice || "not chosen")}</option>`)
+  + sub.voices.map((v) => `<option value="${esc(v.title)}" ${v.current ? "selected" : ""}>${esc(v.title)} · ${v.episodes} ep.</option>`).join("");
+$("lib").addEventListener("change", async (e) => {
+  const s = e.target.closest("select[data-voice]"); if (!s) return;
+  const show = s.dataset.voice, voice = s.value;
+  if (!confirm(`Switch "${show}" to ${voice}?\nEpisodes downloaded in another voice-over are removed from the disk; they download again in the new one when played.`)) return render();
+  s.disabled = true;
+  try { await api("/api/voice", { show, voice }); toast("Voice-over: " + voice); }
+  catch (err) { toast("Not switched: " + err.message, true); }
+  await load();
+});
 const subOf = (name) => subs.find((s) => s.name === name);
 async function deleteSeries(sid) {
   const sub = subs.find((s) => s.id === sid);
@@ -831,6 +850,9 @@ function openEdit(id) {
   $("mTitle").textContent = it.title;
   $("fTitle").value = it.title || ""; $("fSeries").value = it.series || ""; $("fSeason").value = it.season ?? "";
   $("fEpisode").value = it.episode ?? ""; $("fYear").value = it.year ?? ""; $("fDesc").value = it.description || "";
+  $("fVoiceRow").style.display = it.series ? "none" : ""; $("fVoice").value = it.voice || "";
+  $("fVersionRow").style.display = it.film ? "" : "none";
+  $("fVersion").innerHTML = versions(it).map((i) => `<option value="${esc(i.id)}" ${i === it ? "selected" : ""}>${esc(i.voice || i.id)} · ${size(i.size)}</option>`).join("");
   $("fAudioRow").style.display = it.audio_tracks ? "" : "none";
   if (it.audio_tracks) {
     $("fAudio").innerHTML = `<option value="">as in the file</option>` + it.audio_tracks.map((t, i) => `<option value="${i}">${i + 1}. ${esc(t.name || t.lang || "?")}${t.name && t.lang ? ` [${esc(t.lang)}]` : ""}${t.default ? " (default in the file)" : ""}</option>`).join("");
@@ -850,8 +872,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeEdit();
   if (e.key === "Enter" && (e.metaKey || e.target.tagName === "INPUT")) $("mSave").click();
 });
+$("fVersion").onchange = () => openEdit($("fVersion").value);
 $("mSave").onclick = async () => {
   const meta = { title: $("fTitle").value.trim(), series: $("fSeries").value.trim(), season: $("fSeason").value, episode: $("fEpisode").value, year: $("fYear").value, description: $("fDesc").value.trim(), audio: editing.audio_tracks ? $("fAudio").value : "" };
+  if (!editing.series) meta.voice = $("fVoice").value.trim();
   try { await api("/api/meta", { id: editing.id, meta }); toast("Saved"); closeEdit(); await load(); } catch (e) { toast("Error: " + e.message, true); }
 };
 $("mDelete").onclick = async () => {

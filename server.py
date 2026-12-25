@@ -442,6 +442,7 @@ def scan_library():
             "subtitles": ("/subs/" + quote(os.path.relpath(subs, INPUTS).replace(os.sep, "/"))) if subs else None,
             "faststart": info["faststart"],
             "download": download,
+            "voice": meta.get("voice") or series_voice(meta.get("series")),
             "audio_tracks": audio_tracks,
             "audio": _int_or_none(meta.get("audio")) if meta.get("audio") not in (None, "") else
                      original_track(audio_tracks, meta.get("voice") or series_voice(meta.get("series"))),
@@ -468,7 +469,18 @@ def library_items():
     items = scan_library()
     have = {i["id"] for i in items}
     remote = SERIES.remote_items(have) + preparing_items(have)
-    return sorted(items + remote, key=library_order) if remote else items
+    return mark_versions(sorted(items + remote, key=library_order) if remote else items)
+
+
+def mark_versions(items):
+    """The same film (title and year) in several voice-overs is one film: its files get a common "film"
+    (the first one's id), and the pages show one card with the voice-overs inside."""
+    films = {}
+    for i in items:
+        if not i["series"]:
+            films.setdefault((recs._norm(i["title"]), str(i["year"] or "")), []).append(i["id"])
+    of = {iid: ids[0] for ids in films.values() if len(ids) > 1 for iid in ids}
+    return [dict(i, film=of[i["id"]]) if i["id"] in of else i for i in items] if of else items
 
 
 def preparing_items(present_ids):
@@ -483,6 +495,7 @@ def preparing_items(present_ids):
         out.append({"id": iid, "title": job.meta.get("title") or os.path.splitext(os.path.basename(job.name))[0],
                     "series": None, "season": None, "episode": None, "year": job.meta.get("year"),
                     "description": job.meta.get("description") or "", "size": 0, "added": job.created,
+                    "voice": job.meta.get("voice"),
                     "has_meta": False, "url": "/media/" + quote(iid), "poster": None, "subtitles": None,
                     "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": dict(info, source="browser", streamable=False, preparing=True)})
@@ -590,7 +603,8 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-META_KEYS = ("title", "series", "season", "episode", "year", "description", "audio")
+META_KEYS = ("title", "series", "season", "episode", "year", "description", "audio", "voice")
+SOURCE_KEYS = ("voice", "page", "embed")   # written by the download: an edit that does not name them keeps them
 
 
 def safe_name(name):
@@ -728,12 +742,14 @@ REMOTE = Remote()
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
 TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs", "/api/search",
           "/api/like/lookup",                     # a library title as a TMDB title, for "More like this"
-          "/api/find", "/api/find/status")
+          "/api/find", "/api/find/status",
+          "/api/voices")                          # the voice-overs of a series or film in the library
 TV_GET_PREFIX = ("/media/", "/file/", "/subs/")
 TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/watched",   # feedback on the TV
            "/api/recs/signal",                    # what the viewer does with the suggestions (recs.Recs.signal)
            "/api/like/questions", "/api/like/titles",   # "More like this" on the title page
            "/api/recs/later",                     # "Later" on the title page
+           "/api/voice",                          # switch to one of them, by its name
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
 
 
@@ -1140,12 +1156,17 @@ def find_add_async(rid, voice, meta):
     cold CDN a minute, and the TV used to sit on "Adding…" with nothing to show. The TV then polls
     find_status(). A result that is gone (the server restarted) fails here, before any thread."""
     _found(rid)
+    return start_add(lambda: find_add(rid, voice, meta))
+
+
+def start_add(add):
+    """Run add() (-> {"show"} or {"id", "key"}) in the background; {"add": id} for find_status()."""
     aid = os.urandom(6).hex()
     ADDS[aid] = {"state": "preparing", "at": time.time()}
 
     def run():
         try:
-            ADDS[aid].update(find_add(rid, voice, meta))
+            ADDS[aid].update(add())
         except Exception as e:
             ADDS[aid].update(state="error", error=str(e) or e.__class__.__name__)
     threading.Thread(target=run, daemon=True).start()
@@ -1190,19 +1211,113 @@ def find_add(rid, voice, meta):
     v = next((x for x in pl.get("voices") or [] if x["title"] == voice), None) or (pl.get("voices") or [None])[0]
     if not v:
         raise ValueError("the site lists no voice-over for this film")
+    m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None}
+    return add_film(r["_embed"], r["page"], r["_cookie"], v, m, poster)
+
+
+def add_film(embed, page, cookie, v, meta, poster):
+    """Download a film in the voice-over v (an item of its playlist): {"id": library id, "key": job}."""
     sizes = {}
 
     def size_of(u):
-        sizes[u] = grab.remote_size(u, r["page"])
+        sizes[u] = grab.remote_size(u, page)
         return sizes[u]
-    url, _q = playlist.mp4_url(r["_embed"], v["data"], 1080, size_of, r["_cookie"])
+    url, _q = playlist.mp4_url(embed, v["data"], 1080, size_of, cookie)
     size = sizes.get(url)   # the answer the link was chosen by: asking a cold CDN again may get none
     same = next((i for i in scan_library() if size and i["size"] == size and not i.get("series")), None)
     if same:   # this very file is in the library already (same size to the byte): open it, never a second copy
         return {"ok": True, "id": same["id"], "state": "ready"}
-    m = {"title": title, "year": _int_or_none(meta.get("year")), "description": meta.get("overview") or None, "voice": v["title"]}
-    job, _created = GRABS.add(url, r["page"], {k: x for k, x in m.items() if x}, poster, page=r["page"])
+    m = dict(meta, voice=v["title"], embed=embed)
+    job, _created = GRABS.add(url, page, {k: x for k, x in m.items() if x}, poster, page=page)
     return {"ok": True, "id": job.info()["id"], "key": job.key, "state": "downloading"}
+
+
+# ---------------------------------------------------------------- voice-overs of what is in the library
+
+def film_playlist(full):
+    """(embed, page, cookie, voices) of a film downloaded from a site, by what the download wrote next to
+    it. ValueError when it did not come from a site or the site does not list it any more."""
+    side = grab.read_sidecar(full)
+    page, embed = str(side.get("page") or "").split("#")[0], side.get("embed")
+    if not page and not embed:
+        raise ValueError("hplayer does not know which site this file came from. "
+                         "Add the film from the search in another voice-over: both will be one film here")
+    cookie, err = site_cookie(page or embed), None
+
+    def players():             # the player it came from, else a fresh one from its page (such links expire)
+        yield embed
+        for mod in playlist.sources() if page else []:
+            yield playlist.player(mod, page, cookie, browser_page)
+    try:
+        for e in players():
+            if not e or not playlist.is_embed(e):
+                continue
+            try:
+                pl = playlist.fetch(e, page or None, cookie)
+                if pl["kind"] == "film" and pl.get("voices"):
+                    return e, page or None, cookie, pl["voices"]
+            except (OSError, ValueError) as x:
+                err = x
+    except (OSError, ValueError) as x:
+        err = x
+    raise ValueError("the site did not list the voice-overs%s" % (": %s" % str(err)[:120] if err else ""))
+
+
+def voice_target(d):
+    """What a voice-over request is about, {"show": name} or {"id": library id}: (series or None, item or None)."""
+    items = library_items()
+    it = next((i for i in items if i["id"] == d.get("id")), None) if d.get("id") else None
+    name = it["series"] if it else d.get("show")
+    if not it and not any(i["series"] == name for i in items if name):
+        raise ValueError("not in the library")
+    return (SERIES.by_name(name) if name else None), it
+
+
+def film_versions(it):
+    return [i for i in library_items() if i["id"] == it["id"] or (it.get("film") and i.get("film") == it["film"])]
+
+
+def voice_list(d):
+    """The voice-overs the viewer can switch to: [{title, current, episodes | here}] and a note."""
+    sub, it = voice_target(d)
+    if sub:
+        return {"kind": "series", "voices": SERIES.voices(sub), "note": SERIES.note.get(sub["id"])}
+    if not it or it["series"]:
+        return {"kind": "series", "voices": [], "note": "These episodes are plain files: hplayer knows no other voice-over for them"}
+    out = [{"title": i["voice"] or "Voice-over not known", "id": i["id"], "here": True, "current": i["id"] == it["id"]}
+           for i in film_versions(it)]
+    note = None
+    try:
+        full = os.path.join(INPUTS, it["id"])
+        have = {v["title"] for v in out}
+        out += [{"title": v["title"], "here": False, "current": False} for v in film_playlist(full)[3] if v["title"] not in have]
+    except ValueError as e:
+        note = str(e)
+    return {"kind": "film", "voices": out, "note": note}
+
+
+def voice_set(d):
+    """Switch: {"id"} to play now, or {"add": id} while a film's other voice-over is being prepared."""
+    sub, it = voice_target(d)
+    voice = str(d.get("voice") or "")
+    if sub:
+        SERIES.set_voice(sub, voice, it["id"] if it else None)
+        return {"ok": True, "id": it["id"] if it else None}
+    if not it or it["series"]:
+        raise ValueError("no other voice-over is known for this")
+    here = next((i for i in film_versions(it) if i["id"] == d.get("version") or (voice and i["voice"] == voice)), None)
+    if here:
+        return {"ok": True, "id": here["id"]}
+
+    def add():
+        embed, page, cookie, voices = film_playlist(os.path.join(INPUTS, it["id"]))
+        v = next((x for x in voices if x["title"] == voice), None)
+        if not v:
+            raise ValueError("the site has no such voice-over")
+        base = os.path.splitext(os.path.join(INPUTS, it["id"]))[0]
+        return add_film(embed, page, cookie, v, {k: it.get(k) for k in ("title", "year", "description")},
+                        find_sidecar(base, POSTER_EXT))
+    return start_add(add)
 
 
 # --------------------------------------------------------------------------- http
@@ -1290,6 +1405,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/find/status":
                 try:
                     return self._json(find_status((parse_qs(urlparse(self.path).query).get("add") or [""])[0]))
+                except ValueError as e:
+                    return self._err(404, str(e))
+            if path == "/api/voices":             # ?show=<series> or ?id=<library id>
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    return self._json(voice_list({k: (qs.get(k) or [""])[0] for k in ("show", "id")}))
                 except ValueError as e:
                     return self._err(404, str(e))
             if path in ("/api/search", "/api/find"):
@@ -1440,6 +1561,8 @@ class Handler(BaseHTTPRequestHandler):
                         meta[k] = _int_or_none(meta[k])
                         if meta[k] is None:
                             del meta[k]
+                old = grab.read_sidecar(full)
+                meta.update({k: old[k] for k in SOURCE_KEYS if old.get(k) and k not in dict(data.get("meta") or {})})
                 write_json(os.path.splitext(full)[0] + ".json", meta)
                 return self._json({"ok": True})
             if path == "/api/delete":
@@ -1535,6 +1658,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._grab(data)
             if path == "/api/browser/page":   # from the extension: a page hplayer asked Chrome to open
                 return self._json({"ok": browser_page_arrived(data)})
+            if path == "/api/voice":          # {show | id, voice}
+                out = voice_set(data)
+                tv = REMOTE.status()["tv"] or {}
+                if out.get("ok") and data.get("show") and tv.get("view") == "player" and tv.get("age", 1e9) < 10 and any(
+                        i["id"] == tv.get("id") and i["series"] == data["show"] for i in library_items()):
+                    # switched on the Mac while the TV plays it: the file under the player was replaced
+                    REMOTE.push({"cmd": "reload", "id": tv["id"], "t": tv.get("position")})
+                return self._json(out)
             if path == "/api/find/voices":
                 return self._json(find_voices(data.get("id")))
             if path == "/api/find/add":
@@ -1605,6 +1736,8 @@ class Handler(BaseHTTPRequestHandler):
                     del meta[k]
         page = str(data.get("page") or "")
         page = page if page.startswith(("http://", "https://")) else None
+        if data.get("embed") and playlist.is_embed(str(data["embed"])):   # its other voice-overs are there
+            meta["embed"] = str(data["embed"])
         job, created = GRABS.add(str(data["url"]), data.get("referer"), meta, self._poster(data), page=page)
         return self._json({"ok": True, "created": created, "job": job.info()})
 

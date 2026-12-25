@@ -160,6 +160,24 @@ def mp4_ready_offset(head):
     return None
 
 
+def read_sidecar(video):
+    """The .json next to a video file (title, voice, ...), {} without one."""
+    try:
+        with open(os.path.splitext(video)[0] + ".json", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_sidecar(video, meta):
+    path = os.path.splitext(video)[0] + ".json"
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+
+
 class Expired(Exception):
     pass
 
@@ -765,11 +783,15 @@ class Grabber:
             if not os.path.lexists(dest):
                 os.symlink(job.part, dest)
             base = os.path.splitext(dest)[0]
-            meta = {k: job.meta[k] for k in ("title", "series", "season", "episode", "year", "description", "audio")
+            meta = {k: job.meta[k] for k in ("title", "series", "season", "episode", "year", "description", "audio", "voice", "embed")
                     if job.meta.get(k) not in (None, "")}
-            if meta and not os.path.exists(base + ".json"):
-                with open(base + ".json", "w", encoding="utf-8") as f:
-                    json.dump(meta, f, ensure_ascii=False, indent=2)
+            if job.page and not job.source:
+                meta["page"] = job.page          # a film: where its other voice-overs are
+            old = read_sidecar(dest)
+            if old:                              # written by hand or by an earlier download: only the voice is news
+                meta = dict(old, voice=meta["voice"]) if meta.get("voice") else None
+            if meta:
+                write_sidecar(dest, meta)
             for ext in (".jpg", ".png", ".webp"):
                 p = os.path.join(self.dir, job.key + ext)
                 if os.path.exists(p):
@@ -915,7 +937,9 @@ class Grabber:
             for s in pl.get("seasons", []):
                 for e in s["episodes"]:
                     if s["season"] == src["season"] and e["episode"] == src["episode"]:
-                        v = next((v for v in e["voices"] if v["title"] == src.get("voice")), None) or (e["voices"] or [None])[0]
+                        # only the voice asked for: a playlist that came without it must not bring another one
+                        want = src.get("voice")
+                        v = next((v for v in e["voices"] if not want or v["title"] == want), None)
                         if v:
                             src["data"] = v["data"]
                             return playlist.mp4_url(src["embed"], v["data"], src["quality"], size, src.get("cookie"))
@@ -1064,6 +1088,9 @@ class Grabber:
             time.sleep(30)
             return
         self.queue_note = None
+        with self.lock:   # taken off the queue while the link was picked (another voice-over chosen, queue cleared)
+            if not any(x is q for x in self.queue):
+                return
         meta = {"series": q["series"], "season": q["season"], "episode": q["episode"],
                 "title": q.get("title") or "Episode %d" % q["episode"], "description": q.get("description"), "voice": q.get("voice")}
         src = {k: q.get(k) for k in ("embed", "page", "data", "quality", "voice", "season", "episode", "cookie")}
