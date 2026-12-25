@@ -274,6 +274,16 @@ class SwitchVoice(unittest.TestCase):
         with self.assertRaises(ValueError):                             # the episode on the screen is not out in it
             self.S.set_voice(self.sub, "Voice A", "Show/Show.S01E03.mp4")
 
+    def test_unknown_voice_deletes_nothing(self):
+        pl = {"kind": "series", "seasons": self.sub["seasons"]}
+        with mock.patch.object(series.playlist, "fetch", return_value=pl):
+            with self.assertRaises(ValueError):                         # added again with a made-up voice
+                self.S.add("x", None, "Show", "Nobody", 1080)
+        self.assertEqual(self.sub["voice"], "Voice B")
+        self.sub["voice"] = "Nobody"                                    # and even if one got in
+        self.S._replace_files(self.sub, "Voice B")
+        self.assertTrue(all(os.path.exists(self.path(n)) for n in (1, 2, 3)))
+
     def test_queued_episodes_change_voice(self):
         self.S.prefetch(["Show/Show.S01E03.mp4"])
         os.remove(self.path(1))
