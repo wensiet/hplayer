@@ -279,6 +279,7 @@ class SwitchVoice(unittest.TestCase):
         with mock.patch.object(series.playlist, "fetch", return_value=pl):
             with self.assertRaises(ValueError):                         # added again with a made-up voice
                 self.S.add("x", None, "Show", "Nobody", 1080)
+            self.S.add("x", None, "Show", "", 1080)                     # no voice named: keeps the one it has
         self.assertEqual(self.sub["voice"], "Voice B")
         self.sub["voice"] = "Nobody"                                    # and even if one got in
         self.S._replace_files(self.sub, "Voice B")
