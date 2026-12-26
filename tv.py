@@ -88,6 +88,15 @@ def reachable(host, port, timeout=1.0):
         return False
 
 
+def cert_at(host, port, timeout=3):
+    """The sha256 of the TLS certificate the device at host:port shows (what is pinned on pairing)."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE   # self-signed: the caller compares the fingerprint
+    with socket.create_connection((host, port), timeout=timeout) as raw, ctx.wrap_socket(raw) as s:
+        return hashlib.sha256(s.getpeercert(binary_form=True) or b"").hexdigest()
+
+
 class WS:
     """Just enough of a WebSocket client (text frames, client masking) for both TVs."""
 
@@ -732,6 +741,25 @@ class Samsung(TV):
 # --------------------------------------------------------------------------- finding the TV
 
 KINDS = {c.kind: c for c in (LG, Samsung)}
+
+
+def paired_at(addr, ask=True):
+    """Is it the paired TV that has this address? Not the address alone: the router may have given the TV's old
+    one to a phone. So the device there has to show, now, the certificate pinned when the TV was paired.
+    Anything unclear is a no. ask=False: by the address only, for what is merely shown."""
+    conf = load_conf()
+    if not (conf.get("key") and conf.get("cert_sha256") and conf.get("kind") in KINDS) or addr != conf.get("ip"):
+        return False
+    if not ask:
+        return True
+    try:
+        same = cert_at(addr, KINDS[conf["kind"]].port) == conf["cert_sha256"]
+    except OSError as e:
+        print("hplayer: %s has the TV's address but does not answer like it (%s)" % (addr, e))
+        return False
+    if not same:
+        print("hplayer: %s has the TV's address but not its certificate. If the TV was reset, pair it again" % addr)
+    return same
 
 
 def discover(timeout=3.0):

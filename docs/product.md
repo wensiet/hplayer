@@ -14,7 +14,7 @@ AirPlay and mirroring work in real time: on Wi-Fi the video stutters and breaks 
 2. **Watch with the remote, not the laptop.** Everything you need while watching is done with the TV remote. The Mac is for setup and for adding to the library.
 3. **Watch right away.** A video being downloaded appears in the library as soon as the first megabytes arrive, and plays while the rest downloads. A series episode does not have to be downloaded in advance.
 4. **Do not touch the user's files.** Problem MP4s (a huge `moov`, 11 audio tracks) are fixed on the fly in the served stream, not on disk.
-5. **Clean up after yourself, but only your own.** Auto-deletion only touches episodes downloaded by the extension: they can be downloaded again. Files the user put there are never deleted.
+5. **Clean up after yourself, but only your own.** Auto-deletion only touches episodes downloaded by the extension: they can be downloaded again. Files the user put there are never deleted by themselves: only when the user deletes them, on the Mac or on the TV, and from the TV they can be brought back for 3 days.
 
 ## What we deliberately do not do
 

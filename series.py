@@ -312,6 +312,11 @@ class Series:
                     return sub, i
         return None
 
+    def comes_back(self, item_id):
+        """Does playing this episode download it again once its file is gone?"""
+        hit = self.find(item_id)
+        return bool(hit) and self._episodes(hit[0])[hit[1]][3]["data"] is not None
+
     def remote_items(self, present_ids):
         """Library entries for episodes that are not on disk (or downloading) yet."""
         items = []

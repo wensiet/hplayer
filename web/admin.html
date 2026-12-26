@@ -214,6 +214,9 @@
   .pbar i { display: block; height: 100%; background: var(--acc); width: 0; transition: width .2s; border-radius: 2px; }
   .dl { display: flex; flex-direction: column; gap: 6px; }
   .dli { display: flex; gap: 8px; align-items: center; }
+  #bin { max-width: 720px; margin: 36px 0 24px; }
+  #bin h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
+  #bin .dli { margin-top: 8px; }
   .dli .nm { flex: 1; min-width: 0; }
   .dli .nm div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .dli .meta { color: var(--dim); font-size: 12px; }
@@ -394,7 +397,7 @@
         <input type="search" id="q" class="search" placeholder="Search">
       </div>
       <div class="lib-body">
-        <div class="scroll"><div id="lib"></div></div>
+        <div class="scroll"><div id="lib"></div><div id="bin" hidden></div></div>
         <aside class="dlcol">
           <div class="dlcol-h"><h3>Downloads</h3><span class="sub" id="grabsSum"></span></div>
           <div id="grabsBox"><div id="grabs"></div><div id="grabsQueue"></div></div>
@@ -525,8 +528,24 @@ async function loadDisk() {
   } catch { /* old server */ }
 }
 
+// deleted from the TV and not downloadable again: kept for a few days (the server's bin)
+async function loadBin() {
+  let list = [];
+  try { list = (await api("/api/trash")).items; } catch { /* old server */ }
+  $("bin").hidden = !list.length;
+  $("bin").innerHTML = `<h3>Recently deleted</h3><div class="sub">Deleted from the TV. Erased for good on the date shown, sooner when the disk is nearly full.</div>` +
+    list.map((b) => `<div class="dli"><div class="nm"><div>${esc(b.title)}</div><div class="meta">${size(b.size)} · until ${new Date(b.until * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div></div>
+      <button class="acc" data-restore="${esc(b.id)}">Restore</button></div>`).join("");
+}
+$("bin").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-restore]"); if (!b) return;
+  b.disabled = true;
+  try { await api("/api/trash/restore", { id: b.dataset.restore }); toast("Restored"); } catch (err) { toast("Not restored: " + err.message, true); }
+  await load();
+});
+
 async function load() {
-  loadDisk();
+  loadDisk(); loadBin();
   try { subs = (await api("/api/grabs")).series || []; } catch { subs = []; }
   items = (await api("/api/library")).items;
   for (const id of [...selected]) if (!items.some((i) => i.id === id)) selected.delete(id);
