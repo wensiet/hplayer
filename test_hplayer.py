@@ -1,4 +1,5 @@
 """python3 test_hplayer.py"""
+import http.client
 import io
 import json
 import os
@@ -43,6 +44,30 @@ class ClientOk(unittest.TestCase):
                              ("POST", "/api/library"), ("POST", "/media/a.mp4"),
                              ("POST", "/api/recs/refresh"), ("POST", "/api/recs/history")):
             self.assertFalse(server.client_ok(lan, method, path), path)
+
+    def test_only_the_paired_tv_deletes(self):
+        TV, PHONE = "192.168.0.20", "192.168.0.50"
+        conf = {"kind": "samsung", "ip": TV, "key": "k", "cert_sha256": "tv-cert"}
+        ask = lambda addr, path="/api/library/delete", method="POST": server.client_ok(addr, method, path)
+        with mock.patch.object(tv, "load_conf", return_value=conf), \
+             mock.patch.object(tv, "cert_at", return_value="tv-cert") as cert:
+            self.assertTrue(ask("127.0.0.1"))
+            self.assertFalse(ask(PHONE))
+            cert.assert_not_called()                                 # another address: no is no, nobody is asked
+            self.assertTrue(ask(TV))
+            cert.assert_called_once_with(TV, tv.Samsung.port)
+            self.assertFalse(ask(TV, method="GET"))
+            for method, path in (("POST", "/api/delete"), ("POST", "/api/series/remove"), ("GET", "/api/trash"),
+                                 ("POST", "/api/trash/restore"), ("POST", "/api/grab/cancel")):
+                self.assertFalse(ask(TV, path, method), path)        # the TV gets the narrow call only
+            cert.return_value = "phone-cert"                         # the router gave the TV's address to another device
+            self.assertFalse(ask(TV))
+            cert.side_effect = OSError("refused")                    # ... which has no such port at all
+            self.assertFalse(ask(TV))
+        with mock.patch.object(tv, "cert_at", return_value=None):
+            for bad in ({}, dict(conf, key=None), dict(conf, cert_sha256=None), dict(conf, kind="other")):
+                with mock.patch.object(tv, "load_conf", return_value=bad):
+                    self.assertFalse(ask(TV), bad)                   # not paired: nobody
 
 
 class Views(unittest.TestCase):
@@ -316,7 +341,7 @@ class NewEpisodes(unittest.TestCase):
         self.assertEqual(self.S.new_ids({}), {})                 # a series nobody has started is not news
         self.site_has(self.seasons(1, 2, 3))                     # read again: still the same news
         self.assertEqual(list(self.S.new_ids(self.seen)), [self.E % 3])
-        self.S.started(self.E % 3)
+        self.S.drop_new(self.E % 3)
         self.assertEqual(self.S.new_ids(self.seen), {})
 
     def test_survives_a_restart_and_expires(self):
@@ -599,6 +624,195 @@ class AddFromSearch(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.find_add_async("gone", "Voice", {})
         th.assert_not_called()
+
+
+class Deleting(unittest.TestCase):
+    """From the TV: what downloads again by itself is erased, anything else waits in the bin. In a temporary folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.inputs = os.path.join(d, "in")
+        self.grabs = grab.Grabber(os.path.join(d, "grabs"), self.inputs)
+        self.series = series.Series(os.path.join(d, "s.json"), self.inputs, self.grabs)
+        self.recs = mock.Mock()
+        self.free = 500 * 1024 ** 3
+        usage = lambda _p: mock.Mock(free=self.free, total=10 ** 12)
+        for p in (mock.patch.multiple(server, INPUTS=self.inputs, GRABS=self.grabs, SERIES=self.series, RECS=self.recs,
+                                      PROGRESS_FILE=os.path.join(d, "progress.json")),
+                  mock.patch.object(server.shutil, "disk_usage", side_effect=usage)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.series.subs = [dict(SeriesVoice().sub("Voice A"), id="1", embed="x", quality=1080)]   # Show: E01, E02
+        for f in ("Film.mp4", "Film.jpg", "Film.srt", "Film [2].mp4", "Other.mp4", "Show/Show.S01E01.mp4", "Show/folder.jpg",
+                  "Show/S09E09.mp4", "Show 2/a.S01E01.mp4", "Show 2/a.S01E02.mp4", "Show 2/folder.jpg"):
+            self.put(f)
+        for f, meta in (("Film", {"title": "Film", "year": 2010}), ("Film [2]", {"title": "Film", "year": 2010}),
+                        ("Show/Show.S01E01", {"series": "Show", "season": 1, "episode": 1})):
+            grab.write_sidecar(os.path.join(self.inputs, f + ".mp4"), meta)
+
+    def put(self, rel):
+        path = os.path.join(self.inputs, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(rel.encode())
+
+    def files(self):
+        return {os.path.relpath(os.path.join(d, f), self.inputs) for d, _s, fs in os.walk(self.inputs) for f in fs
+                if ".trash" not in d}
+
+    def library(self):
+        return {i["id"]: bool((i["download"] or {}).get("remote")) for i in server.library_items()}
+
+    def test_a_film_goes_with_its_voice_overs_and_can_be_restored(self):
+        before = self.files()
+        server.save_progress("Film.mp4", 5990, 6000)
+        self.assertTrue(server.delete_from_library("Film [2].mp4")["restorable"])
+        self.assertEqual(before - self.files(), {"Film.mp4", "Film.jpg", "Film.json", "Film.srt", "Film [2].mp4", "Film [2].json"})
+        self.assertNotIn("Film.mp4", self.library())
+        self.assertEqual(self.recs.remember.call_args[0][0][0]["title"], "Film")   # still known as watched
+        entry, = server.bin_list()
+        self.assertEqual((entry["title"], entry["files"]), ("Film", 6))
+        self.put("Film.mp4")                                     # the same film was put there again
+        with self.assertRaises(FileExistsError):
+            server.restore_from_bin(entry["id"])
+        os.remove(os.path.join(self.inputs, "Film.mp4"))
+        server.restore_from_bin(entry["id"])
+        self.assertEqual(self.files(), before)
+        with open(os.path.join(self.inputs, "Film.mp4"), "rb") as f:
+            self.assertEqual(f.read(), b"Film.mp4")
+        self.assertEqual(server.load_progress()["Film.mp4"]["position"], 5990)
+        self.assertEqual(server.bin_list(), [])
+        with self.assertRaises(FileNotFoundError):
+            server.restore_from_bin(entry["id"])
+
+    def test_the_bin_is_emptied_after_three_days_or_when_the_disk_is_full(self):
+        server.save_progress("Film.mp4", 5990, 6000)
+        server.delete_from_library("Film.mp4")
+        server.purge_bin()
+        self.assertEqual(len(server.bin_list()), 1)
+        with mock.patch.object(server.time, "time", return_value=server.time.time() + 3.1 * 86400):
+            server.purge_bin()
+        self.assertEqual(server.bin_list(), [])
+        self.assertEqual(server.load_progress(), {})             # forgotten only now
+        self.free = 10 * 1024 ** 3
+        self.assertFalse(server.delete_from_library("Other.mp4")["restorable"])
+        self.assertEqual(server.bin_list(), [])
+
+    def test_a_new_episode_deleted_unwatched_is_not_downloaded_ahead_again(self):
+        self.put("Show/Show.S01E02.mp4")                         # downloaded ahead: episode 1 is watched
+        server.save_progress("Show/Show.S01E01.mp4", 100, 100)
+        self.series.subs[0]["new"] = {"Show/Show.S01E02.mp4": server.time.time()}
+        server.delete_from_library("Show/Show.S01E02.mp4")
+        self.series.prefetch_new(server.load_progress())
+        self.assertEqual(self.grabs.queue, [])
+        self.assertEqual(self.series.new_ids(server.load_progress()), {})
+
+    def test_an_episode_that_downloads_again_is_erased_and_stays_watched(self):
+        server.save_progress("Show/Show.S01E01.mp4", 5990, 6000)
+        self.assertFalse(server.delete_from_library("Show/Show.S01E01.mp4")["restorable"])
+        self.assertEqual(server.bin_list(), [])
+        self.assertTrue(self.library()["Show/Show.S01E01.mp4"])  # listed as not downloaded
+        self.assertTrue(series.is_watched(server.load_progress()["Show/Show.S01E01.mp4"]))
+        self.assertIn("Show/folder.jpg", self.files())
+        self.assertEqual(len(self.series.subs), 1)
+
+    def test_an_episode_the_user_put_there_goes_to_the_bin(self):
+        self.assertTrue(server.delete_from_library("Show/S09E09.mp4")["restorable"])
+        self.assertTrue(server.delete_from_library("Show 2/a.S01E01.mp4")["restorable"])
+        self.assertIn("Show 2/a.S01E02.mp4", self.files())
+
+    def test_an_episode_its_voice_over_no_longer_has_goes_to_the_bin(self):
+        self.series.subs[0]["voice"] = "Gone"                    # listed, but playing it cannot download it again
+        self.assertTrue(server.delete_from_library("Show/Show.S01E01.mp4")["restorable"])
+
+    def test_a_whole_series(self):
+        for i in ("Show/Show.S01E01.mp4", "Show/Show.S01E02.mp4", "Show/S09E09.mp4", "Show 2/a.S01E01.mp4"):
+            server.save_progress(i, 5990, 6000)
+        self.series.prefetch(["Show/Show.S01E02.mp4"])
+        self.assertTrue(server.delete_from_library(show="Show")["restorable"])
+        self.assertEqual((self.series.subs, self.grabs.queue), ([], []))
+        self.assertEqual({f for f in self.files() if f.startswith("Show/")}, set())
+        self.assertFalse(os.path.exists(os.path.join(self.inputs, "Show")))
+        self.assertTrue({"Show 2/a.S01E01.mp4", "Show 2/a.S01E02.mp4", "Show 2/folder.jpg", "Film.mp4"} <= self.files())
+        # the user's own file waits in the bin with its place; the downloaded one is erased, the rest forgotten
+        self.assertEqual(set(server.load_progress()), {"Show/S09E09.mp4", "Show 2/a.S01E01.mp4"})
+        entry, = server.bin_list()
+        server.restore_from_bin(entry["id"])
+        self.assertEqual({f for f in self.files() if f.startswith("Show/")}, {"Show/S09E09.mp4", "Show/folder.jpg"})
+
+    def test_a_series_with_nothing_on_disk_is_removed_too(self):
+        for f in ("Show/Show.S01E01.mp4", "Show/Show.S01E01.json", "Show/S09E09.mp4"):
+            os.remove(os.path.join(self.inputs, f))
+        self.assertFalse(server.delete_from_library(show="Show")["restorable"])
+        self.assertEqual(self.series.subs, [])
+        self.assertFalse(os.path.exists(os.path.join(self.inputs, "Show")))
+
+    def test_a_running_download_is_cancelled(self):
+        job = grab.Job(self.grabs, {"key": "k", "url": "u", "name": "New.mp4", "total": 100, "status": "downloading",
+                                    "meta": {"title": "New"}})
+        self.grabs.jobs["k"] = job
+        self.assertIn("New.mp4", self.library())                 # its start is not in yet
+        self.assertFalse(server.delete_from_library("New.mp4")["restorable"])
+        self.assertEqual(self.grabs.jobs, {})
+        job = self.grabs.jobs["k"] = grab.Job(self.grabs, dict(job.state(), status="downloading"))
+        os.makedirs(self.grabs.dir, exist_ok=True)
+        open(job.part, "wb").close()
+        self.grabs.link(job)                                     # half in, can be played already
+        self.assertFalse(server.delete_from_library("New.mp4")["restorable"])
+        self.assertFalse(os.path.exists(job.part) or os.path.lexists(job.dest))
+        self.assertEqual((self.grabs.jobs, server.bin_list()), ({}, []))
+
+    def test_only_what_the_library_lists(self):
+        before = self.files()
+        for bad in ("", "nope.mp4", "../s.json", "folder.jpg", "Show/folder.jpg", "Show", "Film.json", "Show/Show.S01E02.mp4"):
+            with self.assertRaises(ValueError, msg=bad):
+                server.delete_from_library(bad)
+        for bad in ("Sho", "..", "", None):
+            with self.assertRaises(ValueError, msg=bad):
+                server.delete_from_library(show=bad)
+        self.assertEqual(self.files(), before)
+
+    def test_over_http(self):
+        httpd = server.Server(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def call(method, path, body=None, **headers):
+            c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+            c.request(method, path, json.dumps(body) if body is not None else None, headers)
+            r = c.getresponse()
+            text = r.read()
+            c.close()
+            return r.status, text
+
+        lib = json.loads(call("GET", "/api/library")[1])
+        self.assertEqual(lib["delete"], {"free": self.free, "low": False, "keep_days": 3})
+        again = {i["id"]: i.get("again") for i in lib["items"]}
+        self.assertEqual((again["Show/Show.S01E01.mp4"], again["Film.mp4"]), (True, False))
+        with mock.patch.object(server, "client_ok", side_effect=lambda a, m, p: m == "GET"), \
+             mock.patch.object(server, "may_delete", return_value=False):
+            self.assertNotIn("delete", json.loads(call("GET", "/api/library")[1]))      # a phone sees no button
+            self.assertEqual(call("POST", "/api/library/delete", {"id": "Film.mp4"})[0], 403)
+        self.assertEqual(call("POST", "/api/library/delete", {"id": "Film.mp4"}, Origin="http://evil.example")[0], 403)
+        self.assertEqual(call("POST", "/api/library/delete", {"id": "../s.json"})[0], 400)
+        self.assertEqual(call("POST", "/api/library/delete", {})[0], 400)
+        self.assertIn("Film.mp4", self.files())
+        self.assertEqual(call("POST", "/api/library/delete", {"id": "Film.mp4"})[0], 200)
+        self.assertNotIn("Film.mp4", self.files())
+        entry, = json.loads(call("GET", "/api/trash")[1])["items"]
+        self.assertEqual(call("GET", "/media/.trash/%s/files/Film.mp4" % entry["id"])[0], 404)   # deleted is not served
+        self.assertEqual(call("POST", "/api/trash/restore", {"id": entry["id"]})[0], 200)
+        self.assertIn("Film.mp4", self.files())
+        self.assertEqual(call("POST", "/api/trash/restore", {"id": "../../x"})[0], 404)
+        server.save_progress("Show/Show.S01E01.mp4", 5990, 6000)
+        server.save_progress("Other.mp4", 5990, 6000)
+        for i in ("Show/Show.S01E01.mp4", "Other.mp4"):          # on the Mac: no bin, as before
+            self.assertEqual(call("POST", "/api/delete", {"id": i})[0], 200)
+        self.assertEqual(set(server.load_progress()), {"Show/Show.S01E01.mp4"})   # an episode that comes back stays watched
+        self.assertEqual(server.bin_list(), [])
 
 
 if __name__ == "__main__":

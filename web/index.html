@@ -196,6 +196,13 @@
   .fi:focus .now, .fi.focus .now { color: #0068c9; }
   .findbox .note { font-size: 18px; color: rgba(255,255,255,.55); line-height: 1.4; margin-top: 14px; }
   .fi .s { font-size: 17px; color: rgba(255,255,255,.55); margin-top: 4px; }
+  /* deleting, in the same panel: the size at the right end of a row; the question, what happens, two buttons */
+  .fi .z { margin-left: auto; padding-left: 24px; font-size: 21px; white-space: nowrap; }
+  .fi.all { margin-top: 24px; }
+  .findbox .msg.p { margin-top: 16px; }
+  .findbox .msg.warn { color: #ffd60a; }
+  .findbox .ask { margin: 34px 0 0 4px; }
+  .free { margin-top: 26px; }
 
   /* search: the field and our own keyboard on one glass panel (the remote has no microphone, and the TV's
      keyboard does not reliably open for a page) */
@@ -400,6 +407,7 @@
     xhr("GET", "/api/library", null, function (err, data) {
       if (err) { toast("Server unavailable (" + err + ")"); if (cb) cb(); return; }
       items = data.items; byId = {}; showInfo = data.shows || {};
+      canDel = data["delete"] || null;
       for (var i = 0; i < items.length; i++) byId[items[i].id] = items[i];
       // the playing item may be the placeholder of an episode that was not downloaded yet (no track list):
       // take the fresh one, so the green button sees the audio tracks the file really has
@@ -737,6 +745,7 @@
     later: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>'),
     laterOn: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>', true),
     voice: svg('<path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/>'),
+    trash: svg('<path d="M4 6.5h16M9.5 6.5V4h5v2.5M6.3 6.5l1 14h9.4l1-14M10.3 10.8v5.6M13.7 10.8v5.6"/>'),
     seen: svg('<path d="M21 11.1V12a9 9 0 1 1-5.3-8.2"/><path d="M21 4.5L12 13.5l-2.8-2.8"/>'),
     down: svg('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4v7a2.3 2.3 0 0 1-2.3 2H17"/>')
   };
@@ -1136,6 +1145,8 @@
       }
     }
     if (mine && (g.order.length || g.movies.length)) html += LINE_END;
+    if (mine && canDel && (g.order.length || g.movies.length))
+      html += '<div class="free"><div class="btn sm f" tabindex="0" data-free="1">' + ICON.trash + "Free up space</div></div>";
     var sc = $("homeScroll"), top = sc.scrollTop;
     var sig = html + (heroN ? "\n|" + recItems.slice(0, heroN).map(function (r) { return r.key + r.why; }).join("|") : "");
     if (sig === homeSig) {                   // nothing changed: keep the DOM, the remote focus and the scroll
@@ -1182,7 +1193,8 @@
       (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + (nextText(currentShow) ? " · " + nextText(currentShow) : "") + " · Back — to the list</div>" +
       (showInfo[currentShow] && showInfo[currentShow].note ? '<div class="show-sub warn">⚠ Can\'t check for new episodes: ' + esc(showInfo[currentShow].note) + "</div>" : "") +
       '<div class="show-acts">' + (voice ? '<div class="btn sm f" tabindex="0" data-voice="1">' + ICON.voice + "Voice-over · " + esc(voice) + "</div>" : "") +
-      '<div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
+      '<div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div>" +
+      (canDel ? '<div class="btn sm f" tabindex="0" data-del="1">' + ICON.trash + "Delete…</div>" : "") + "</div></div>";
     if (keys.length > 1) {
       html += '<div class="sbar"><div class="sline line">';
       for (i = 0; i < keys.length; i++) {
@@ -1198,7 +1210,7 @@
       if (showSig.html === html) return;
       var ae = document.activeElement, sc = $("showScroll"), top = sc.scrollTop, line = sc.querySelector(".sline"),
         left = line ? line.scrollLeft : 0, attr = null;
-      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow", "data-voice"]; a < names.length; a++)
+      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow", "data-voice", "data-del"]; a < names.length; a++)
         if (ae.getAttribute && ae.getAttribute(names[a]) != null) attr = [names[a], ae.getAttribute(names[a])];
       sc.innerHTML = html;
       showSig = { show: currentShow, html: html };
@@ -1317,7 +1329,7 @@
     if (view === "home" && el.getAttribute("data-rec")) recSig(recByKey(el.getAttribute("data-rec")), "shown");
     lastFocus[key + ":row"] = el.getAttribute("data-row") || "";
     lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") ||
-      (el.getAttribute("data-hero") ? "hero" : "");
+      (el.getAttribute("data-hero") ? "hero" : el.getAttribute("data-free") ? "free" : "");
   }
   function restoreFocus(key) {
     var all = focusables(), want = lastFocus[key], n = all.length;
@@ -1325,8 +1337,9 @@
     for (var k = 0; want && k < 2 * n; k++) {
       var i = k % n;
       if (k < n && (all[i].getAttribute("data-row") || "") !== (lastFocus[key + ":row"] || "")) continue;
-      if ((all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
-          all[i].getAttribute("data-rec") === want || (want === "hero" && all[i].getAttribute("data-hero")))) {
+      if (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
+          all[i].getAttribute("data-rec") === want || (want === "hero" && all[i].getAttribute("data-hero")) ||
+          (want === "free" && all[i].getAttribute("data-free"))) {
         if (all[i] !== document.activeElement) focusEl(all[i]);   // already there: do not scroll
         return true;
       }
@@ -1368,6 +1381,9 @@
   }
   function activate(el) {
     if (!el) return;
+    if (delOn) return delKey(el);
+    if (el.getAttribute("data-free")) return delOpen(null);
+    if (el.getAttribute("data-del")) return delOpen(currentShow);
     if (el.getAttribute("data-reload")) return load(route);
     var tb = el.getAttribute("data-tab");
     if (tb) return go(tb === "foryou" ? "#foryou" : "#");
@@ -1534,9 +1550,10 @@
   }
   function voiceMsg(msg) { voiceShow("Voice-over", '<div class="msg">' + esc(msg) + "</div>"); }
   function voiceClose() {
-    voiceOn = null;
+    var b = view === "show" ? $("showScroll").querySelector(delOn ? "[data-del]" : "[data-voice]") :
+      view === "home" && $("homeScroll").querySelector("[data-free]");
+    voiceOn = delOn = null;
     $("voiceBox").className = "findbox vbox";
-    var b = view === "show" && $("showScroll").querySelector("[data-voice]");
     if (b) focusEl(b);
     else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
@@ -1607,7 +1624,127 @@
   }
   $("chipVoice").addEventListener("click", function (e) { e.stopPropagation(); if (playing) voiceOpen({ id: playing.id }); });
 
+  // ---------------------------------------------------------------- deleting, in the same panel (voiceOn === delOn)
+  // Home: what is on the Mac's disk, the largest first. A series page: its episodes, then the whole series. OK on one
+  // asks first, with the focus on Cancel. Who may delete is the server's decision (canDel: null, no buttons at all).
+  var canDel = null, delOn = null, delRows = [], delAt = 0;   // delOn: {show, home, at: the row, row: what is asked about}
+  function gb(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : Math.round(n / 1048576) + " MB"; }
+  function plural(n, what) { return n + " " + what + (n === 1 ? "" : "s"); }
+  function sizeOf(its) { for (var i = 0, n = 0; i < its.length; i++) n += its[i].size || 0; return n; }
+  function delState(it) {
+    var p = it.progress;
+    return it.download ? "downloading" : watched(it) ? "✓ watched" : p && p.position > 15 ? "stopped at " + fmt(p.position) : "not watched";
+  }
+  function delOpen(show) {
+    voiceOn = delOn = { show: show, home: !show, at: 0, row: null };
+    delList();
+  }
+  function delShow(head, html) { delAt = Date.now(); voiceShow(head, html); }
+  function delList() {
+    var g = groups(), i, j, its, html = "";
+    var here = function (list) { return list.filter(function (it) { return !(it.download && it.download.remote); }); };
+    delOn.row = null; delRows = [];
+    if (delOn.show) {
+      var eps = g.shows[delOn.show] || [];
+      its = here(eps);
+      for (i = 0; i < its.length; i++) delRows.push({ kind: "episode", id: its[i].id, its: [its[i]], sub: delState(its[i]),
+        name: [epLabel(its[i]), its[i].title].filter(Boolean).join(" · ") });
+      if (eps.length) delRows.push({ kind: "series", show: delOn.show, its: its, name: "The whole series",
+        added: eps.some(function (x) { return x.again || (x.download && x.download.remote); }), sub: "removes it from the library" });
+    } else {
+      for (i = 0; i < g.movies.length; i++) {
+        var m = g.movies[i];
+        its = m.film ? items.filter(function (x) { return x.film === m.film; }) : [m];
+        delRows.push({ kind: "film", id: m.id, its: its, name: m.title, sub: delState(m) + (its.length > 1 ? " · " + its.length + " voice-overs" : "") });
+      }
+      for (i = 0; i < g.order.length; i++) {
+        its = here(g.shows[g.order[i]]);
+        var n = 0;
+        for (j = 0; j < its.length; j++) if (watched(its[j])) n++;
+        if (its.length) delRows.push({ kind: "open", show: g.order[i], its: its, name: g.order[i], sub: plural(its.length, "episode") + " on the disk · " + n + " watched" });
+      }
+      delRows.sort(function (a, b) { return sizeOf(b.its) - sizeOf(a.its); });
+    }
+    for (i = 0; i < delRows.length; i++) html += '<div class="fi f' + (delRows[i].kind === "series" && i ? " all" : "") + '" tabindex="0" data-dl="' + (i + 1) + '"><div><div class="t">' +
+      esc(delRows[i].name) + '</div><div class="s">' + esc(delRows[i].sub) + '</div></div><div class="z">' + (sizeOf(delRows[i].its) ? gb(sizeOf(delRows[i].its)) : "") + "</div></div>";
+    delShow(delOn.show ? "Delete · " + delOn.show : "Free up space" + (canDel ? " · " + Math.round(canDel.free / 1073741824) + " GB free" : ""),
+      html || '<div class="msg">Nothing is on the disk.</div>');
+    var all = $("voiceList").querySelectorAll(".f");
+    if (all.length) focusEl(all[Math.min(delOn.at, all.length - 1)]);
+  }
+  // the question: what goes, how much, and whether it can come back
+  function delAsk(r) {
+    var own = r.its.filter(function (it) { return !it.again && !it.download; }), size = sizeOf(r.its), say = [], warn = "";
+    if (own.length) {
+      var many = own.length > 1 && r.kind === "series", it = many ? "they" : "it";   // a film is "it", however many files
+      warn = (own.length < r.its.length ? own.length + " of these files" : many ? "They" : "It") + " will not download again by " +
+        (many ? "themselves. " : "itself. ") + (!canDel || !canDel.keep_days ? "Erased right away, for good." :
+        canDel.low ? "The disk is nearly full, so " + it + " may be erased right away, for good." :
+        "For " + plural(canDel.keep_days, "day") + " " + it + " can be restored on the Mac, then " + it + (many ? " are" : " is") + " gone for good.");
+    }
+    if (r.kind === "series") {
+      say.push(r.its.length ? plural(r.its.length, "file") + ", " + gb(size) + "." : "None of its episodes is on the disk.");
+      say.push("The series leaves the library" + (r.added ? ": new episodes no longer appear, and where you stopped is forgotten." : "."));
+    } else {
+      say.push((r.its.length > 1 ? plural(r.its.length, "file") + " (all voice-overs), " : "") + (!size ? "Nothing of it is in yet." : gb(size) + (r.its[0].again && !r.its[0].download ? ", freed at once." : ".")));
+      if (r.its[0].download) say.push("It is still downloading: the download stops, and what is in is erased.");
+      if (r.its[0].again) say.push("The episode stays in the list as ☁ and downloads again when you play it." + (watched(r.its[0]) ? " It stays marked as watched." : ""));
+    }
+    delOn.row = r;
+    delShow("Delete", '<div class="lq">Delete ' + (r.kind === "series" ? "the series “" + esc(r.show) : "“" + esc(r.name)) + "”?</div>" +
+      say.map(function (s) { return '<div class="msg p">' + esc(s) + "</div>"; }).join("") + (warn ? '<div class="msg p warn">' + esc(warn) + "</div>" : "") +
+      '<div class="ask"><div class="btn sm f" tabindex="0" data-dno="1">Cancel</div></div>' +
+      '<div><div class="btn sm f" tabindex="0" style="margin-left:4px" data-dgo="1">' + ICON.trash + "Delete the " + r.kind + "</div></div>");
+    focusEl($("voiceList").querySelector("[data-dno]"));
+  }
+  function delGo() {
+    var on = delOn, r = on.row;
+    delShow("Delete", '<div class="msg">Deleting…</div>');
+    xhr("POST", "/api/library/delete", r.show ? { show: r.show } : { id: r.id }, function (err, data, text) {
+      if (err || !data) {
+        if (delOn === on && on.row === r) delShow("Delete", '<div class="msg">It was not deleted: ' + esc(errText(err, text)) + "</div>");
+        else toast("Not deleted: " + errText(err, text));
+        return;
+      }
+      toast("Deleted: " + (r.show || r.name) + (data.restorable ? ". It can be restored on the Mac" : ""));
+      load(function () {
+        var gone = on.show && !groups().shows[on.show];
+        if (delOn === on) {
+          if (gone && !on.home) voiceClose();
+          else { if (gone) { on.show = null; on.at = on.from; } delList(); }
+        }
+        if (view === "home") renderHome();
+        else if (view === "show") {
+          if (groups().shows[currentShow]) renderShow();
+          else { lastFocus["home:home"] = ""; location.replace("#"); }   // replaced: Back must not lead to a series that is gone
+        }
+      });
+    });
+  }
+  // OK or a click while the panel is open. A held OK (it repeats) or the click webOS makes of it must not walk
+  // through the list and the question: nothing counts for 0.8 s after a new step, and while the key stays down.
+  function delKey(el) {
+    if (!$("voiceList").contains(el)) return;
+    if (Date.now() - delAt < 800) { delAt = Date.now(); return; }
+    var r = delRows[+el.getAttribute("data-dl") - 1];
+    if (el.getAttribute("data-dno")) delBack();
+    else if (el.getAttribute("data-dgo")) delGo();
+    else if (r) {
+      delOn.at = +el.getAttribute("data-dl") - 1;
+      if (r.kind !== "open") return delAsk(r);
+      delOn.from = delOn.at; delOn.at = 0; delOn.show = r.show;
+      delList();
+    }
+  }
+  function delBack() {        // the question → the list → (from Home) the list of titles → closed
+    if (delOn.row) return delList();
+    if (!delOn.home || !delOn.show) return voiceClose();
+    delOn.show = null; delOn.at = delOn.from;
+    delList();
+  }
+
   function openPlayer(it, at) {
+    if (delOn) voiceClose();               // started from the Mac while the panel was open
     if (it.download && it.download.preparing) {
       toast("Still preparing: " + Math.round((it.download.have || 0) / 1048576) + " MB in. It can be watched once its beginning is here");
       if (view === "player") return;
@@ -1855,7 +1992,7 @@
     var k = e.keyCode, handled = true;
     if (k === K.OK && fsJustAsked()) { e.preventDefault(); return; }   // see goFullscreen
     if (voiceOn) {                          // the panel takes the keys: the film plays on behind it
-      if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC || k === K.RED) voiceClose();
+      if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC || k === K.RED) { if (delOn) delBack(); else voiceClose(); }
       else if (k === K.UP) move(0, -1);
       else if (k === K.DOWN) move(0, 1);
       else if (k === K.OK) { if ($("voiceList").contains(document.activeElement)) activate(document.activeElement); }

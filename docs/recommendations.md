@@ -134,7 +134,7 @@ The engine shortlists 120 candidates (same film quota and variety). The model se
 
 ## Deleting keeps the taste
 
-Deleting a video or a series in the admin page deletes its progress too, and with it the fact that it was watched: the engine forgot it and could even suggest it again. So before deleting, the server writes what was watched into the recommendations' kept list (`remember_watched`; stored apart from the imported history, because an import replaces that whole): a series with the number of episodes watched in the library (episodes partly watched count partly), a film if watched at least halfway. If the history already has the title, the bigger count wins. Retention (automatic deletion of watched episodes) is not affected: it deletes files but keeps progress.
+Deleting a film or a series, in the admin page or on the TV, deletes its progress too (an episode that downloads again keeps it), and with it the fact that it was watched: the engine forgot it and could even suggest it again. So before deleting, the server writes what was watched into the recommendations' kept list (`remember_watched`; stored apart from the imported history, because an import replaces that whole): a series with the number of episodes watched in the library (episodes partly watched count partly), a film if watched at least halfway. If the history already has the title, the bigger count wins. Retention (automatic deletion of watched episodes) is not affected: it deletes files but keeps progress.
 
 ## Load
 

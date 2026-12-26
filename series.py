@@ -290,8 +290,8 @@ class Series:
                 out.update({i: at for i, at in dict(sub["new"]).items() if now - at < NEW_DAYS * 86400})
         return out
 
-    def started(self, item_id):
-        """The viewer is watching it: not news any more, even if the file and its progress are deleted later."""
+    def drop_new(self, item_id):
+        """The viewer is watching it, or deleted it: not news any more, and not to be downloaded ahead again."""
         for sub in list(self.subs):
             if item_id in (sub.get("new") or {}):
                 with self.lock:
@@ -383,6 +383,11 @@ class Series:
                 if self._ep_id(sub, s, e) == item_id:
                     return sub, i
         return None
+
+    def comes_back(self, item_id):
+        """Does playing this episode download it again once its file is gone?"""
+        hit = self.find(item_id)
+        return bool(hit) and self._episodes(hit[0])[hit[1]][3]["data"] is not None
 
     def remote_items(self, present_ids):
         """Library entries for episodes that are not on disk (or downloading) yet."""

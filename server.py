@@ -634,6 +634,148 @@ def prune_empty_dirs(d):
         d = os.path.dirname(d)
 
 
+# --------------------------------------------------------------------------- deleting
+# An episode that downloads again when played is erased. A film, or a file the user put there, cannot be brought
+# back: deleted from the TV it is moved to inputs/.trash/<time>/files/<its path> first (same disk: instant).
+
+KEEP_DELETED_DAYS = float(os.environ.get("HPLAYER_KEEP_DELETED_DAYS", "3"))
+DELETE_LOCK = threading.RLock()
+
+
+def is_video(path):
+    return os.path.splitext(path)[1].lower() in VIDEO_EXT
+
+
+def item_files(full):
+    """The video and the files beside it that belong to it (.json, poster, subtitles)."""
+    base = os.path.splitext(full)[0]
+    side = [find_sidecar(base, (ext,)) for ext in (".json",) + POSTER_EXT + SUB_EXT]
+    return [f for f in [full] + side if f and os.path.lexists(f)]
+
+
+def take_off(files, entry=None):
+    """Erase files of the library, or move them into an entry of the bin."""
+    for f in files:
+        if entry:
+            dest = os.path.join(entry, "files", os.path.relpath(f, INPUTS))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            os.rename(f, dest)
+        else:
+            os.remove(f)
+    for d in {os.path.dirname(f) for f in files}:
+        prune_empty_dirs(d)
+
+
+def delete_from_library(item_id=None, show=None, by=""):
+    """What the TV may ask for: one episode, one film (all its voice-overs) or a whole series (its subscription
+    and downloads too). Only what the library lists, so a path to anything else is refused."""
+    with DELETE_LOCK:
+        items = library_items()
+        if show:
+            hit = [i for i in items if i["series"] == show]
+        else:
+            it = next((i for i in items if i["id"] == item_id), None)
+            hit = [i for i in items if i is it or (it.get("film") and i.get("film") == it["film"])] if it else []
+        here = [i for i in hit if not (i["download"] or {}).get("remote")]
+        if not (hit if show else here):
+            raise ValueError("it is not in the library any more")
+        remember_watched([i["id"] for i in hit])
+        again = {i["id"] for i in here if SERIES.comes_back(i["id"])}
+        path = lambda i: os.path.join(INPUTS, *i["id"].split("/"))
+        folders = {os.path.dirname(path(i)) for i in here}
+        sub = SERIES.by_name(show) if show else None
+        if sub:
+            folder = SERIES.remove(sub["id"])
+            GRABS.drop_series(folder)
+            folders.add(os.path.join(INPUTS, folder))
+        entry, kept = None, set()
+        for i in here:
+            for job in [j for j in list(GRABS.jobs.values())
+                        if j.name.replace(os.sep, "/") == i["id"] and j.status not in ("done", "cancelled")]:
+                GRABS.cancel(job.key)       # removes the link and the partial file
+            if i["download"] or i["id"] in again:
+                take_off(item_files(path(i)))
+                continue
+            if not entry:
+                entry = os.path.join(INPUTS, ".trash", str(time.time_ns() // 1000))
+                write_json(os.path.join(entry, "info.json"), {"title": show or i["title"] if show or not i["series"] else
+                                                              "%s · %s" % (i["series"], i["title"])})
+            take_off(item_files(path(i)), entry)
+            kept.add(i["id"])
+        for i in hit:
+            SERIES.drop_new(i["id"])        # deleted before it was started: must not download ahead again
+            if i["id"] not in kept and (show or i["id"] not in again):
+                clear_progress(i["id"])     # else it is forgotten when the bin is emptied, or stays "watched"
+        for d in folders if show else ():   # the series' poster, unless other videos are left there
+            if d != INPUTS and not any(is_video(f) for _d, _s, fs in os.walk(d) for f in fs):
+                take_off([f for f in (find_sidecar(os.path.join(d, "folder"), (e,)) for e in POSTER_EXT) if f], entry)
+                prune_empty_dirs(d)
+        print("hplayer: deleted%s: %s (%d MB%s)" % (" from " + by if by else "", show or hit[0]["id"],
+              sum(i["size"] for i in here) >> 20, ", %d file(s) kept in the bin" % len(kept) if kept else ""))
+        purge_bin()                         # nearly full: the space is needed now
+        return {"ok": True, "restorable": bool(entry) and os.path.isdir(entry)}
+
+
+def bin_entries():
+    """[(id, folder)], oldest first; the id is the time of the deletion in microseconds."""
+    root = os.path.join(INPUTS, ".trash")
+    try:
+        ids = [n for n in os.listdir(root) if re.fullmatch(r"[0-9]+", n)]
+    except OSError:
+        return []
+    return [(n, os.path.join(root, n)) for n in sorted(ids, key=int)]
+
+
+def bin_files(entry):
+    """[(file in the bin, where it was inside inputs/)]"""
+    root = os.path.join(entry, "files")
+    return [(os.path.join(d, f), os.path.relpath(os.path.join(d, f), root))
+            for d, _s, fs in os.walk(root) for f in fs if f != ".DS_Store"]
+
+
+def bin_list():
+    out = []
+    for eid, entry in bin_entries():
+        files, at = bin_files(entry), int(eid) / 1e6
+        out.append({"id": eid, "title": grab.read_sidecar(os.path.join(entry, "info.json")).get("title") or "?", "at": at,
+                    "until": at + KEEP_DELETED_DAYS * 86400, "files": len(files),
+                    "size": sum(os.lstat(f).st_size for f, _rel in files)})
+    return out
+
+
+def restore_from_bin(eid):
+    with DELETE_LOCK:
+        entry = dict(bin_entries()).get(eid)
+        if not entry:
+            raise FileNotFoundError("it is not in the bin any more")
+        files = [(f, os.path.join(INPUTS, rel)) for f, rel in bin_files(entry)]
+        taken = next((dest for _f, dest in files if is_video(dest) and os.path.lexists(dest)), None)
+        if taken:
+            raise FileExistsError("already in the library: %s" % os.path.relpath(taken, INPUTS))
+        for f, dest in files:
+            if not os.path.lexists(dest):   # a poster that is there now stays
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                os.rename(f, dest)
+        shutil.rmtree(entry)
+
+
+def purge_bin():
+    """Erase what was deleted KEEP_DELETED_DAYS ago; with the disk nearly full the oldest go now."""
+    with DELETE_LOCK:
+        free = shutil.disk_usage(INPUTS).free
+        for eid, entry in bin_entries():
+            if time.time() - int(eid) / 1e6 < KEEP_DELETED_DAYS * 86400 and free >= series.MIN_FREE_GB * 1024 ** 3:
+                break                       # the ones after it are newer
+            files = bin_files(entry)
+            size = sum(os.lstat(f).st_size for f, _rel in files)
+            shutil.rmtree(entry, ignore_errors=True)
+            free += size
+            for rel in (rel.replace(os.sep, "/") for _f, rel in files if is_video(rel)):
+                if not os.path.lexists(os.path.join(INPUTS, rel)) and not SERIES.find(rel):   # not put there again
+                    clear_progress(rel)
+            print("hplayer: bin: erased for good: %s (%d MB)" % (", ".join(rel for _f, rel in files if is_video(rel)), size >> 20))
+
+
 def list_downloads():
     """Videos in ~/Downloads, finished or still downloading."""
     out = []
@@ -751,16 +893,25 @@ TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/w
            "/api/recs/later",                     # "Later" on the title page
            "/api/voice",                          # switch to one of them, by its name
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
+PAIRED_POST = ("/api/library/delete",)            # only the TV paired with this Mac, not the rest of the network
 
 
 def client_ok(addr, method, path):
     """No login, so the client address is the boundary: loopback manages the server, the LAN only
-    watches. Without this any device at home could delete files or make us fetch arbitrary URLs."""
+    watches. Without this any device at home could delete files or make us fetch arbitrary URLs.
+    One thing between the two: the paired TV, which proves it is that TV, may delete from the library."""
     if ipaddress.ip_address(addr).is_loopback:
         return True
     if method == "POST":
-        return path in TV_POST
+        return path in TV_POST or (path in PAIRED_POST and may_delete(addr))
     return path in TV_GET or path.startswith(TV_GET_PREFIX)
+
+
+def may_delete(addr, ask=True):
+    """This Mac and the paired TV. ask=False: by the address only, good enough to show the buttons."""
+    import tv
+    return ipaddress.ip_address(addr).is_loopback or tv.paired_at(addr, ask)
+
 
 def tv_open(path):
     """Open this server's TV page on the TV (tv.py: LG or Samsung): in our app when it is installed
@@ -1359,7 +1510,7 @@ class Handler(BaseHTTPRequestHandler):
         """Map a URL path segment to a file inside INPUTS (no traversal)."""
         rel = unquote(rel)
         full = os.path.normpath(os.path.join(INPUTS, rel))
-        if not full.startswith(INPUTS + os.sep):
+        if not full.startswith(INPUTS + os.sep) or "/." in full[len(INPUTS):]:   # hidden: the library skips it, the bin
             return None
         real = os.path.realpath(full)
         # a link in inputs/ may point at a download in progress, nothing else outside inputs/
@@ -1450,8 +1601,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/library":
                 progress = load_progress()
                 new = SERIES.new_ids(progress)
-                items = [dict(i, progress=progress.get(i["id"]), new=new.get(i["id"])) for i in library_items()]
-                return self._json({"items": items, "shows": SERIES.shows()})
+                out = {"items": [dict(i, progress=progress.get(i["id"]), new=new.get(i["id"])) for i in library_items()],
+                       "shows": SERIES.shows()}
+                if may_delete(self.client_address[0], ask=False):   # the TV page shows its delete buttons by this
+                    free = shutil.disk_usage(INPUTS).free
+                    out["delete"] = {"free": free, "low": free < series.MIN_FREE_GB * 1024 ** 3, "keep_days": KEEP_DELETED_DAYS}
+                    for i in out["items"]:
+                        if not (i["download"] or {}).get("remote"):
+                            i["again"] = SERIES.comes_back(i["id"])
+                return self._json(out)
+            if path == "/api/trash":
+                return self._json({"items": bin_list()})
             if path.startswith("/media/"):
                 rel = path[len("/media/"):]
                 full = self._resolve(rel)
@@ -1535,7 +1695,7 @@ class Handler(BaseHTTPRequestHandler):
         if (not self._host_ok(self.headers.get("Host")) or not self._origin_ok()
                 or not client_ok(self.client_address[0], "POST", path)):
             self.close_connection = True   # the body was not read
-            return self._err(403)
+            return self._err(403, "only the TV paired with the Mac may delete (./hplayer tv pair)" if path in PAIRED_POST else "")
         try:
             if path == "/api/upload":
                 return self._upload(qs)
@@ -1552,7 +1712,7 @@ class Handler(BaseHTTPRequestHandler):
                     save_progress(item_id, data.get("position", 0), data.get("duration", 0))
                     SERIES.prefetch_next(item_id)
                     if float(data.get("position") or 0) > 15:   # as for "Continue": opened by mistake is not started
-                        SERIES.started(item_id)
+                        SERIES.drop_new(item_id)
                 return self._json({"ok": True})
             if path == "/api/meta":
                 full = self._resolve(str(data["id"]))
@@ -1577,17 +1737,24 @@ class Handler(BaseHTTPRequestHandler):
                 job = GRABS.job_for(os.path.realpath(full))
                 if job:
                     GRABS.cancel(job.key)   # removes the link and the partial file
-                base = os.path.splitext(full)[0]
-                removed = [full] if os.path.lexists(full) else []
-                for ext in (".json",) + POSTER_EXT + SUB_EXT:
-                    side = find_sidecar(base, (ext,))
-                    if side:
-                        removed.append(side)
-                for f in removed:
-                    os.remove(f)
-                clear_progress(str(data["id"]))
+                removed = item_files(full)
+                take_off(removed)
+                SERIES.drop_new(str(data["id"]))
+                if not SERIES.comes_back(str(data["id"])):   # an episode that comes back stays watched, as after the auto-cleanup
+                    clear_progress(str(data["id"]))
                 prune_empty_dirs(os.path.dirname(full))
                 return self._json({"ok": True, "removed": [os.path.relpath(f, INPUTS) for f in removed]})
+            if path == "/api/library/delete":     # {id} (a film: with all its voice-overs) or {show}
+                return self._json(delete_from_library(str(data.get("id") or ""), str(data.get("show") or ""),
+                                                      self.client_address[0]))
+            if path == "/api/trash/restore":
+                try:
+                    restore_from_bin(str(data["id"]))
+                except FileNotFoundError as e:
+                    return self._err(404, str(e))
+                except FileExistsError as e:
+                    return self._err(409, str(e))
+                return self._json({"ok": True})
             if path == "/api/remote/cmd":
                 cmd = str(data.get("cmd"))
                 if cmd not in ("play", "pause", "resume", "toggle", "stop", "seek", "seekto", "audio", "next", "prev"):
@@ -1969,6 +2136,10 @@ def retention_loop():
                     devmode_at = time.time()
             except Exception as e:
                 print("hplayer: Developer Mode extension failed:", e)
+        try:
+            purge_bin()              # before the episodes: this the viewer has deleted already
+        except Exception as e:
+            print("hplayer: emptying the bin failed:", e)
         try:
             SERIES.cleanup(load_progress(), retention_protect())
         except Exception as e:   # never let it kill the server
