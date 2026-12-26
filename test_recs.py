@@ -394,6 +394,22 @@ class RecsTest(unittest.TestCase):
         out = recs.Recs(self.dir).compute(self.items, self.progress, api=FakeTMDB(), chat_fn=broken)
         self.assertEqual(out[0]["title"], "Сериал Гамма")                   # the engine's own row
 
+    def test_next_air(self):
+        ep = lambda se, n, d: {"season_number": se, "episode_number": n, "air_date": d}
+        class Api(FakeTMDB):
+            def get(self, path, **params):
+                if path == "/tv/9014" and params.get("append_to_response"):
+                    assert params["append_to_response"] == "season/1,season/2"
+                    return {"status": "Returning Series",
+                            "season/1": {"episodes": [ep(1, 1, "2026-12-25"), ep(1, 2, "2026-12-25"), ep(1, 3, "2027-01-03")]},
+                            "season/2": {"episodes": [ep(2, 1, None)]}}
+                return FakeTMDB.get(self, path, **params)
+        R = recs.Recs(tempfile.mkdtemp())
+        got = R.next_air("Сериал Альфа", (1, 2), api=Api())
+        self.assertEqual(got, {"season": 1, "episode": 3, "date": "2027-01-03", "ended": False})
+        self.assertIsNone(R.next_air("Сериал Альфа", (1, 3), api=Api())["date"])     # season 2: no date yet
+        self.assertIsNone(R.next_air("Нет такого", (1, 1), api=Api()))
+
     def test_remember_deleted(self):
         r = recs.Recs(self.dir)
         r.remember([{"title": "Удалённый сериал", "year": 2020, "media": "tv", "episodes": 8, "at": NOW},

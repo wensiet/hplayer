@@ -10,6 +10,7 @@ of the file is in. Ahead of that only the episode after the one being watched is
 whatever the admin page asks for (prefetch); the queue downloads them one at a time.
 """
 
+import datetime
 import json
 import os
 import re
@@ -35,6 +36,8 @@ def is_watched(p):
 
 
 REFETCH_EVERY = 6 * 3600   # playlists of series are re-read this often (new episodes, voices catching up)
+NEW_DAYS = 30              # an episode found by re-reading is news for this long, unless it is started before
+LATE_DAYS = 60             # aired longer ago and still not on the site: it will not come, or is numbered differently
 
 
 def keep_lost_voices(old, new):
@@ -252,14 +255,19 @@ class Series:
         except (OSError, ValueError) as e:
             self.note[sub["id"]] = "the playlist cannot be read (%s)" % str(e)[:60]
             return
-        before = len(self._episodes(sub))
+        now = time.time()
         with self.lock:
-            sub["seasons"], sub["fetched"] = keep_lost_voices(sub["seasons"], pl["seasons"]), time.time()
+            last = self._last(sub)
+            sub["seasons"], sub["fetched"] = keep_lost_voices(sub["seasons"], pl["seasons"]), now
+            # new = after the last one we had: a voice-over catching up on an old episode is not news
+            added = [self._ep_id(sub, s, e) for s, e, _t, v in self._episodes(sub)
+                     if last and (s, e) > last and v["data"] is not None]
+            sub["new"] = {i: at for i, at in (sub.get("new") or {}).items() if now - at < NEW_DAYS * 86400}
+            sub["new"].update({i: now for i in added})
             self._save()
         self.note.pop(sub["id"], None)
-        added = len(self._episodes(sub)) - before
-        if added > 0:
-            print("hplayer: series %s: %d new episode(s) in its voice" % (sub["name"], added))
+        if added:
+            print("hplayer: series %s: %d new episode(s) in its voice" % (sub["name"], len(added)))
 
     def refetch_stale(self, max_age=REFETCH_EVERY):
         """Re-read the playlists not read for max_age: new episodes, and episodes now out in the
@@ -267,6 +275,70 @@ class Series:
         for sub in list(self.subs):
             if time.time() - (sub.get("fetched") or 0) > max_age:
                 self._refetch(sub)
+
+    # -- new episodes
+    def _last(self, sub):
+        """(season, episode) of the last episode out in the chosen voice, None if there is none."""
+        return max(((s, e) for s, e, _t, v in self._episodes(sub) if v["data"] is not None), default=None)
+
+    def new_ids(self, progress):
+        """{id: when it was found} of the new episodes not started yet, of series the viewer has begun."""
+        now, out = time.time(), {}
+        for sub in list(self.subs):
+            prefix = grab.series_folder(sub["name"]) + "/"
+            if sub.get("new") and any(i.startswith(prefix) for i in progress):
+                out.update({i: at for i, at in dict(sub["new"]).items() if now - at < NEW_DAYS * 86400})
+        return out
+
+    def drop_new(self, item_id):
+        """The viewer is watching it, or deleted it: not news any more, and not to be downloaded ahead again."""
+        for sub in list(self.subs):
+            if item_id in (sub.get("new") or {}):
+                with self.lock:
+                    sub["new"].pop(item_id, None)
+                    self._save()
+
+    def prefetch_new(self, progress):
+        """Caught up with a series: its new episode downloads ahead (one, like while watching)."""
+        for sub in list(self.subs):
+            new = sub.get("new") or {}
+            ids = [self._ep_id(sub, s, e) for s, e, _t, _v in self._episodes(sub)] if new else []
+            for before, iid in zip(ids, ids[1:]):
+                if iid in new and iid not in progress and is_watched(progress.get(before) or {}):
+                    self.prefetch_next(before)
+
+    def update_next(self, lookup, max_age=86400):
+        """Ask when the episode after the last one airs. lookup(title, (season, episode)) -> {season, episode,
+        date, ended} or None (recs.Recs.next_air)."""
+        for sub in list(self.subs):
+            last, old = self._last(sub), sub.get("next") or {}
+            if not last or (old.get("after") == list(last) and time.time() - old.get("at", 0) < max_age):
+                continue
+            try:
+                got = lookup(sub["name"], last)
+            except (OSError, ValueError) as e:
+                print("hplayer: series %s: no air date: %s" % (sub["name"], e))
+                continue
+            with self.lock:
+                sub["next"] = dict(got or {}, after=list(last), at=time.time())
+                self._save()
+
+    def shows(self, today=None):
+        """{series: {next: {season, episode, date, aired} or None, ended, note}} for the TV: what to wait
+        for, and why nothing new may come."""
+        today, out = today or datetime.date.today(), {}
+        for sub in list(self.subs):
+            n, last = sub.get("next") or {}, self._last(sub)
+            nxt = None
+            if n.get("date") and last and n.get("after") == list(last):
+                try:
+                    late = (today - datetime.date.fromisoformat(n["date"])).days
+                except ValueError:
+                    late = LATE_DAYS + 1
+                if late <= LATE_DAYS:
+                    nxt = {"season": n["season"], "episode": n["episode"], "date": n["date"], "aired": late > 0}
+            out[sub["name"]] = {"next": nxt, "ended": bool(n.get("ended")), "note": self.note.get(sub["id"])}
+        return out
 
     def info(self):
         out = []
@@ -416,10 +488,10 @@ class Series:
         hit = self.find(item_id)
         if not hit:
             return
-        self._prefetched.add(item_id)
         sub, i = hit
         eps = self._episodes(sub)
-        if i + 1 < len(eps):
+        if i + 1 < len(eps):   # nothing after it yet: ask again, it may come out while this one plays
+            self._prefetched.add(item_id)
             s, e, _t, _v = eps[i + 1]
             self.prefetch([self._ep_id(sub, s, e)])
 

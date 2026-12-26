@@ -308,6 +308,111 @@ class SwitchVoice(unittest.TestCase):
         self.assertEqual([(q["episode"], q["voice"], q["data"]) for q in self.grabs.queue], [(1, "Voice A", "Voice A1")])
 
 
+class NewEpisodes(unittest.TestCase):
+    """What the site added after the last episode we had: announced, downloaded ahead, gone once started."""
+    E = "Show/Show.S01E%02d.mp4"
+
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        d = self.d.name
+        os.makedirs(os.path.join(d, "in"))
+        self.grabs = series.grab.Grabber(os.path.join(d, "grabs"), os.path.join(d, "in"))
+        self.S = series.Series(os.path.join(d, "s.json"), os.path.join(d, "in"), self.grabs)
+        self.sub = {"id": "1", "name": "Show", "voice": "A", "embed": "x", "quality": 1080, "seasons": self.seasons(1, 2)}
+        self.S.subs = [self.sub]
+        self.seen = {self.E % 1: {"position": 100, "duration": 100, "updated": 1},
+                     self.E % 2: {"position": 100, "duration": 100, "updated": 2}}
+
+    def seasons(self, *ns, voice="A"):
+        return [{"season": 1, "episodes": [{"episode": n, "title": "E%d" % n, "voices": [{"title": voice, "data": str(n)}]}
+                                           for n in ns]}]
+
+    def site_has(self, seasons):
+        with mock.patch.object(playlist, "fetch", return_value={"kind": "series", "seasons": seasons}):
+            self.S._refetch(self.sub)
+
+    def queued(self):
+        return [q["episode"] for q in self.grabs.queue]
+
+    def test_found_announced_and_gone_once_started(self):
+        self.site_has(self.seasons(1, 2, 3))
+        self.assertEqual(list(self.S.new_ids(self.seen)), [self.E % 3])
+        self.assertEqual(self.S.new_ids({}), {})                 # a series nobody has started is not news
+        self.site_has(self.seasons(1, 2, 3))                     # read again: still the same news
+        self.assertEqual(list(self.S.new_ids(self.seen)), [self.E % 3])
+        self.S.drop_new(self.E % 3)
+        self.assertEqual(self.S.new_ids(self.seen), {})
+
+    def test_survives_a_restart_and_expires(self):
+        self.site_has(self.seasons(1, 2, 3))
+        again = series.Series(self.S.path, self.S.inputs, self.grabs)
+        again.load()
+        self.assertEqual(list(again.new_ids(self.seen)), [self.E % 3])
+        self.sub["new"][self.E % 3] -= (series.NEW_DAYS + 1) * 86400
+        self.assertEqual(self.S.new_ids(self.seen), {})
+
+    def test_only_what_comes_after_the_last_one(self):
+        self.sub["seasons"] = self.seasons(1, 3)
+        self.site_has(self.seasons(1, 2, 3))                     # the voice-over filled a gap: not a new episode
+        self.assertEqual(self.S.new_ids(self.seen), {})
+
+    def test_another_voice_is_not_news(self):
+        self.site_has(self.seasons(1, 2) + [{"season": 2, "episodes": self.seasons(1, voice="B")[0]["episodes"]}])
+        self.assertEqual(self.S.new_ids(self.seen), {})
+
+    def test_downloaded_ahead_when_caught_up(self):
+        self.site_has(self.seasons(1, 2, 3, 4))
+        self.S.prefetch_new({self.E % 1: self.seen[self.E % 1]})     # episode 2 is not watched yet
+        self.assertEqual(self.queued(), [])
+        self.S.prefetch_new(self.seen)
+        self.assertEqual(self.queued(), [3])                     # one ahead, not both
+        self.grabs.clear_queue()
+        self.S.prefetch_new(self.seen)
+        self.assertEqual(self.queued(), [])                      # cancelled by hand: does not come back
+
+    def test_out_while_the_last_one_plays(self):
+        self.S.prefetch_next(self.E % 2)                         # playing the last one there is
+        self.site_has(self.seasons(1, 2, 3))
+        self.S.prefetch_next(self.E % 2)
+        self.assertEqual(self.queued(), [3])
+
+    def test_watched_and_deleted_is_not_downloaded_again(self):
+        self.site_has(self.seasons(1, 2, 3))
+        self.S.prefetch_new(dict(self.seen, **{self.E % 3: {"position": 100, "duration": 100, "updated": 3}}))
+        self.assertEqual(self.queued(), [])
+
+    def test_next_date(self):
+        today = series.datetime.date(2027, 1, 5)
+        at = lambda e, d: (lambda title, last: {"season": 1, "episode": e, "date": d, "ended": False})
+        shows = lambda: self.S.shows(today)["Show"]
+        self.S.update_next(at(3, "2027-01-10"))
+        self.assertEqual(shows()["next"], {"season": 1, "episode": 3, "date": "2027-01-10", "aired": False})
+        self.S.update_next(at(9, "2030-01-01"))                  # asked less than a day ago: kept
+        self.assertEqual(shows()["next"]["episode"], 3)
+        self.sub["next"]["date"] = "2027-01-03"
+        self.assertTrue(shows()["next"]["aired"])                # out, but not on the site yet
+        self.sub["next"]["date"] = "2026-01-03"                  # out long ago: the site numbers them its own way
+        self.assertIsNone(shows()["next"])
+        self.sub["next"]["date"] = "2027-01-10"
+        self.site_has(self.seasons(1, 2, 3))                     # it is here: the old date is about it no more
+        self.assertIsNone(shows()["next"])
+
+    def test_next_date_failing_for_one_series_keeps_the_rest(self):
+        self.S.subs = [dict(self.sub, name="Bad"), self.sub]
+        def lookup(title, last):
+            if title == "Bad":
+                raise OSError("down")
+            return {"season": 1, "episode": 3, "date": "2027-01-10", "ended": False}
+        self.S.update_next(lookup)
+        self.assertEqual(self.sub["next"]["episode"], 3)
+
+    def test_unreadable_playlist_is_told(self):
+        with mock.patch.object(playlist, "fetch", side_effect=OSError("HTTP Error 404")):
+            self.S._refetch(self.sub)
+        self.assertIn("404", self.S.shows()["Show"]["note"])
+
+
 class FilmVersions(unittest.TestCase):
     def test_same_film_is_one(self):
         f = lambda iid, title, year=2010, show=None: {"id": iid, "title": title, "year": year, "series": show}
@@ -594,6 +699,15 @@ class Deleting(unittest.TestCase):
         self.free = 10 * 1024 ** 3
         self.assertFalse(server.delete_from_library("Other.mp4")["restorable"])
         self.assertEqual(server.bin_list(), [])
+
+    def test_a_new_episode_deleted_unwatched_is_not_downloaded_ahead_again(self):
+        self.put("Show/Show.S01E02.mp4")                         # downloaded ahead: episode 1 is watched
+        server.save_progress("Show/Show.S01E01.mp4", 100, 100)
+        self.series.subs[0]["new"] = {"Show/Show.S01E02.mp4": server.time.time()}
+        server.delete_from_library("Show/Show.S01E02.mp4")
+        self.series.prefetch_new(server.load_progress())
+        self.assertEqual(self.grabs.queue, [])
+        self.assertEqual(self.series.new_ids(server.load_progress()), {})
 
     def test_an_episode_that_downloads_again_is_erased_and_stays_watched(self):
         server.save_progress("Show/Show.S01E01.mp4", 5990, 6000)

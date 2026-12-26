@@ -52,6 +52,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
     var jobs: [[String: Any]] = []
     var queued = 0
     var seen: [String: String] = [:]   // download key -> last status, to notice "done"
+    var seenNew: Set<String> = []      // new episodes already announced
     var lastStart: Date?               // when the app last ran ./hplayer start
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -195,6 +196,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
             self.jobs = g["items"] as? [[String: Any]] ?? []
             self.queued = ((g["queue"] as? [String: Any])?["items"] as? [Any])?.count ?? 0
             self.notifyFinished(first: wasUp != true)
+            self.notifyNew(g["new"] as? [String] ?? [], first: wasUp != true)
             if wasUp != true { self.loadAdmin() }
             api("api/remote/status") { self.tv = $0?["tv"] as? [String: Any]; self.updateIcon() }
         }
@@ -225,14 +227,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         for j in jobs {
             guard let key = j["key"] as? String, let st = j["status"] as? String else { continue }
             if !first, st == "done", let old = seen[key], old != "done", old != "cancelled" {
-                let c = UNMutableNotificationContent()
-                c.title = "Downloaded"
-                c.body = name(j)
-                c.sound = .default
-                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: c, trigger: nil))
+                notify("Downloaded", name(j), id: key)
             }
             seen[key] = st
         }
+    }
+
+    // New episodes of the series being watched; one notification per series, however many came at once.
+    func notifyNew(_ ids: [String], first: Bool) {
+        let fresh = ids.filter { seenNew.insert($0).inserted }
+        if first { return }
+        for eps in Dictionary(grouping: fresh, by: { ($0 as NSString).deletingLastPathComponent }).values {
+            notify("New episode", name(["id": eps[0]]) + (eps.count > 1 ? " and \(eps.count - 1) more" : ""), id: "new:" + eps[0])
+        }
+    }
+
+    func notify(_ title: String, _ body: String, id: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
     // Banners also while the app is in front.
