@@ -1140,6 +1140,21 @@ class Recs:
             self._save()
         return item
 
+    def next_air(self, title, after, api=None):
+        """The episode of a series that follows `after` (season, episode), by TMDB: {season, episode, date (None
+        while not announced), ended}, or None when TMDB does not know the series."""
+        api = api or TMDB(load_key(self.state_dir))
+        it = self.lookup(title, "tv", api=api)
+        if not it:
+            return None
+        s = after[0]
+        d = api.get("/tv/%d" % it["tmdb"], append_to_response="season/%d,season/%d" % (s, s + 1))
+        eps = [x for n in (s, s + 1) for x in (d.get("season/%d" % n) or {}).get("episodes") or []]
+        later = [x for x in eps if (x["season_number"], x["episode_number"]) > tuple(after)]
+        x = min(later, key=lambda x: (x["season_number"], x["episode_number"]), default={})
+        return {"season": x.get("season_number"), "episode": x.get("episode_number"), "date": x.get("air_date") or None,
+                "ended": d.get("status") in ("Ended", "Canceled")}
+
     def like_questions(self, item, chat_fn=None):
         """The 2-3 questions the TV asks before "More like this" ([{q, multi, options}]), remembered per
         title; [] without an LLM key or when it fails: the TV then goes straight to the titles."""

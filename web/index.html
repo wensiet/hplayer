@@ -220,6 +220,8 @@
   .show-head { padding: 20px 0 10px; }
   .show-title { font-size: 58px; font-weight: 700; margin: 0 0 8px; letter-spacing: -.6px; text-shadow: 0 2px 16px rgba(0,0,0,.5); }
   .show-sub { color: rgba(255,255,255,.65); font-size: 21px; }
+  .show-sub.warn { color: #ffb84d; margin-top: 6px; }
+  .nw { background: #0091ff; color: #fff; font-size: 15px; font-weight: 600; padding: 2px 10px; border-radius: 1000px; margin-left: 8px; }
   .show-acts { margin-top: 22px; }
   .btn.wait { -webkit-animation: skel 1.4s ease-in-out infinite; animation: skel 1.4s ease-in-out infinite; }   /* looking it up */
   .ep { display: flex; align-items: center; padding: 16px 22px; margin: 8px 0; border-radius: 24px;
@@ -392,12 +394,12 @@
   }
 
   // ---------------------------------------------------------------- state
-  var items = [], byId = {}, view = "home", currentShow = null, playing = null;
+  var items = [], byId = {}, showInfo = {}, toldNew = null, view = "home", currentShow = null, playing = null;
 
   function load(cb) {
     xhr("GET", "/api/library", null, function (err, data) {
       if (err) { toast("Server unavailable (" + err + ")"); if (cb) cb(); return; }
-      items = data.items; byId = {};
+      items = data.items; byId = {}; showInfo = data.shows || {};
       for (var i = 0; i < items.length; i++) byId[items[i].id] = items[i];
       // the playing item may be the placeholder of an episode that was not downloaded yet (no track list):
       // take the fresh one, so the green button sees the audio tracks the file really has
@@ -406,8 +408,41 @@
         playing = byId[playing.id];
         if (view === "player") osdInfo(playing);   // the chips now see the file's audio tracks
       }
+      if (view !== "player") tellNew();
       if (cb) cb();
     });
+  }
+
+  // new episodes (the server says which: it.new). A toast for those that came while the page is open: not
+  // over a film (told after it), and not on the first load, where the "New episodes" row says it.
+  function tellNew() {
+    var now = {}, fresh = [];
+    for (var i = 0; i < items.length; i++) if (items[i]["new"]) {
+      now[items[i].id] = 1;
+      if (toldNew && !toldNew[items[i].id]) fresh.push(items[i]);
+    }
+    toldNew = now;
+    if (fresh.length) toast("New episode: " + fresh[0].series + " " + epLabel(fresh[0]) + (fresh.length > 1 ? " and " + (fresh.length - 1) + " more" : ""));
+  }
+  // one card per series, the first of its new episodes, the latest news first
+  function newCards(shows, order) {
+    var out = [];
+    for (var i = 0; i < order.length; i++) {
+      var eps = shows[order[i]], first = null, n = 0;
+      for (var j = 0; j < eps.length; j++) if (eps[j]["new"]) { n++; first = first || eps[j]; }
+      if (first) out.push({ it: first, n: n, next: (resumeOf(eps) || {}).it === first });
+    }
+    return out.sort(function (a, b) { return b.it["new"] - a.it["new"]; });
+  }
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function dayText(iso) {                  // "3 Jan", with the year when it is far away
+    var p = iso.split("-"), far = new Date(+p[0], +p[1] - 1, +p[2]) - new Date() > 180 * 864e5;
+    return +p[2] + " " + MONTHS[+p[1] - 1] + (far ? " " + p[0] : "");
+  }
+  function nextText(name) {                // the episode that is not here yet, "" if none is known
+    var n = showInfo[name] && showInfo[name].next;
+    if (!n) return "";
+    return n.aired ? "waiting for " + epLabel(n) + " (" + dayText(n.date) + ")" : epLabel(n) + " — " + dayText(n.date);
   }
 
   function groups() {
@@ -496,7 +531,7 @@
     var f = frac(it);
     var bg = it.poster ? ' style="background-image:url(\'' + esc(it.poster) + '\')"' : "";
     var initial = esc((opts.title || it.title || "?").charAt(0).toUpperCase());
-    return '<div class="card f' + (it.download && it.download.remote && !opts.show ? " remote" : "") + '" tabindex="0" data-' + (opts.show ? 'show="' + esc(opts.show) : 'play="' + esc(it.id)) + '">' +
+    return '<div class="card f' + (it.download && it.download.remote && !opts.show && !opts.badge ? " remote" : "") + '" tabindex="0"' + (opts.row ? ' data-row="' + opts.row + '"' : "") + " data-" + (opts.show ? 'show="' + esc(opts.show) : 'play="' + esc(it.id)) + '">' +
       '<div class="thumb"' + bg + '>' + (it.poster ? "" : '<div class="ph">' + initial + "</div>") +
       (opts.badge ? '<span class="badge">' + esc(opts.badge) + "</span>" : dlBadge(it) ? '<span class="badge">' + dlBadge(it) + "</span>" : "") +
       (f > 0.01 && !opts.show ? '<div class="bar"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : "") +
@@ -1029,8 +1064,18 @@
     }
     // continue watching: in progress, most recently updated
     if (heroN) html += '<div class="hero f" tabindex="0" data-hero="1" id="hero"></div>';
+    var news = mine ? newCards(g.shows, g.order) : [], i;
+    if (news.length) {
+      html += lineStart("New episodes", news.length);
+      for (i = 0; i < news.length; i++) {
+        var ne = news[i].it, dl = dlBadge(ne);
+        html += card(ne, { row: "new", title: ne.series, badge: "New", show: news[i].next ? null : ne.series,   // not caught up: the series page, not a spoiler
+          sub: epLabel(ne) + (news[i].n > 1 ? " · " + news[i].n + " new" : "") + (dl ? " · " + dl : "") });
+      }
+      html += LINE_END;
+    }
     var cont = [];
-    for (var i = 0; i < items.length; i++) {
+    for (i = 0; i < items.length; i++) {
       var p = items[i].progress;
       if (p && p.position > 15 && !watched(items[i]) && isShown(items[i])) cont.push(items[i]);
     }
@@ -1077,9 +1122,10 @@
       for (i = 0; i < g.order.length; i++) {
         var eps = g.shows[g.order[i]], left = 0, poster = null;
         for (var j = 0; j < eps.length; j++) { if (!watched(eps[j])) left++; if (!poster && eps[j].poster) poster = eps[j]; }
-        var rs = resumeOf(eps);
+        var rs = resumeOf(eps), st = showInfo[g.order[i]] || {}, wait = "";
+        if (watched(eps[eps.length - 1])) wait = st.note && !st.ended ? "⚠ can't check for new episodes" : nextText(g.order[i]);
         html += card(poster || eps[0], { show: g.order[i], title: g.order[i], badge: left ? left : "✓",
-          sub: rs ? (rs.after ? "next " + epLabel(rs.it) : epLabel(rs.it) + " · " + fmt(rs.at)) :
+          sub: wait && !rs ? wait : rs ? (rs.after ? "next " + epLabel(rs.it) : epLabel(rs.it) + " · " + fmt(rs.at)) :
             eps.length + " ep." + (left && left < eps.length ? " · " + left + " left" : left === 0 ? " · all watched" : "") });
       }
     }
@@ -1133,7 +1179,8 @@
     }
     var html = '<div class="show-head"><div class="show-title">' + esc(currentShow) + '</div><div class="show-sub">' + eps.length + " episodes" +
       (keys.length > 1 ? " · " + keys.length + " seasons" : "") +
-      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + " · Back — to the list</div>" +
+      (rs ? " · " + (rs.after ? "next " + epLabel(rs.it) : "stopped at " + epLabel(rs.it) + " · " + fmt(rs.at)) : "") + (nextText(currentShow) ? " · " + nextText(currentShow) : "") + " · Back — to the list</div>" +
+      (showInfo[currentShow] && showInfo[currentShow].note ? '<div class="show-sub warn">⚠ Can\'t check for new episodes: ' + esc(showInfo[currentShow].note) + "</div>" : "") +
       '<div class="show-acts">' + (voice ? '<div class="btn sm f" tabindex="0" data-voice="1">' + ICON.voice + "Voice-over · " + esc(voice) + "</div>" : "") +
       '<div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div></div></div>";
     if (keys.length > 1) {
@@ -1184,7 +1231,7 @@
     for (var i = 0; i < eps.length; i++) {
       var e = eps[i], f = frac(e);
       html += '<div class="ep f' + (e.download && e.download.remote ? " remote" : "") + (rs && rs.it === e ? " current" : "") + '" tabindex="0" data-play="' + esc(e.id) + '"><div class="n">' + (e.episode != null ? e.episode : "•") + '</div>' +
-        '<div class="body"><div class="t">' + esc(e.title) + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc((e.voice && e.voice !== voice ? "Voice-over: " + e.voice + " · " : "") + (e.description || "")) + "</div></div>" +
+        '<div class="body"><div class="t">' + esc(e.title) + (e["new"] ? ' <span class="nw">New</span>' : "") + (e.download ? ' <span style="color:rgba(255,255,255,.55);font-size:18px">' + dlBadge(e) + "</span>" : "") + '</div><div class="d">' + esc((e.voice && e.voice !== voice ? "Voice-over: " + e.voice + " · " : "") + (e.description || "")) + "</div></div>" +
         (rs && rs.it === e ? '<div class="w cur">' + (rs.at > 5 ? "stopped at " + fmt(rs.at) : "this one next") + "</div>" : "") +
         (watched(e) ? '<div class="w">✓ watched</div>' : f > 0.01 ? '<div class="pr"><i style="width:' + (f * 100).toFixed(1) + '%"></i></div>' : '<div class="w"></div>') + "</div>";
     }
@@ -1268,13 +1315,17 @@
     var key = view === "show" ? "show:" + currentShow : view === "home" ? "home:" + homeTab : view;
     if (view === "show" && el.getAttribute("data-season")) pickSeason(el.getAttribute("data-season"));
     if (view === "home" && el.getAttribute("data-rec")) recSig(recByKey(el.getAttribute("data-rec")), "shown");
+    lastFocus[key + ":row"] = el.getAttribute("data-row") || "";
     lastFocus[key] = el.getAttribute("data-play") || el.getAttribute("data-show") || el.getAttribute("data-rec") ||
       (el.getAttribute("data-hero") ? "hero" : "");
   }
   function restoreFocus(key) {
-    var all = focusables(), want = lastFocus[key];
-    for (var i = 0; i < all.length; i++) {
-      if (want && (all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
+    var all = focusables(), want = lastFocus[key], n = all.length;
+    // a series can be both in "New episodes" and in the library: the same row first, then any (it left that row)
+    for (var k = 0; want && k < 2 * n; k++) {
+      var i = k % n;
+      if (k < n && (all[i].getAttribute("data-row") || "") !== (lastFocus[key + ":row"] || "")) continue;
+      if ((all[i].getAttribute("data-play") === want || all[i].getAttribute("data-show") === want ||
           all[i].getAttribute("data-rec") === want || (want === "hero" && all[i].getAttribute("data-hero")))) {
         if (all[i] !== document.activeElement) focusEl(all[i]);   // already there: do not scroll
         return true;

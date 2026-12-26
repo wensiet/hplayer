@@ -28,6 +28,7 @@ Requirements: macOS, Python 3.9+, an LG webOS or Samsung Tizen TV on the same ne
 - **Fixes TV-hostile files on the fly.** Huge `moov` boxes and many audio tracks are rewritten into a virtual file the TV can open; nothing on disk changes.
 - **Turns the TV on for you.** Wake-on-LAN, screen-on, fullscreen, and a spare remote button that opens hplayer where you left off.
 - **Recommends what to watch next.** A rule-based engine over TMDB, your watch history and ratings; optionally an LLM picks the row, explains each choice and adds finds of its own.
+- **Tells you about new episodes.** Series are checked every few hours: a new episode of one you watch gets its own row on the home screen and a notification on the Mac, and downloads ahead if you are caught up. Until then the series shows when it airs (needs the TMDB key).
 - **Cleans up after itself.** Watched episodes are removed after a while; whatever you watched still shapes the recommendations.
 
 ## How it works
@@ -103,7 +104,7 @@ From then on `./hplayer tv`, "▶ On TV" and the Rakuten button open the app ins
 
 ## Mac app
 
-`mac-app/build.sh install` builds `hplayer.app` into `~/Applications` with the Swift compiler from the Command Line Tools (`xcode-select --install`; Xcode is not needed). It is the admin page in its own window, plus a menu bar icon: whether the server runs, what plays on the TV (pause, next episode), download progress, "Open at login". A notification pops up when a download finishes. If the server is not running, the app starts it. Build it from the folder you run hplayer from: the app remembers that path.
+`mac-app/build.sh install` builds `hplayer.app` into `~/Applications` with the Swift compiler from the Command Line Tools (`xcode-select --install`; Xcode is not needed). It is the admin page in its own window, plus a menu bar icon: whether the server runs, what plays on the TV (pause, next episode), download progress, "Open at login". A notification pops up when a download finishes or a series you watch gets a new episode. If the server is not running, the app starts it. Build it from the folder you run hplayer from: the app remembers that path.
 
 ## Files
 

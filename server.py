@@ -1433,7 +1433,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/downloads":
                 return self._json(list_downloads())
             if path == "/api/grabs":
-                return self._json({"items": GRABS.list(), "queue": GRABS.queue_info(), "series": SERIES.info()})
+                return self._json({"items": GRABS.list(), "queue": GRABS.queue_info(), "series": SERIES.info(),
+                                   "new": sorted(SERIES.new_ids(load_progress()))})   # the Mac app announces them
             if path == "/api/tv":
                 import tv
                 c = tv.load_conf()
@@ -1448,8 +1449,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(path[len("/static/"):])
             if path == "/api/library":
                 progress = load_progress()
-                items = [dict(i, progress=progress.get(i["id"])) for i in library_items()]
-                return self._json({"items": items})
+                new = SERIES.new_ids(progress)
+                items = [dict(i, progress=progress.get(i["id"]), new=new.get(i["id"])) for i in library_items()]
+                return self._json({"items": items, "shows": SERIES.shows()})
             if path.startswith("/media/"):
                 rel = path[len("/media/"):]
                 full = self._resolve(rel)
@@ -1549,6 +1551,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     save_progress(item_id, data.get("position", 0), data.get("duration", 0))
                     SERIES.prefetch_next(item_id)
+                    if float(data.get("position") or 0) > 15:   # as for "Continue": opened by mistake is not started
+                        SERIES.started(item_id)
                 return self._json({"ok": True})
             if path == "/api/meta":
                 full = self._resolve(str(data["id"]))
@@ -1971,6 +1975,9 @@ def retention_loop():
             print("hplayer: retention failed:", e)
         try:
             SERIES.refetch_stale()
+            SERIES.prefetch_new(load_progress())
+            if recs.load_key(STATE_DIR):
+                SERIES.update_next(RECS.next_air)
         except Exception as e:
             print("hplayer: series refresh failed:", e)
         time.sleep(3600)
