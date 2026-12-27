@@ -142,14 +142,18 @@
   #rec.finding .recbody .btns { visibility: hidden; }   /* the panel is open: its own buttons, the row would run under it */
   .recbody .d { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; max-height: 132px; }
   /* the viewer's own rating: half stars, a lit copy of each star laid over the dim one */
-  .stars { display: inline-block; font-size: 58px; line-height: 1; letter-spacing: 0; vertical-align: middle; cursor: pointer; }
-  .stars span { display: inline-block; position: relative; width: 66px; color: rgba(255,255,255,.22); }
-  .stars b { position: absolute; left: 0; top: 0; width: 0; overflow: hidden; font-weight: normal; color: #fff; }
-  .stars .half b { width: 29px; }
-  .stars .on b { width: 66px; }
-  .ratebar .n { display: inline-block; width: 90px; font-size: 34px; font-weight: 600; vertical-align: middle; }
+  .stars { display: inline-block; height: 60px; vertical-align: middle; cursor: pointer; }
+  .stars span { display: inline-block; position: relative; width: 68px; height: 60px; color: rgba(255,255,255,.2); }
+  .stars svg { width: 60px; height: 60px; display: block; }
+  .stars b { position: absolute; left: 0; top: 0; width: 0; height: 60px; overflow: hidden; color: #fff; }
+  .stars .half b { width: 30px; }
+  .stars .on b { width: 60px; }
+  .ratebar .n { display: inline-block; width: 84px; margin-left: 10px; font-size: 34px; font-weight: 600; vertical-align: middle; }
   .ratebar .btn { vertical-align: middle; margin-bottom: 0; }
   .ratebar .h { font-size: 18px; color: rgba(255,255,255,.6); margin-top: 16px; }
+  .ratebar .k { margin-bottom: 14px; }
+  .ratebar .alt { margin-top: 24px; }
+  .ratebar.off .stars, .ratebar.off .n { opacity: .4; }       /* the focus is on an answer without stars */
   .recbody .soon { font-size: 16px; color: rgba(255,255,255,.4); margin-top: 18px; }
   /* "Find on sites": a glass panel over the right of the title page */
   .findbox { position: absolute; right: 60px; top: 60px; bottom: 60px; width: 46%; max-width: 820px; display: none; flex-direction: column;
@@ -626,6 +630,8 @@
       (r.rating ? '<span class="badge">★ ' + r.rating.toFixed(1) + "</span>" : "") +
       '</div><div class="meta"><div class="t">' + esc(r.title) + '</div><div class="s">' + esc(recSub(r)) + "</div></div></div>";
   }
+  // feedback on the recommendations: not for a title the viewer looked up
+  function isMine(r) { return r.source !== "search" && r.source !== "like" && r.source !== "lib"; }
   function renderRec(k) {
     var r = recByKey(k);
     if (!r) return go("#");
@@ -637,7 +643,7 @@
     var label = r.source === "unfinished" ? "Finish what you started" : r.source === "llm" ? "✦ AI pick, beyond the usual suggestions" :
       r.source === "search" ? "Search" : r.source === "like" ? "✦ More like " + (likeFor ? likeFor.title : "this") :
       r.source === "lib" ? "In your library" : isLater(r.key) ? "Saved for later" : "You might like";
-    var mine = r.source !== "search" && r.source !== "like" && r.source !== "lib";   // feedback on the recommendations: not for a title the viewer looked up
+    var mine = isMine(r);
     if (mine && recOpen !== k) { recOpen = k; recActed = false; recSig(r, "open"); }
     var stopped = r.stopped ? "You stopped after " + epLabel({ season: r.stopped[0], episode: r.stopped[1] }) + ". " +
       leftText(r) + (r.left_season && r.left_season !== r.left ? " (" + r.left_season + " in this season)" : "") : "";
@@ -654,11 +660,9 @@
       (r.have ? '<div class="btn pri f" tabindex="0" data-' + (r.have.show ? 'show="' + esc(r.have.show) : 'play="' + esc(r.have.id)) + '">' + ICON.play + "Play</div>" :
         sitesOn ? '<div class="btn pri f" tabindex="0" data-find="' + esc(r.key) + '">' + ICON.find + "Find on sites</div>" : "") +
       '<div class="btn sm f" tabindex="0" data-like="' + esc(r.key) + '">' + ICON.like + "More like this</div>" +
-      (canDel ? '<div class="btn sm f" tabindex="0" data-rate="' + esc(r.key) + '">' + ICON.star + (myRates[r.key] ? "Rated " + starText(myRates[r.key]) : "Rate") + "</div>" : "") +
-      (r.source !== "lib" && !r.have ? '<div class="btn sm f" tabindex="0" data-later="' + esc(r.key) + '">' + laterLabel(r.key) + "</div>" : "") +
-      (mine ? '<div class="btn sm f" tabindex="0" data-watched="' + esc(r.key) + '">' + ICON.seen +
-        (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
-        '<div class="btn sm f" tabindex="0" data-hide="' + esc(r.key) + '">' + ICON.down + "Not interested</div>" : "") +
+      (canDel || mine ? '<div class="btn sm f" tabindex="0" data-rate="' + esc(r.key) + '">' + ICON.star +
+        (myRates[r.key] ? "Rated " + starText(myRates[r.key]) : !mine ? "Rate" : canDel ? "Rate or hide" : "Hide") + "</div>" : "") +
+      (r.source !== "lib" && !r.have && !myRates[r.key] ? '<div class="btn sm f" tabindex="0" data-later="' + esc(r.key) + '">' + laterLabel(r.key) + "</div>" : "") +
       "</div>";
     findClose();
     focusEl(focusables()[0]);
@@ -668,6 +672,11 @@
   }
   function dropRec(k, msg) {
     recActed = true;
+    takeOff(k);
+    toast(msg);
+    back();
+  }
+  function takeOff(k) {                    // out of every row on Home
     var keep = [];
     for (var i = 0; i < recItems.length; i++) if (recItems[i].key !== k) keep.push(recItems[i]);
     recItems = keep;
@@ -683,8 +692,6 @@
       recRows[r].items = keep;
     }
     if (heroIdx >= heroCount()) heroIdx = 0;
-    toast(msg);
-    back();
   }
   function hideRec(k) {
     xhr("POST", "/api/recs/hide", { key: k }, function () {});
@@ -708,16 +715,24 @@
     el.innerHTML = laterLabel(k);
     toast(on ? "Saved for later: it is on Home" : "Removed from Later");
   }
-  // The viewer's own rating, 1-10 as half stars. The buttons' row turns into the stars: ◀ ▶ change, OK saves,
-  // Back leaves it. canDel: only this Mac's own TV may, the rating can end up in a public profile (server.py).
+  // One button for "seen it", "how was it" and "not for me". The buttons' row turns into the stars (the viewer's
+  // own rating, 1-10 as half stars: ◀ ▶ change, OK saves, Back leaves), and under them, for a suggestion, the two
+  // answers without stars. canDel: only this Mac's own TV may rate, it can end up in a public profile (server.py).
   var myRates = {}, rateOn = null, rateAuto = null;
+  // drawn, not the ★ character: its size and gaps differ from one TV's font to another's
+  var STAR = '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.8l3.1 6.4 7 1-5.1 4.9 1.2 7L12 17.8l-6.2 3.3 1.2-7L1.9 9.2l7-1z"/></svg>';
   function starText(n) { return (n > 1 ? Math.floor(n / 2) : "") + (n % 2 ? "½" : ""); }
   function rateStart(r) {
     if (!r) return;
     recActed = true; likeBack = false;
     rateOn = { r: r, n: myRates[r.key] || 7 };
-    $("recBody").querySelector(".btns").innerHTML = '<div class="ratebar"><div class="stars" id="stars"></div> <span class="n" id="starN"></span>' +
-      '<div class="btn pri f" tabindex="0" data-ratesave="1">Save</div><div class="h">◀ ▶ change · OK — save · Back — cancel</div></div>';
+    $("recBody").querySelector(".btns").innerHTML = '<div class="ratebar" id="rateBar">' +
+      (canDel ? '<div class="k">Seen it? Rate it</div><div class="stars" id="stars"></div> <span class="n" id="starN"></span>' +
+        '<div class="btn pri f" tabindex="0" data-ratesave="1">Save</div><div class="h">◀ ▶ change · OK — save · Back — cancel</div>' : "") +
+      (isMine(r) && !myRates[r.key] ? '<div class="alt"><div class="btn sm f" tabindex="0" data-watched="' + esc(r.key) + '">' + ICON.seen +
+        (r.source === "unfinished" ? "Finished it" : "Seen it") + (canDel ? ", no rating" : "") + "</div>" +
+        '<div class="btn sm f" tabindex="0" data-hide="' + esc(r.key) + '">' + ICON.down + "Not interested</div></div>" : "") + "</div>";
+    if (!canDel) return focusEl(focusables()[0]);
     $("stars").onclick = function (e) {      // with a pointer: the half of the star under it
       e.stopPropagation();
       var b = $("stars").getBoundingClientRect();
@@ -728,9 +743,18 @@
   }
   function rateStep(d) {
     var n = rateOn.n = Math.max(1, Math.min(10, rateOn.n + d)), h = "";
-    for (var i = 1; i <= 5; i++) h += '<span class="' + (n >= 2 * i ? "on" : n === 2 * i - 1 ? "half" : "") + '">★<b>★</b></span>';
+    for (var i = 1; i <= 5; i++) h += '<span class="' + (n >= 2 * i ? "on" : n === 2 * i - 1 ? "half" : "") + '">' + STAR + "<b>" + STAR + "</b></span>";
     $("stars").innerHTML = h;
     $("starN").innerHTML = starText(n);
+  }
+  function rateKey(k) {
+    var f = focusables(), stars = function () { return !!document.activeElement.getAttribute("data-ratesave"); };
+    if (k === K.OK) return activate(document.activeElement);
+    if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) return rateEnd();
+    if (k === K.LEFT || k === K.RIGHT) { if (stars()) rateStep(k === K.LEFT ? -1 : 1); else move(k === K.LEFT ? -1 : 1, 0); }
+    else if (k === K.UP) focusEl(f[0]);
+    else if (k === K.DOWN && stars() && f[1]) focusEl(f[1]);
+    $("rateBar").className = "ratebar" + (stars() ? "" : " off");
   }
   function rateEnd() {                       // back to the buttons, on the one that was pressed
     var k = rateOn.r.key;
@@ -738,8 +762,10 @@
     focusEl($("recBody").querySelector("[data-rate]"));
   }
   function rateSave() {
-    var k = rateOn.r.key, n = rateOn.n, old = myRates[k];
+    var r = rateOn.r, k = r.key, n = rateOn.n, old = myRates[k];
     myRates[k] = n;
+    takeOff(k);                              // no longer a suggestion; the page the viewer is on stays
+    libItems = [r].concat(libItems).slice(0, 20);
     rateEnd();
     xhr("POST", "/api/recs/rate", { key: k, rating: n }, function (err, d, text) {
       if (!err) return toast("Rated " + starText(n) + " ★");
@@ -1343,7 +1369,7 @@
   function focusables() {
     // a panel open on the title page: only its own items. The page's buttons are hidden under it, and the arrows
     // picked them (a hidden element takes no focus, so the focus just stayed: "Next" could not be reached)
-    var root = voiceOn ? $("voiceList") : view === "rec" && findStage ? $("findBox") : $(view);
+    var root = voiceOn ? $("voiceList") : view === "rec" && rateOn && $("rateBar") ? $("rateBar") : view === "rec" && findStage ? $("findBox") : $(view);
     return root ? root.querySelectorAll(".f") : [];
   }
   function scrollParent(el) {
@@ -2062,9 +2088,7 @@
       return;
     }
     if (view === "rec" && rateOn) {         // the stars take the keys
-      if (k === K.LEFT || k === K.RIGHT) rateStep(k === K.LEFT ? -1 : 1);
-      else if (k === K.OK) rateSave();
-      else if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) rateEnd();
+      rateKey(k);
       e.preventDefault();
       return;
     }

@@ -1115,6 +1115,8 @@ class Recs:
                           "genres": it["genres"], "rating": int(rating), "at": time.time(), "day": day,
                           "review": str(review or "").strip()[:5000] or old.get("review"),
                           "diary": old.get("diary"), "sent": False, "error": None}
+            self.data["hidden"].pop(key, None)       # the stars say it better: a low rating already is "not for me"
+            self.data["watched"].pop(key, None)
             self._drop(key)
             self._save()
 

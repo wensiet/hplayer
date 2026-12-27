@@ -1216,7 +1216,7 @@ function renderRecs() {
       taste += `<div class="hintbox" style="margin:16px 0 8px">Your ratings, newest first${stuck ? `. Not in your account yet: ${esc(stuck.error)}. It is tried again by itself` : ""}</div>
       <div class="chips">${mine.map((r) => `<span class="chip${r.error && !r.sent ? " muted" : ""}">${esc(r.title)}<small>★ ${r.rating / 2}</small></span>`).join("")}</div>`;
     }
-    if ((d.watched_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">Marked "Already watched" on the TV: they count as liked</div>
+    if ((d.watched_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">Marked "Seen it, no rating" on the TV: they count as liked</div>
       <div class="chips">${d.watched_titles.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>`;
     for (const a of acts) taste += `<div class="hintbox" style="margin:16px 0 8px">${esc(a.label)} (learned from the TV remote, nothing asked)</div>
       <div class="chips">${a.titles.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>`;

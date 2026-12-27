@@ -268,7 +268,10 @@ class RecsTest(unittest.TestCase):
                     r.rate("movie:77", bad, api=api)
             with self.assertRaises(ValueError):
                 r.rate("movie:77/../1", 8, api=api)
+            r.data["hidden"]["movie:77"] = {"title": "T", "genres": [18], "at": NOW}
+            r.data["watched"]["movie:77"] = {"title": "T", "tmdb": 77, "at": NOW}
             r.rate("movie:77", 8, day="2026-12-24", api=api)
+            self.assertFalse("movie:77" in r.data["hidden"] or "movie:77" in r.data["watched"])   # one answer, the stars
             r.rate(target["key"], 2, api=api)
         self.assertNotIn(target["key"], [i["key"] for i in r.status()["items"]])       # rated: seen, out of the row
         self.assertEqual(r.status()["rated"], {"movie:77": 8, target["key"]: 2})

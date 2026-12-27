@@ -62,6 +62,7 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 **A title can be rated on the TV in half stars, kept as 1-10 (`POST /api/recs/rate`, `rated` in `state/recs.json`).** The user asked for it: they wanted to rate what they watch and had nowhere to do it.
 
 - **It beats everything else known about the title:** an imported rating, or what watching it suggested. The weight is the same as for an imported rating (`rating_weight`, no fading). Why: it is the latest thing the viewer said.
+- **One answer per title:** a rating takes the title out of "Not interested" and "Already watched" (the API names of the TV's "Seen it, no rating"). A disliked title rated low must not also count as hidden.
 - A rated title leaves the suggestions at once and is never suggested again; the weight counts from the next daily recompute.
 - **Films also go to the viewer's own account on a film diary site, when a local module can write there** (`rate()` in sources.md). Series stay here (the user's call).
 - **A diary entry is made only for a film that was rated and watched here to the credits**, dated by the evening it was watched (up to 5 in the morning counts as the day before). Watched but not rated: nothing is written. Why: the family watches on the same TV, and the diary is public (the user's call).
@@ -95,7 +96,7 @@ A row of series from the watch history with episodes left after where the viewer
 - **How much is left comes from TMDB** (`/tv/{id}`: episodes aired per season, up to the last aired one; specials left out), cached for a week like the neighbour lists.
 - **Only series watched for a while:** at least 3 episodes. One or two is a taste, not a start, and such a series is already a "dropped" signal.
 - **Not series in the library**, watched or not, a subscription included: they have their own "Continue" row, and the history position is older than what was watched in hplayer (seen live: a show finished in hplayer came back at the history's S08E06).
-- **Not series rated below neutral, hidden, or marked "Finished it".** On the TV the buttons are "Finished it" (a positive seed, like "Already watched") and "Not interested" (hidden).
+- **Not series rated below neutral, hidden, or marked "Finished it".** On the TV the answers are "Finished it, no rating" (a positive seed, like "Seen it"), the stars, and "Not interested" (hidden).
 - Why: the history has many series dropped mid-season that the user would come back to; before, they only fed the taste.
 
 ## The LLM pick (`llm.py`)
@@ -166,4 +167,4 @@ The TV may read the row (`GET /api/recs`) and give feedback: "Not interested" (`
 ## On the TV home screen
 
 - **Carousel on top:** the 8 best recommendations, one at a time (backdrop, title, rating, the model's reason), auto-advancing every 8 s; ◀ ▶ step through it, OK opens the details. The user asked for it: one big title at a time reads better than a row of small cards. The row "You might like" below shows the rest, without repeats. A slide change keeps the remote focus on the carousel and does not move the page: the older TV browser drops focus on `innerHTML`, and the next arrow press jumped back to the top.
-- **Title page:** see ux.md. "Already watched" / "Not interested" close it back to the home screen, and the card is gone from both the row and the carousel at once.
+- **Title page:** see ux.md. "Seen it, no rating" / "Not interested" close it back to the home screen; after a rating the page stays. Either way the card is gone from both the row and the carousel at once.
