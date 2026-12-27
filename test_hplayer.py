@@ -219,7 +219,82 @@ class Sources(unittest.TestCase):
             with self.assertRaises(OSError):
                 server.browser_page("https://site.example/", wait=0.1)
         self.assertIn("hplayer-fetch=", run.call_args[0][0][-1])   # the tab it opened is closed again
-        self.assertFalse(server.browser_page_arrived({"id": "unknown"}))
+        self.assertFalse(server.browser_page_arrived({"id": "unknown"})["ok"])
+
+    def test_browser_page_makes_the_requests_a_source_asks_for(self):
+        def steps(page):
+            r = yield {"url": "/save", "method": "POST", "body": page["html"]}
+            if r["status"] != 200:
+                raise ValueError("not saved")
+            return {"saved": r["text"]}
+
+        def extension(status, answer=True):
+            def fake_open(args):
+                rid = args[-1].split("#hplayer-fetch=")[1]
+
+                def run():
+                    got = server.browser_page_arrived({"id": rid, "html": "<p>film</p>"})
+                    self.assertEqual(got["request"]["body"], "<p>film</p>")
+                    if answer:
+                        self.assertNotIn("request", server.browser_page_arrived({"id": rid, "response": {"status": status, "text": "yes"}}))
+                threading.Timer(0.02, run).start()
+            return mock.patch.object(server.subprocess, "Popen", side_effect=fake_open)
+        with extension(200):
+            self.assertEqual(server.browser_page("https://site.example/f", wait=2, steps=steps), {"saved": "yes"})
+        with extension(500), self.assertRaises(ValueError):
+            server.browser_page("https://site.example/f", wait=2, steps=steps)
+        with extension(200, answer=False), mock.patch.object(server.subprocess, "run"), self.assertRaises(server.Unconfirmed):
+            server.browser_page("https://site.example/f", wait=0.3, steps=steps)     # sent, never answered: maybe saved
+
+    def test_ratings_go_only_to_accounts_that_are_on(self):
+        mod = mock.Mock(rate=mock.Mock(return_value={"rating": 8}))
+        film = {"tmdb": 98, "rating": 8, "watched": None, "review": None}
+        with mock.patch.object(playlist, "_raters", {"site": mod}), mock.patch.object(playlist, "_sources", []):
+            with mock.patch.dict(os.environ, {"HPLAYER_RATE_WITH": ""}):
+                self.assertEqual(playlist.rate(film, None), {})
+            with mock.patch.dict(os.environ, {"HPLAYER_RATE_WITH": "site"}):
+                self.assertEqual(playlist.rate(film, None), {"site": {"rating": 8}})
+        self.assertFalse(server.client_ok("192.168.0.50", "GET", "/api/recs/rate"))
+        with mock.patch.object(server, "may_delete", return_value=False):
+            self.assertFalse(server.client_ok("192.168.0.50", "POST", "/api/recs/rate"))       # may end up in a public profile
+        with mock.patch.object(server, "may_delete", return_value=True):
+            self.assertTrue(server.client_ok("192.168.0.50", "POST", "/api/recs/rate"))
+
+    def test_ratings_wait_until_they_are_sent(self):
+        films = [("movie:1", {"tmdb": 1}), ("movie:2", {"tmdb": 2})]
+        sent = []
+
+        class FakeRecs:
+            def to_send(self): return films[:]
+            def sent(self, key, film, error=None, unsure=False):
+                sent.append((key, error, unsure))
+                if not error:
+                    films.pop(0)
+        with mock.patch.object(server, "RECS", FakeRecs()), mock.patch.object(playlist, "raters", return_value={"site": 1}):
+            with mock.patch.object(playlist, "rate", side_effect=[{}, server.Unconfirmed("no answer")]):
+                server.send_ratings()
+            self.assertEqual(sent, [("movie:1", None, False), ("movie:2", "no answer", True)])   # stops at the first failure
+            with mock.patch.object(server.threading, "Thread") as t:
+                server.send_ratings_soon(again=True)
+                t.assert_not_called()                      # it just failed: not again on every hello
+                server.send_ratings_soon()
+                t.assert_called_once()                     # a new rating tries at once
+            server.RATE_FAILED[0] = 0.0
+            with mock.patch.object(playlist, "rate", side_effect=KeyError("a bug in the module")):
+                server.send_ratings()
+            self.assertGreater(server.RATE_FAILED[0], 0)   # counts as a failure too, else every hello would open a tab
+        server.RATE_FAILED[0] = 0.0
+
+    def test_the_diary_day_is_when_it_was_watched_to_the_credits(self):
+        import time
+        at = time.mktime((2026, 12, 25, 1, 8, 0, 0, 0, -1))
+        items = [{"id": "a.mp4", "title": "A"}, {"id": "b.mp4", "title": "B"}]
+        prog = {"a.mp4": {"position": 5990, "duration": 6000, "updated": at}, "b.mp4": {"position": 600, "duration": 6000, "updated": at}}
+        is_title = lambda key, title: key == {"A": "movie:1", "B": "movie:2"}[title]
+        with mock.patch.object(server, "library_items", return_value=items), mock.patch.object(server, "load_progress", return_value=prog), \
+                mock.patch.object(server.RECS, "is_title", side_effect=is_title):
+            self.assertEqual(server.watched_day("movie:1"), "2026-12-24")      # past midnight: the evening before
+            self.assertIsNone(server.watched_day("movie:2"))                   # given up: no diary entry
 
     def test_unknown_player(self):
         with self.assertRaises(ValueError):

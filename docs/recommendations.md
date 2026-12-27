@@ -35,7 +35,7 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 
 ## Learned from the remote, nothing asked
 
-**The TV reports what the viewer does with the suggestions, and the engine learns from it; there are no questions, ratings or pop-ups.** The user asked for better recommendations "without bothering the user"; "Are you still watching?" was already declined as annoying (product.md), and a 👍/👎 at the credits was left for later, only if this is not enough. The TV sends batches to `POST /api/recs/signal` (allowed from the LAN, like hide / watched), stored per TMDB key in `signals` in `state/recs.json`:
+**The TV reports what the viewer does with the suggestions, and the engine learns from it; there are no questions and no pop-ups.** The user asked for better recommendations "without bothering the user"; "Are you still watching?" was already declined as annoying (product.md). Rating a title is there for the viewer who wants to (see "The viewer's own ratings"), never asked for by a window of its own. The TV sends batches to `POST /api/recs/signal` (allowed from the LAN, like hide / watched), stored per TMDB key in `signals` in `state/recs.json`:
 
 - **Shown, never opened:** a carousel slide or a card the remote focus passed over, counted once a day. After 3 days on the screen it sinks ×0.85 for every further day, down to 40%; never a ban (that is "Not interested"). Why: the same hits stood at the front of the row for weeks. Opening it once stops this: it was seen, not ignored.
 - **Opened, left with Back doing nothing:** ×0.85 each time, down to 60%, the title only, not its look-alikes. A mild no: the overview did not sell it.
@@ -56,6 +56,17 @@ Code: `recs.py` (engine), `llm.py` (optional LLM pick), tests: `test_recs.py`. O
 - **Also for library titles:** the series page and the credits of what has nothing after it (see ux.md). `GET /api/like/lookup` turns the library title into a TMDB one (the engine's cached match, else a search; details cached for a week).
 - **The answers teach the taste:** the last 10 ("what hooked them in Fargo: black humour, snowy noir") go into the LLM's profile for the daily row. The viewer told us what they like; forgetting it would be a waste.
 - **Cost:** two short LLM calls (~$0.005), only when the viewer presses the button.
+
+## The viewer's own ratings
+
+**A title can be rated on the TV in half stars, kept as 1-10 (`POST /api/recs/rate`, `rated` in `state/recs.json`).** The user asked for it: they wanted to rate what they watch and had nowhere to do it.
+
+- **It beats everything else known about the title:** an imported rating, or what watching it suggested. The weight is the same as for an imported rating (`rating_weight`, no fading). Why: it is the latest thing the viewer said.
+- A rated title leaves the suggestions at once and is never suggested again; the weight counts from the next daily recompute.
+- **Films also go to the viewer's own account on a film diary site, when a local module can write there** (`rate()` in sources.md). Series stay here (the user's call).
+- **A diary entry is made only for a film that was rated and watched here to the credits**, dated by the evening it was watched (up to 5 in the morning counts as the day before). Watched but not rated: nothing is written. Why: the family watches on the same TV, and the diary is public (the user's call).
+- **One diary entry per film.** Rated again, only the rating changes. When the site's answer never came, the entry is taken as made and only the rating is sent again: setting a rating twice is harmless, a second entry is not.
+- What could not be sent waits and goes later by itself; the admin page says why.
 
 ## Later
 

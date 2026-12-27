@@ -22,6 +22,12 @@ A source module provides (see docs/sources.md):
     (browser(url) -> {"html", "frames", "url"}: the page as Chrome on the Mac got it, for a site that lets
     only a real browser in)
 
+A module may instead (or also) keep the viewer's ratings somewhere; it is used only when its file name is in
+HPLAYER_RATE_WITH (comma-separated), because it writes to the viewer's account:
+
+    rate(film, browser) -> dict               film: {"tmdb", "rating": 1-10 or None, "watched": "YYYY-MM-DD" or None, "review": text or None};
+                                              raises when it was not saved
+
 Only the Python standard library is used.
 """
 
@@ -32,6 +38,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 _sources = None
+_raters = {}      # module name -> module with rate()
 
 
 def _dirs():
@@ -59,6 +66,8 @@ def sources():
                 except Exception as e:      # a broken local module must not take the server down
                     print("hplayer: source %s not loaded: %s" % (path, e))
                     continue
+                if callable(getattr(mod, "rate", None)):
+                    _raters[name[len("hplayer_source_"):]] = mod
                 if callable(getattr(mod, "claims", None)) and callable(getattr(mod, "fetch", None)):
                     _sources.append(mod)
         if _sources:
@@ -125,6 +134,18 @@ def search(query, year=None, media=None, cookie_for=None, browser=None):
         except Exception as e:   # a site down or changed must not break the others
             print("hplayer: search in %s failed: %s" % (m.__name__, e))
     return out
+
+
+def raters():
+    """The modules the viewer lets write ratings to an account of theirs: {name: module}."""
+    sources()
+    on = [n.strip() for n in os.environ.get("HPLAYER_RATE_WITH", "").split(",")]
+    return {n: m for n, m in _raters.items() if n in on}
+
+
+def rate(film, browser):
+    """Send one film's rating (and the day it was watched) to every account: {name: what it saved}."""
+    return {n: m.rate(film, browser) for n, m in raters().items()}
 
 
 def player(module, page, cookie=None, browser=None):
