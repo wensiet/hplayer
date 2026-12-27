@@ -100,6 +100,9 @@ class Series:
         pl = playlist.fetch(embed, page, cookie)
         if pl["kind"] != "series":
             raise ValueError("this is a film, not a series")
+        # the name comes from the request, and switching to a voice nobody has would drop every episode
+        if voice and not any(v["title"] == voice for se in pl["seasons"] for e in se["episodes"] for v in e["voices"]):
+            raise ValueError("the site has no such voice-over for this series")
         name = grab.series_folder(name)
         with self.lock:
             sub = next((s for s in self.subs if s["name"] == name), None)
@@ -107,6 +110,7 @@ class Series:
                 sub = {"id": "%x" % int(time.time() * 1000), "name": name, "created": time.time()}
                 self.subs.append(sub)
             before = sub.get("voice")
+            voice = voice or before or ""   # none named: keep the one it has, that is not a switch
             same = sub.get("embed") and (sub["embed"] == embed or (
                 playlist.video_prefix(embed) and playlist.video_prefix(embed) == playlist.video_prefix(sub["embed"])))
             sub.update({"embed": embed, "page": page, "voice": voice, "quality": int(quality),
@@ -168,12 +172,14 @@ class Series:
         """After a switch: drop what is downloaded, downloading or queued in another voice, for the episodes
         the new voice has. An episode it does not have stays as it is, labelled with its own voice."""
         voice, prefix = sub.get("voice"), grab.series_folder(sub["name"]) + "/"
+        if not voice:
+            return
         self._prefetched = {i for i in self._prefetched if not i.startswith(prefix)}
         with self.grabs.lock:
             ours = [q for q in self.grabs.queue if grab.series_folder(q["series"]) + "/" == prefix]
             self.grabs.queue = [q for q in self.grabs.queue if not any(q is x for x in ours)]
             self.grabs._save_queue()
-        has = {self._ep_id(sub, s, e) for s, e, _t, _v in self._episodes(sub)}
+        has = {self._ep_id(sub, s, e) for s, e, _t, v in self._episodes(sub) if v["data"] is not None}
         for se in sub["seasons"]:
             for e in se["episodes"]:
                 rel = grab.series_rel(sub["name"], se["season"], e["episode"])
