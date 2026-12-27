@@ -42,8 +42,8 @@ func clock(_ s: Double) -> String {
     return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
 }
 
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate,
-    UNUserNotificationCenterDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
+    WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var item: NSStatusItem!
@@ -59,6 +59,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.mainMenu = mainMenu()
         makeWindow()
+        // Opened by macOS at login: only the menu bar item, the window waits until it is asked for.
+        let e = NSAppleEventManager.shared().currentAppleEvent
+        if e?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue != OSType(keyAELaunchedAsLogInItem) { showWindow() }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "play.tv", accessibilityDescription: "hplayer")
         item.button?.imagePosition = .imageLeading
@@ -70,7 +73,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
     }
 
-    // Closing the window keeps the menu bar item; clicking the Dock icon brings the window back.
+    // Closing the window (⌘W, ⌘Q, the red button) keeps the menu bar item, which keeps the server up. Without a
+    // window the app also leaves the Dock and ⌘Tab; "Open hplayer" in the menu bar or opening the app again brings
+    // both back. Really quitting: "Quit hplayer" in the menu bar.
+    func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) }
+    @objc func closeWindow() { window.performClose(nil) }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showWindow()
@@ -82,6 +89,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
     func makeWindow() {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
+        // The page's toolbar looks like the window's title bar, so a double click on it does the same: zoom.
+        cfg.userContentController.add(self, name: "titlebar")
+        cfg.userContentController.addUserScript(WKUserScript(source: """
+            addEventListener("dblclick", (e) => {
+              if (!e.target.closest(".toolbar") || e.target.closest("button, input, select, textarea, a, label")) return;
+              getSelection().removeAllRanges();
+              webkit.messageHandlers.titlebar.postMessage("zoom");
+            });
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -99,14 +115,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         window.contentView = web
         window.minSize = NSSize(width: 720, height: 480)
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
         window.setFrameAutosaveName("main")
+        // The strip above the page: zoom on a double click here too, and keep the event from AppKit (no second zoom).
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            guard let w = self?.window, e.window === w, e.clickCount == 2, w.attachedSheet == nil,
+                  !w.styleMask.contains(.fullScreen), e.locationInWindow.y >= w.contentLayoutRect.maxY,
+                  e.locationInWindow.x > (w.standardWindowButton(.zoomButton)?.frame.maxX ?? 0) + 8 else { return e }
+            w.performZoom(nil)
+            return nil
+        }
         showPlaceholder("Starting hplayer…")
-        window.makeKeyAndOrderFront(nil)
     }
+
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { window.performZoom(nil) }
 
     @objc func showWindow() {
         if up == true, web.url?.host == nil { loadAdmin() }
+        NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -307,7 +334,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit hplayer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit hplayer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
     }
 
     @objc func startServer() { lastStart = nil; up = nil; serverLost() }
@@ -343,8 +370,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
         let view = [mi("Reload", #selector(App.reload), "r"), .separator(), mi("Actual Size", #selector(App.zoomReset), "0"),
                     mi("Zoom In", #selector(App.zoomIn), "="), mi("Zoom Out", #selector(App.zoomOut), "-")]
         view.forEach { $0.target = self }
+        let close = mi("Close hplayer (stays in the menu bar)", #selector(App.closeWindow), "q")
+        close.target = self
         sub("hplayer", [mi("Hide hplayer", #selector(NSApplication.hide(_:)), "h"), .separator(),
-                        mi("Quit hplayer", #selector(NSApplication.terminate(_:)), "q")])
+                        close])
         sub("Edit", [mi("Undo", Selector(("undo:")), "z"), mi("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                      mi("Cut", #selector(NSText.cut(_:)), "x"), mi("Copy", #selector(NSText.copy(_:)), "c"),
                      mi("Paste", #selector(NSText.paste(_:)), "v"), mi("Select All", #selector(NSText.selectAll(_:)), "a")])
@@ -358,5 +387,5 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDe
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(.accessory)   // showWindow() adds the Dock icon
 app.run()
