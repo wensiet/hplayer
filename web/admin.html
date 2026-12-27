@@ -1206,10 +1206,16 @@ function renderRecs() {
   for (const row of d.rows || []) if (row.items.length) body += sec(row.title, row.items.length, `<div class="rstrip">${row.items.map((r) => recCard(r)).join("")}</div>`);
   const people = d.people || [];
   const acts = d.actions || [];
-  if (people.length || acts.length || (d.hidden_titles || []).length || (d.watched_titles || []).length) {
+  const mine = d.ratings || [];
+  if (mine.length || people.length || acts.length || (d.hidden_titles || []).length || (d.watched_titles || []).length) {
     let taste = "";
     if (people.length) taste += `<div class="hintbox" style="margin-bottom:8px">Favourite people: behind several of the titles you liked; their other works are suggested</div>
       <div class="chips">${people.map((p) => `<span class="chip" title="${esc(p.titles.join(", "))}">${esc(p.name)}<small>${p.role === "maker" ? "director / creator" : "actor"} · ${p.titles.length}</small></span>`).join("")}</div>`;
+    if (mine.length) {
+      const stuck = mine.find((r) => r.error && !r.sent);
+      taste += `<div class="hintbox" style="margin:16px 0 8px">Your ratings, newest first${stuck ? `. Not in your account yet: ${esc(stuck.error)}. It is tried again by itself` : ""}</div>
+      <div class="chips">${mine.map((r) => `<span class="chip${r.error && !r.sent ? " muted" : ""}">${esc(r.title)}<small>★ ${r.rating / 2}</small></span>`).join("")}</div>`;
+    }
     if ((d.watched_titles || []).length) taste += `<div class="hintbox" style="margin:16px 0 8px">Marked "Already watched" on the TV: they count as liked</div>
       <div class="chips">${d.watched_titles.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>`;
     for (const a of acts) taste += `<div class="hintbox" style="margin:16px 0 8px">${esc(a.label)} (learned from the TV remote, nothing asked)</div>

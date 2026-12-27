@@ -893,13 +893,14 @@ TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/w
            "/api/recs/later",                     # "Later" on the title page
            "/api/voice",                          # switch to one of them, by its name
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
-PAIRED_POST = ("/api/library/delete",)            # only the TV paired with this Mac, not the rest of the network
+PAIRED_POST = ("/api/library/delete",             # only the TV paired with this Mac, not the rest of the network
+               "/api/recs/rate")                  # it may end up in the viewer's public profile
 
 
 def client_ok(addr, method, path):
     """No login, so the client address is the boundary: loopback manages the server, the LAN only
     watches. Without this any device at home could delete files or make us fetch arbitrary URLs.
-    One thing between the two: the paired TV, which proves it is that TV, may delete from the library."""
+    Between the two: the paired TV, which proves it is that TV, may delete from the library and rate."""
     if ipaddress.ip_address(addr).is_loopback:
         return True
     if method == "POST":
@@ -1155,20 +1156,31 @@ def site_cookie(url):
 BROWSER_PAGES = {}     # request id -> {"ev": Event, "data": what the extension sent}
 
 
-def browser_page(url, wait=25):
+class Unconfirmed(OSError):
+    """The page was asked to send something and its answer never came: it may have gone through."""
+
+
+def browser_page(url, wait=25, steps=None):
     """A page as Chrome on the Mac gets it, for a site that lets only a real browser in (a bot wall):
     opened in a background tab tagged #hplayer-fetch=<id>; the extension sends back its HTML and
-    iframes and closes the tab. {"html", "frames", "url"}; OSError when nothing came back."""
+    iframes and closes the tab. {"html", "frames", "url"}; OSError when nothing came back.
+    steps(page): a generator that yields requests for the page to make to its own site, with the
+    viewer's session there ({"url", "method", "headers", "body"}), and gets each answer
+    ({"status", "text"}); what it returns is returned instead of the page."""
     rid = os.urandom(6).hex()
     ev = threading.Event()
-    BROWSER_PAGES[rid] = {"ev": ev, "data": None}
+    hit = BROWSER_PAGES[rid] = {"ev": ev, "data": None, "steps": steps, "gen": None, "error": None}
     try:
         subprocess.Popen(["open", "-g", "-a", series.BROWSER, url.split("#")[0] + "#hplayer-fetch=" + rid])
         if not ev.wait(wait):
             close_browser_tab(rid)   # the extension did not take it: never leave tabs piling up
+            if hit["gen"]:
+                raise Unconfirmed("%s did not say how the request ended" % series.BROWSER)
             raise OSError("%s did not bring the page back in %d s: is it running, with the hplayer extension "
-                          "(version 1.3 or newer)?" % (series.BROWSER, wait))
-        return BROWSER_PAGES[rid]["data"]
+                          "(version %s or newer)?" % (series.BROWSER, wait, "1.4" if steps else "1.3"))
+        if hit["error"]:
+            raise hit["error"]
+        return hit["data"]
     finally:
         BROWSER_PAGES.pop(rid, None)
 
@@ -1185,13 +1197,72 @@ def close_browser_tab(rid):
 
 
 def browser_page_arrived(data):
+    """What the extension sent: the page, or the answer to a request it made there. Returns the reply:
+    {"ok", "request": the next request to make from the page, if any}."""
     hit = BROWSER_PAGES.get(str(data.get("id") or ""))
     if not hit:
-        return False
-    hit["data"] = {"html": str(data.get("html") or ""), "url": str(data.get("url") or ""),
-                   "frames": [str(f) for f in data.get("frames") or [] if isinstance(f, str)]}
+        return {"ok": False}
+    try:
+        if hit["gen"]:
+            r = data.get("response") or {}
+            return {"ok": True, "request": hit["gen"].send({"status": int(r.get("status") or 0), "text": str(r.get("text") or "")})}
+        hit["data"] = {"html": str(data.get("html") or ""), "url": str(data.get("url") or ""),
+                       "frames": [str(f) for f in data.get("frames") or [] if isinstance(f, str)]}
+        if hit["steps"]:
+            gen = hit["steps"](hit["data"])
+            req = next(gen)
+            hit["gen"] = gen
+            return {"ok": True, "request": req}
+    except StopIteration as e:
+        hit["data"] = e.value
+    except Exception as e:      # raised again in the thread that waits in browser_page()
+        hit["error"] = e
     hit["ev"].set()
-    return True
+    return {"ok": True}
+
+
+def watched_day(key):
+    """The day a film in the library was watched to the credits, for the diary; None if it was not. A film
+    that ends after midnight belongs to the evening before."""
+    prog, last = load_progress(), 0
+    for it in library_items():
+        p = prog.get(it["id"])
+        if p and not it.get("series") and series.is_watched(p) and RECS.is_title(key, it["title"]):
+            last = max(last, p.get("updated") or 0)
+    return time.strftime("%Y-%m-%d", time.localtime(last - 5 * 3600)) if last else None
+
+
+RATE_LOCK = threading.Lock()
+RATE_FAILED = [0.0]
+
+
+def send_ratings():
+    """The films rated here, to the viewer's account (playlist.raters), one by one. Needs the browser with the
+    extension, so what fails waits: until the next rating, or until the extension shows up (GET /api/sources)."""
+    if not playlist.raters() or not RATE_LOCK.acquire(blocking=False):
+        return
+    try:
+        while True:
+            left = RECS.to_send()
+            if not left:
+                return
+            key, film = left[0]
+            try:
+                playlist.rate(film, browser_page)
+                RECS.sent(key, film)
+            except Exception as e:       # signed out, no browser, the site changed, a broken module: the rest would fail too
+                RATE_FAILED[0] = time.time()
+                RECS.sent(key, film, str(e), isinstance(e, Unconfirmed))
+                print("hplayer: rating not sent, will try again: %s" % e)
+                return
+    finally:
+        RATE_LOCK.release()
+
+
+def send_ratings_soon(again=False):
+    """again: only a retry; every failed one may leave a tab open in the browser, so not more than every 10 minutes."""
+    if not again or time.time() - RATE_FAILED[0] > 600:
+        threading.Thread(target=send_ratings, daemon=True).start()
 
 
 def tmdb_search(q):
@@ -1534,6 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/admin", "/admin/"):
                 return self._static("admin.html")
             if path == "/api/sources":          # for the browser extension: how to spot the players sources know
+                send_ratings_soon(again=True)   # the extension is there: what waited for it can go
                 return self._json({"sources": playlist.hints()})
             if path == "/api/recs":
                 return self._json(recs_status())
@@ -1783,6 +1855,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/recs/signal":        # {events: [{key, kind, ...}]}: shown / open / back / find / add
                 events = data.get("events")
                 return self._json({"ok": True, "n": RECS.signal(events[:200] if isinstance(events, list) else [])})
+            if path == "/api/recs/rate":          # {key, rating: 1-10, review}: kept here, then sent to the viewer's account
+                try:
+                    RECS.rate(data.get("key"), data.get("rating"), watched_day(str(data.get("key") or "")), data.get("review"))
+                except recs.NoKey as e:
+                    return self._err(503, str(e))
+                except ValueError as e:
+                    return self._err(400, str(e))
+                except OSError as e:
+                    return self._err(502, str(e))
+                send_ratings_soon()
+                return self._json({"ok": True})
             if path == "/api/recs/later":         # {key, on}: save a title for later, or take it off
                 try:
                     return self._json({"ok": True, "on": RECS.later(str(data.get("key") or ""), bool(data.get("on", True)))})
@@ -1828,7 +1911,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/grab":
                 return self._grab(data)
             if path == "/api/browser/page":   # from the extension: a page hplayer asked Chrome to open
-                return self._json({"ok": browser_page_arrived(data)})
+                return self._json(browser_page_arrived(data))
             if path == "/api/voice":          # {show | id, voice}
                 out = voice_set(data)
                 tv = REMOTE.status()["tv"] or {}

@@ -53,6 +53,14 @@ def search(query, year=None, media=None, cookie_for=None, browser=None) -> list:
 def player(page, cookie=None, browser=None) -> str: ...   # optional
     # The player link for a page search() found, when the page is not a player itself.
 
+def rate(film, browser) -> dict: ...          # optional: keep the viewer's rating in an account of theirs
+    # film: {"tmdb", "rating": 1-10 or None, "watched": "YYYY-MM-DD" or None (a diary entry), "review": text or None}.
+    # Returns what was saved; raises ValueError / OSError when it was not. Used only when the module's file name is
+    # in HPLAYER_RATE_WITH (state/env): it writes to an account, and a shared module must not do that for everybody.
+    # A module may have only this, without claims() and fetch().
+    # browser(url, steps=gen): gen(page) yields {"url", "method", "headers", "body"} for the page to request from its
+    # own site, with the viewer's session, and gets {"status", "text"} back; its return value is what browser() returns.
+
 HINTS = {                                     # optional: what the browser extension looks for
     "frame": [r"regex"],          # iframes that are players
     "capture": [r"regex"],        # a POST whose JSON body is the item being played

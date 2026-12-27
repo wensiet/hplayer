@@ -148,12 +148,35 @@ async function sendPage(tabId, id, url) {
   if (!p) return;
   if (/just a moment|checking your browser|подождите/i.test(p.title)) return;   // the wall's check: the real page comes next
   pagesSent.add(id);
-  try {
-    await fetch((await server()) + "/api/browser/page", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, url: url.split("#")[0], html: p.html, frames: p.frames }),
-    });
-  } catch { /* hplayer is not running */ }
+  let next = await tellPage({ id, url: url.split("#")[0], html: p.html, frames: p.frames });
+  for (let n = 0; next && n < 5; n++) next = await tellPage({ id, response: await pageRequest(tabId, next) });
   chrome.tabs.remove(tabId).catch(() => {});
+}
+
+// The answer may carry a request the source module wants made from that page, with the viewer's own
+// session there (to save a rating, for one): {url, method, headers, body}, or nothing when it is done.
+async function tellPage(msg) {
+  try {
+    const r = await fetch((await server()) + "/api/browser/page", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg),
+    });
+    return (await r.json()).request || null;
+  } catch { return null; /* hplayer is not running */ }
+}
+
+// Made by the page itself (world MAIN), so the site sees its own page asking. Only to that page's own
+// site: a request to anywhere else is refused.
+async function pageRequest(tabId, q) {
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", args: [q], func: async (q) => {
+      try {
+        const u = new URL(q.url, location.href);
+        if (u.origin !== location.origin) return { status: 0, text: "refused: another site" };
+        const r = await fetch(u.href, { method: q.method || "GET", headers: q.headers || {}, body: q.body || undefined, credentials: "same-origin" });
+        return { status: r.status, text: (await r.text()).slice(0, 200000) };
+      } catch (e) { return { status: 0, text: String(e) }; }
+    } });
+    return (res && res.result) || { status: 0, text: "no result from the page" };
+  } catch (e) { return { status: 0, text: String(e) }; }
 }
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove("tab:" + tabId));

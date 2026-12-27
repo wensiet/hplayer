@@ -961,6 +961,9 @@ class Recs:
                                     key=lambda x: -(x.get("at") or 0)),
                     "computed": self.data["computed"], "error": self.data.get("error"),
                     "has_key": bool(load_key(self.state_dir)), "llm": self.data.get("llm"),
+                    "rated": {k: r["rating"] for k, r in (self.data.get("rated") or {}).items()},
+                    "ratings": sorted(({k: r.get(k) for k in ("title", "year", "media", "rating", "at", "sent", "error")}
+                                       for r in (self.data.get("rated") or {}).values()), key=lambda r: -r["at"]),
                     "running": self._running, "hidden": len(self.data.get("hidden") or {}),
                     "watched": len(self.data.get("watched") or {}),
                     "signals": signal_counts(self.data.get("signals") or {}),
@@ -1086,6 +1089,60 @@ class Recs:
                 self._save()
         return n
 
+    def _fetch(self, key, api=None):
+        """A title by its key, as TMDB has it: what a request from the TV says beyond the key is not trusted."""
+        media, tid = key.split(":")
+        d = (api or TMDB(load_key(self.state_dir))).get("/%s/%s" % (media, tid))
+        if not d.get("id"):
+            raise ValueError("not on TMDB")
+        d["genre_ids"] = [g["id"] for g in d.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("id"), int)]
+        return present({"key": key, "media": media, "id": int(tid), "raw": d, "because": {}, "genres": d["genre_ids"], "score": 0.0})
+
+    def rate(self, key, rating, day=None, review=None, api=None):
+        """The viewer's own rating, 1-10 (the TV shows it as half stars). It replaces an imported one, and
+        waits in to_send() for the account it goes to. day: "YYYY-MM-DD" when it was watched here, for the diary."""
+        key = str(key or "")
+        if not KEY_RE.match(key):
+            raise ValueError("bad key")
+        if isinstance(rating, bool) or rating not in range(1, 11):
+            raise ValueError("a rating is a whole number, 1-10")
+        it = self._fetch(key, api)
+        with self.lock:
+            self._load()
+            rated = self.data.setdefault("rated", {})
+            old = rated.get(key) or {}
+            rated[key] = {"title": it["title"], "year": it["year"], "media": it["media"], "tmdb": it["tmdb"],
+                          "genres": it["genres"], "rating": int(rating), "at": time.time(), "day": day,
+                          "review": str(review or "").strip()[:5000] or old.get("review"),
+                          "diary": old.get("diary"), "sent": False, "error": None}
+            self._drop(key)
+            self._save()
+
+    def to_send(self):
+        """Films rated here and not in the viewer's account yet, oldest first: [(key, film)], see playlist.rate.
+        One diary entry per film: rated again, only the rating is sent."""
+        # ponytail: a rewatch adds no second diary entry; send one with rewatch=True if that is missed
+        with self.lock:
+            self._load()
+            left = [(k, r) for k, r in (self.data.get("rated") or {}).items() if r["media"] == "movie" and not r.get("sent")]
+        return [(k, {"tmdb": r["tmdb"], "rating": r["rating"], "watched": None if r.get("diary") else r.get("day"),
+                     "review": r.get("review")}) for k, r in sorted(left, key=lambda x: x[1]["at"])]
+
+    def sent(self, key, film, error=None, unsure=False):
+        """How sending went. unsure: asked, but the answer never came. Then the diary entry is taken as made and
+        only the rating goes again: setting it twice is harmless, a second entry in the diary is not."""
+        with self.lock:
+            self._load()
+            r = (self.data.get("rated") or {}).get(key)
+            if not r:
+                return
+            if not error or unsure:
+                r["diary"] = r.get("diary") or film.get("watched")
+                r["review"] = None
+            r["error"] = error
+            r["sent"] = not error and r["rating"] == film["rating"]     # rated again meanwhile: goes once more
+            self._save()
+
     def later(self, key, on=True, api=None):
         """Save a title for later (the TV's title page), or take it off. Only the key comes from the request:
         any device at home may call this, so the title, year, genres, overview and pictures (shown on the TV,
@@ -1095,12 +1152,7 @@ class Recs:
             raise ValueError("bad key")
         entry = None
         if on:
-            media, tid = key.split(":")
-            d = (api or TMDB(load_key(self.state_dir))).get("/%s/%s" % (media, tid))
-            if not d.get("id"):
-                raise ValueError("not on TMDB")
-            d["genre_ids"] = [g["id"] for g in d.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("id"), int)]
-            it = present({"key": key, "media": media, "id": int(tid), "raw": d, "because": {}, "genres": d["genre_ids"], "score": 0.0})
+            it = self._fetch(key, api)
             entry = {k: it.get(k) for k in ("title", "original_title", "year", "media", "tmdb", "genres", "overview",
                                              "rating", "votes", "poster", "backdrop", "thumb")}
             entry["at"] = time.time()
@@ -1139,6 +1191,14 @@ class Recs:
                 del cache[k]
             self._save()
         return item
+
+    def is_title(self, key, title):
+        """Whether a film in the library, by its name there, is this TMDB title (as matched before)."""
+        with self.lock:
+            k = "movie:" + _norm(title)
+            m = (self.data.get("matches") or {}).get(k)
+            lib = (self.data.get("lib_items") or {}).get(k)
+        return key in ("%s:%d" % (m["media"], m["id"]) if m else None, lib["item"]["key"] if lib else None)
 
     def next_air(self, title, after, api=None):
         """The episode of a series that follows `after` (season, episode), by TMDB: {season, episode, date (None
@@ -1332,6 +1392,7 @@ class Recs:
             signals = {k: dict(v) for k, v in (self.data.get("signals") or {}).items()}
             asked = list(self.data.get("asked") or [])
             later = dict(self.data.get("later") or {})
+            rated = dict(self.data.get("rated") or {})
             cache = dict(self.data.get("lists") or {})
             looked = {k: v for k, v in (self.data.get("looked") or {}).items()
                       if time.time() - v.get("at", 0) < LOOKUP_TTL}
@@ -1355,6 +1416,12 @@ class Recs:
         for s in seeds:
             if not s.get("match"):
                 s["match"] = match(api, s, matches)
+        for s in marked_seeds({k: v for k, v in rated.items() if k not in keys}):
+            seeds.append(s)
+        for s in seeds:                       # rated here: that is the opinion, whatever was imported or guessed
+            mine = s["match"] and rated.get("%s:%d" % (s["match"]["media"], s["match"]["id"]))
+            if mine:
+                s.update(rating=mine["rating"], weight=round(rating_weight(mine["rating"]), 4), rated=True)
         live = {s["key"] for s in seeds}      # renamed or deleted titles drop out of the caches
         seeds = merge_same(seeds)
         lists = {}
@@ -1377,6 +1444,7 @@ class Recs:
         # a title only looked for on the sites stays in the row (maybe they did not have it); added ones go
         have = {"%s:%d" % (s["match"]["media"], s["match"]["id"]) for s in seeds
                 if s.get("match") and not (s.get("want") and not signals.get(s["key"], {}).get("add"))}
+        have |= set(rated)
         have |= set(marked)                    # "already watched" never comes back in the row
         library = {_norm(it["series"]) for it in items if it.get("series")}
         unf = unfinished(api, seeds, cache, hidden, marked, library)

@@ -141,6 +141,15 @@
   .recbody .btns { margin-top: 34px; white-space: nowrap; }
   #rec.finding .recbody .btns { visibility: hidden; }   /* the panel is open: its own buttons, the row would run under it */
   .recbody .d { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; max-height: 132px; }
+  /* the viewer's own rating: half stars, a lit copy of each star laid over the dim one */
+  .stars { display: inline-block; font-size: 58px; line-height: 1; letter-spacing: 0; vertical-align: middle; cursor: pointer; }
+  .stars span { display: inline-block; position: relative; width: 66px; color: rgba(255,255,255,.22); }
+  .stars b { position: absolute; left: 0; top: 0; width: 0; overflow: hidden; font-weight: normal; color: #fff; }
+  .stars .half b { width: 29px; }
+  .stars .on b { width: 66px; }
+  .ratebar .n { display: inline-block; width: 90px; font-size: 34px; font-weight: 600; vertical-align: middle; }
+  .ratebar .btn { vertical-align: middle; margin-bottom: 0; }
+  .ratebar .h { font-size: 18px; color: rgba(255,255,255,.6); margin-top: 16px; }
   .recbody .soon { font-size: 16px; color: rgba(255,255,255,.4); margin-top: 18px; }
   /* "Find on sites": a glass panel over the right of the title page */
   .findbox { position: absolute; right: 60px; top: 60px; bottom: 60px; width: 46%; max-width: 820px; display: none; flex-direction: column;
@@ -558,6 +567,7 @@
       recUnfinished = data.unfinished || [];
       recRows = data.rows || [];
       recLater = data.later || [];
+      myRates = data.rated || {};
       if (view === "home" && (had || recItems.length || recUnfinished.length)) { renderHome(); }
     });
   }
@@ -620,6 +630,7 @@
     var r = recByKey(k);
     if (!r) return go("#");
     show("rec");
+    rateOn = null;
     $("recBg").style.backgroundImage = r.backdrop ? "url('" + r.backdrop + "')" : "none";
     var meta = (r.rating ? "<b>★ " + r.rating.toFixed(1) + "</b>" : "") +
       esc([r.year, r.media === "tv" ? "series" : "film", r.votes ? r.votes + " votes" : ""].filter(Boolean).join(" · "));
@@ -643,6 +654,7 @@
       (r.have ? '<div class="btn pri f" tabindex="0" data-' + (r.have.show ? 'show="' + esc(r.have.show) : 'play="' + esc(r.have.id)) + '">' + ICON.play + "Play</div>" :
         sitesOn ? '<div class="btn pri f" tabindex="0" data-find="' + esc(r.key) + '">' + ICON.find + "Find on sites</div>" : "") +
       '<div class="btn sm f" tabindex="0" data-like="' + esc(r.key) + '">' + ICON.like + "More like this</div>" +
+      (canDel ? '<div class="btn sm f" tabindex="0" data-rate="' + esc(r.key) + '">' + ICON.star + (myRates[r.key] ? "Rated " + starText(myRates[r.key]) : "Rate") + "</div>" : "") +
       (r.source !== "lib" && !r.have ? '<div class="btn sm f" tabindex="0" data-later="' + esc(r.key) + '">' + laterLabel(r.key) + "</div>" : "") +
       (mine ? '<div class="btn sm f" tabindex="0" data-watched="' + esc(r.key) + '">' + ICON.seen +
         (r.source === "unfinished" ? "Finished it" : "Already watched") + "</div>" +
@@ -651,6 +663,7 @@
     findClose();
     focusEl(focusables()[0]);
     if (likeBack && likeFor && likeFor.key === k && likeRes.length) likeResults();   // back from one of its titles
+    else if (rateAuto === k) { rateAuto = null; rateStart(r); }   // OK on the card at a film's credits, or "Rate" on the series page
     else if (likeAuto === k) { likeAuto = null; likeStart(r); }   // "More like this" pressed on the series page or at the credits
   }
   function dropRec(k, msg) {
@@ -695,17 +708,59 @@
     el.innerHTML = laterLabel(k);
     toast(on ? "Saved for later: it is on Home" : "Removed from Later");
   }
+  // The viewer's own rating, 1-10 as half stars. The buttons' row turns into the stars: ◀ ▶ change, OK saves,
+  // Back leaves it. canDel: only this Mac's own TV may, the rating can end up in a public profile (server.py).
+  var myRates = {}, rateOn = null, rateAuto = null;
+  function starText(n) { return (n > 1 ? Math.floor(n / 2) : "") + (n % 2 ? "½" : ""); }
+  function rateStart(r) {
+    if (!r) return;
+    recActed = true; likeBack = false;
+    rateOn = { r: r, n: myRates[r.key] || 7 };
+    $("recBody").querySelector(".btns").innerHTML = '<div class="ratebar"><div class="stars" id="stars"></div> <span class="n" id="starN"></span>' +
+      '<div class="btn pri f" tabindex="0" data-ratesave="1">Save</div><div class="h">◀ ▶ change · OK — save · Back — cancel</div></div>';
+    $("stars").onclick = function (e) {      // with a pointer: the half of the star under it
+      e.stopPropagation();
+      var b = $("stars").getBoundingClientRect();
+      rateStep(Math.ceil((e.clientX - b.left) / b.width * 10) - rateOn.n);
+    };
+    rateStep(0);
+    focusEl(focusables()[0]);
+  }
+  function rateStep(d) {
+    var n = rateOn.n = Math.max(1, Math.min(10, rateOn.n + d)), h = "";
+    for (var i = 1; i <= 5; i++) h += '<span class="' + (n >= 2 * i ? "on" : n === 2 * i - 1 ? "half" : "") + '">★<b>★</b></span>';
+    $("stars").innerHTML = h;
+    $("starN").innerHTML = starText(n);
+  }
+  function rateEnd() {                       // back to the buttons, on the one that was pressed
+    var k = rateOn.r.key;
+    renderRec(k);
+    focusEl($("recBody").querySelector("[data-rate]"));
+  }
+  function rateSave() {
+    var k = rateOn.r.key, n = rateOn.n, old = myRates[k];
+    myRates[k] = n;
+    rateEnd();
+    xhr("POST", "/api/recs/rate", { key: k, rating: n }, function (err, d, text) {
+      if (!err) return toast("Rated " + starText(n) + " ★");
+      if (old) myRates[k] = old; else delete myRates[k];
+      toast("Could not save it: " + errText(err, text));
+      if (view === "rec" && recOpen === k && !rateOn && !findStage) rateEndAt(k);
+    });
+  }
+  function rateEndAt(k) { rateOn = { r: { key: k } }; rateEnd(); }
   // a library title (the series page, a film or series that just ended) as a TMDB title: open its page and ask
+  // (rate: open it on the stars instead)
   var likeAuto = null;
-  function likeFromLibrary(title, media, year, el) {
+  function likeFromLibrary(title, media, year, el, rate) {
     if (el) el.className += " wait";
     xhr("GET", "/api/like/lookup?title=" + encodeURIComponent(title) + "&media=" + media + (year ? "&year=" + year : ""), null, function (err, it, text) {
       if (el) el.className = el.className.replace(/ wait/g, "");
-      if (err || !it) return toast(err === 503 ? "“More like this” needs a TMDB key on the Mac" : "Could not find it on TMDB: " + errText(err, text));
+      if (err || !it) return toast(err === 503 ? "This needs a TMDB key on the Mac" : "Could not find it on TMDB: " + errText(err, text));
       var keep = [it];
       for (var i = 0; i < libItems.length; i++) if (libItems[i].key !== it.key) keep.push(libItems[i]);
       libItems = keep.slice(0, 20);
-      likeAuto = it.key;
+      if (rate) rateAuto = it.key; else likeAuto = it.key;
       if (view === "player") location.replace("#rec/" + encodeURIComponent(it.key));   // Back must not replay the credits
       else go("#rec/" + encodeURIComponent(it.key));
     });
@@ -746,6 +801,7 @@
     laterOn: svg('<path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z"/>', true),
     voice: svg('<path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/>'),
     trash: svg('<path d="M4 6.5h16M9.5 6.5V4h5v2.5M6.3 6.5l1 14h9.4l1-14M10.3 10.8v5.6M13.7 10.8v5.6"/>'),
+    star: svg('<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>'),
     seen: svg('<path d="M21 11.1V12a9 9 0 1 1-5.3-8.2"/><path d="M21 4.5L12 13.5l-2.8-2.8"/>'),
     down: svg('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.7A2.3 2.3 0 0 1 22 4v7a2.3 2.3 0 0 1-2.3 2H17"/>')
   };
@@ -1194,6 +1250,7 @@
       (showInfo[currentShow] && showInfo[currentShow].note ? '<div class="show-sub warn">⚠ Can\'t check for new episodes: ' + esc(showInfo[currentShow].note) + "</div>" : "") +
       '<div class="show-acts">' + (voice ? '<div class="btn sm f" tabindex="0" data-voice="1">' + ICON.voice + "Voice-over · " + esc(voice) + "</div>" : "") +
       '<div class="btn sm f" tabindex="0" data-likeshow="1">' + ICON.like + "More like this</div>" +
+      (canDel ? '<div class="btn sm f" tabindex="0" data-rateshow="1">' + ICON.star + "Rate</div>" : "") +
       (canDel ? '<div class="btn sm f" tabindex="0" data-del="1">' + ICON.trash + "Delete…</div>" : "") + "</div></div>";
     if (keys.length > 1) {
       html += '<div class="sbar"><div class="sline line">';
@@ -1210,7 +1267,7 @@
       if (showSig.html === html) return;
       var ae = document.activeElement, sc = $("showScroll"), top = sc.scrollTop, line = sc.querySelector(".sline"),
         left = line ? line.scrollLeft : 0, attr = null;
-      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow", "data-voice", "data-del"]; a < names.length; a++)
+      if (ae) for (var a = 0, names = ["data-play", "data-season", "data-likeshow", "data-rateshow", "data-voice", "data-del"]; a < names.length; a++)
         if (ae.getAttribute && ae.getAttribute(names[a]) != null) attr = [names[a], ae.getAttribute(names[a])];
       sc.innerHTML = html;
       showSig = { show: currentShow, html: html };
@@ -1411,10 +1468,13 @@
     if (el.getAttribute("data-voice")) return voiceOpen({ show: currentShow });
     var vc = el.getAttribute("data-vc");
     if (vc) return voicePick(+vc);
-    if (el.getAttribute("data-likeshow")) {
+    if (el.getAttribute("data-likeshow") || el.getAttribute("data-rateshow")) {
       var se = groups().shows[currentShow] || [];
-      return likeFromLibrary(currentShow, "tv", se.length ? se[0].year : null, el);
+      return likeFromLibrary(currentShow, "tv", se.length ? se[0].year : null, el, !!el.getAttribute("data-rateshow"));
     }
+    var rt = el.getAttribute("data-rate");
+    if (rt) return rateStart(recByKey(rt));
+    if (el.getAttribute("data-ratesave")) return rateSave();
     var lk = el.getAttribute("data-like");
     if (lk) return likeStart(recByKey(lk));
     var lo = el.getAttribute("data-lo");
@@ -1866,13 +1926,14 @@
     saveProgress(true);
     if (!startNextCountdown(5) && !endOffer) back();   // the "More like this" card stays until OK or Back
   });
-  // nothing after this one (the last episode in the library, or a film): at the credits, offer "More like this".
-  // Only offered: nothing opens unless the viewer presses OK.
+  // nothing after this one: at the credits, offer to rate a film, or "More like this" for a series (the last
+  // episode in the library). Only offered: nothing opens unless the viewer presses OK.
   var endOffer = null;
   function offerMoreLike() {
     if (!playing || nextTimer) return;
-    endOffer = { title: playing.series || playing.title, media: playing.series ? "tv" : "movie", year: playing.year };
-    $("nextHead").innerHTML = 'Finished <span class="k">OK — more like this · Back — hide</span>';
+    endOffer = { title: playing.series || playing.title, media: playing.series ? "tv" : "movie", year: playing.year,
+      rate: !playing.series && !!canDel };
+    $("nextHead").innerHTML = 'Finished <span class="k">OK — ' + (endOffer.rate ? "rate it" : "more like this") + " · Back — hide</span>";
     $("nextTitle").innerHTML = esc(endOffer.title);
     $("next").className = "next on";
     nextTimer = true;
@@ -2000,6 +2061,13 @@
       e.preventDefault();
       return;
     }
+    if (view === "rec" && rateOn) {         // the stars take the keys
+      if (k === K.LEFT || k === K.RIGHT) rateStep(k === K.LEFT ? -1 : 1);
+      else if (k === K.OK) rateSave();
+      else if (k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) rateEnd();
+      e.preventDefault();
+      return;
+    }
     if (view === "search" && k === K.BKSP) { kbType("\b"); e.preventDefault(); return; }
     if ((k === K.BACK || k === K.S_BACK || k === K.BKSP || k === K.ESC) && view === "rec" && findStepBack()) {
       e.preventDefault();
@@ -2009,7 +2077,7 @@
       if (view === "player" && nextTimer) hideNext(); else back();
     } else if (view === "player") {
       if (k === K.OK || k === K.SPACE || k === K.PLAYPAUSE || k === K.S_PLAYPAUSE) {
-        if (endOffer) { var eo = endOffer; hideNext(); likeFromLibrary(eo.title, eo.media, eo.year); }
+        if (endOffer) { var eo = endOffer; hideNext(); likeFromLibrary(eo.title, eo.media, eo.year, null, eo.rate); }
         else if (nextTimer) { hideNext(); var n = nextEpisode(playing); if (n) location.replace("#play/" + encodeURIComponent(n.id)); }
         else { togglePlay(); showOsd(); }
       }

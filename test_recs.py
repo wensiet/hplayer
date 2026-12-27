@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recs  # noqa: E402
@@ -256,6 +257,43 @@ class RecsTest(unittest.TestCase):
         m = {"id": 9, "media": "movie", "title": "Плохой", "genres": []}
         same = [{"key": "movie:bad", "weight": 1.0, "match": m}, {"key": "movie:плохой", "weight": -0.5, "rated": True, "match": dict(m)}]
         self.assertEqual([s["key"] for s in recs.merge_same(same)], ["movie:плохой"])
+
+    def test_rated_on_the_tv(self):
+        r, out = self.run_engine()
+        api, target = FakeTMDB(), out[0]
+        details = {"id": target["tmdb"], "title": "T", "release_date": "2020-01-01", "genres": [{"id": 18}]}
+        with mock.patch.object(FakeTMDB, "get", return_value=details):
+            for bad in (0, 11, 7.5, True, None, "8"):
+                with self.assertRaises(ValueError):
+                    r.rate("movie:77", bad, api=api)
+            with self.assertRaises(ValueError):
+                r.rate("movie:77/../1", 8, api=api)
+            r.rate("movie:77", 8, day="2026-12-24", api=api)
+            r.rate(target["key"], 2, api=api)
+        self.assertNotIn(target["key"], [i["key"] for i in r.status()["items"]])       # rated: seen, out of the row
+        self.assertEqual(r.status()["rated"], {"movie:77": 8, target["key"]: 2})
+        (key, film), = [x for x in r.to_send() if x[0] == "movie:77"]                  # series are not sent
+        self.assertEqual((film["rating"], film["watched"]), (8, "2026-12-24"))
+        r.sent(key, film, "no answer", unsure=True)
+        film = dict(r.to_send())[key]
+        self.assertIsNone(film["watched"])                    # maybe saved: never a second diary entry
+        r.sent(key, film)
+        self.assertNotIn(key, dict(r.to_send()))
+        with mock.patch.object(FakeTMDB, "get", return_value=details):
+            r.rate("movie:77", 9, day="2026-12-24", api=api)
+        self.assertEqual((dict(r.to_send())[key]["rating"], dict(r.to_send())[key]["watched"]), (9, None))
+        r.sent(key, dict(film, rating=8))                     # rated again while the old one was on its way
+        self.assertIn(key, dict(r.to_send()))
+
+    def test_a_rating_here_replaces_the_imported_one(self):
+        r = recs.Recs(self.dir)
+        r.data["history"] = [{"title": "Чужая оценка", "year": 2000, "media": "movie", "rating": 10, "at": NOW}]
+        r.data["matches"] = {"movie:чужая оценка": {"id": 77, "media": "movie", "title": "Чужая оценка", "genres": []}}
+        r.data["rated"] = {"movie:77": {"title": "Чужая оценка", "year": 2000, "media": "movie", "tmdb": 77, "genres": [], "rating": 1, "at": NOW}}
+        seen = {}
+        with mock.patch.object(recs, "score", side_effect=lambda seeds, *a, **k: seen.update(s={s["title"]: s["weight"] for s in seeds}) or []):
+            r.compute(self.items, self.progress, api=FakeTMDB())
+        self.assertEqual(seen["s"]["Чужая оценка"], -0.5)
 
     def test_same_title_under_two_names_counts_once(self):
         m = {"id": 9003, "media": "movie", "title": "Фильм Дельта", "genres": []}
