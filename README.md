@@ -77,7 +77,7 @@ Nothing gets installed, everything lives in this folder:
     ./hplayer tv install-app [passphrase]   # LG: install the hplayer app (Developer Mode, see below)
     python3 tv.py button HOME   # press a remote button (HOME, BACK, ENTER, UP, BLUE, ...)
 
-While the server is running, the Mac does not go to sleep (`caffeinate -i`). The port is set with `HPLAYER_PORT`, the folder with `HPLAYER_INPUTS`. If you open the server by a name like `nas.home.arpa`, add it to `HPLAYER_HOSTS` (comma-separated), otherwise you get a 403.
+The Mac does not go to sleep while hplayer is open on the TV or something is downloading, and for 15 minutes after that. Asleep, it does not answer the TV: wake it first, or put `HPLAYER_AWAKE=always` into `state/env` to keep it awake as long as the server runs. The port is set with `HPLAYER_PORT`, the folder with `HPLAYER_INPUTS`. If you open the server by a name like `nas.home.arpa`, add it to `HPLAYER_HOSTS` (comma-separated), otherwise you get a 403.
 
 - **TV:** open `http://<Mac IP>:8080` in the LG browser (`./hplayer status` prints it) and bookmark it.
 - **Admin page:** `http://localhost:8080/admin`: drag&drop upload, metadata, posters, subtitles, bulk episode numbering, deletion, "▶ On TV", a remote, and a Recommendations panel with a "Recompute now" button.

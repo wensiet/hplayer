@@ -881,6 +881,46 @@ class Remote:
 
 REMOTE = Remote()
 
+AWAKE_GRACE = 15 * 60    # keep the Mac awake this long after the last sign of use
+AWAKE_ALWAYS = os.environ.get("HPLAYER_AWAKE", "").strip().lower() == "always"
+
+
+class Awake:
+    """Keeps the Mac from idle-sleeping (caffeinate) while hplayer is in use: the TV page is open (it
+    reports every 2 s, paused or not) or a download runs, plus AWAKE_GRACE. The start counts as use."""
+
+    def __init__(self, downloading, always=AWAKE_ALWAYS):
+        self.downloading, self.always = downloading, always
+        self.proc = None
+        self.touch()
+
+    def touch(self):
+        self.last = time.monotonic()
+
+    def wanted(self):
+        if self.downloading():
+            self.touch()
+        return self.always or time.monotonic() - self.last < AWAKE_GRACE
+
+    def step(self):
+        held = self.proc is not None and self.proc.poll() is None
+        want = self.wanted()
+        if want and not held:      # -w: it goes away with the server, however that ends
+            self.proc = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        elif held and not want:
+            self.proc.terminate()
+            self.proc.wait()
+            self.proc = None
+
+    def loop(self):
+        while True:
+            try:
+                self.step()
+            except Exception as e:   # never let it kill the server
+                print("hplayer: keeping the Mac awake failed:", e)
+            time.sleep(15)
+
+
 # What another device on the network (the TV) may call. Everything else is for this Mac only.
 TV_GET = ("/", "/index.html", "/tv", "/favicon.png", "/api/library", "/api/remote/poll", "/api/recs", "/api/search",
           "/api/like/lookup",                     # a library title as a TMDB title, for "More like this"
@@ -1836,6 +1876,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"seq": REMOTE.push(data)})
             if path == "/api/remote/status":
                 REMOTE.set_status(data, self.client_address[0])
+                AWAKE.touch()
                 job = GRABS.by_id(str(data.get("id") or "")) if data.get("view") == "player" else None
                 lag = job.info() if job else None
                 return self._json({"ok": True, "lag": {"page": lag["page"], "note": lag["note"]}
@@ -2284,6 +2325,8 @@ def recs_status(force=False):
 GRABS = grab.Grabber(GRAB_DIR, INPUTS)
 SERIES = series.Series(os.path.join(os.path.dirname(GRAB_DIR), "series.json"), INPUTS, GRABS)
 
+AWAKE = Awake(lambda: any(j["status"] == "downloading" for j in GRABS.list()))
+
 
 def main():
     os.makedirs(INPUTS, exist_ok=True)
@@ -2292,6 +2335,7 @@ def main():
     SERIES.load()
     threading.Thread(target=retention_loop, daemon=True, name="retention").start()
     threading.Thread(target=tv_button_loop, daemon=True, name="tv-button").start()
+    threading.Thread(target=AWAKE.loop, daemon=True, name="awake").start()
     items = scan_library()
     print("hplayer: %d video(s) in %s" % (len(items), INPUTS))
     for i in items:

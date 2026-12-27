@@ -81,7 +81,7 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 - **`state/env` holds this machine's settings** (`KEY=value` lines: port, browser), `./hplayer` loads it on every command. Why: a port given only to `start` made `status`, `stop` and `tv` look at the wrong one.
 - `./hplayer` — a single bash script: start/stop/status/logs. The PID and the log live in `state/`.
 - **`stop` and `status` check that the pid in `state/server.pid` is our `server.py`.** The file outlives a reboot or a crash, and the same number may then belong to another process: `stop` used to kill it, and `start` refused to start ("already running").
-- `caffeinate -i` keeps the Mac awake while the server is running.
+- **The Mac is kept awake (`caffeinate -i`) only while hplayer is in use**: the TV page is open, even paused or on the home screen, or a download is running, and for 15 minutes after either (and after a start). Why: the server runs all the time on a laptop, and holding it awake for as long as the server ran meant it never slept, on battery too. An open TV page counts, not just playback, because a Mac that falls asleep under someone choosing a film looks like a broken player. The price: a sleeping Mac does not answer the TV or the remote button until it is woken; `HPLAYER_AWAKE=always` brings the old behavior back. The server does this, not `./hplayer`, because only the server knows whether it is in use.
 - Auto-deletion runs once an hour in a background thread. An error in it never brings the server down.
 
 ## Security

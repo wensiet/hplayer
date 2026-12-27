@@ -32,8 +32,7 @@ urls() {
   echo "TV:     http://$ip:$PORT"
   echo "Admin:  http://localhost:$PORT/admin"
 }
-# caffeinate -i keeps the Mac from idle-sleeping while the server runs (display may still sleep).
-run_cmd() { caffeinate -i -w $$ & exec python3 -u "$DIR/server.py"; }
+run_cmd() { exec python3 -u "$DIR/server.py"; }
 
 case "${1:-run}" in
   run|fg)
@@ -44,7 +43,6 @@ case "${1:-run}" in
     cd "$DIR"
     nohup python3 -u "$DIR/server.py" >>"$LOG" 2>&1 &
     echo $! >"$PIDF"
-    caffeinate -i -w "$(cat "$PIDF")" >/dev/null 2>&1 &
     sleep 0.7
     if running; then echo "started (pid $(cat "$PIDF"))"; urls; else echo "failed to start, see: $LOG"; tail -n 20 "$LOG"; exit 1; fi ;;
   stop)

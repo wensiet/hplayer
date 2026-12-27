@@ -70,6 +70,60 @@ class ClientOk(unittest.TestCase):
                     self.assertFalse(ask(TV), bad)                   # not paired: nobody
 
 
+class Awake(unittest.TestCase):
+    """The Mac is kept awake while hplayer is in use, and only then."""
+
+    def setUp(self):
+        self.now, self.busy, self.procs = 1000.0, False, []
+        for p in (mock.patch.object(server.time, "monotonic", side_effect=lambda: self.now),
+                  mock.patch.object(server.subprocess, "Popen", side_effect=self.popen)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def popen(self, args):
+        self.assertEqual(args, ["caffeinate", "-i", "-w", str(os.getpid())])
+        p = mock.Mock()
+        p.poll.return_value = None
+        p.terminate.side_effect = lambda: setattr(p.poll, "return_value", 0)
+        self.procs.append(p)
+        return p
+
+    def held(self, a, after=0):
+        self.now += after
+        a.step()
+        return bool(self.procs) and self.procs[-1].poll() is None
+
+    def test_sleeps_when_idle_and_wakes_up_for_the_tv(self):
+        a = server.Awake(lambda: self.busy, always=False)
+        self.assertTrue(self.held(a))                                 # just started: time to walk to the TV
+        self.assertTrue(self.held(a, server.AWAKE_GRACE - 1))
+        self.assertFalse(self.held(a, 2))
+        a.touch()                                                     # the TV page reports
+        self.assertTrue(self.held(a))
+        self.assertTrue(self.held(a, 60))
+        self.assertEqual(len(self.procs), 2)                          # one caffeinate at a time
+        self.assertFalse(self.held(a, server.AWAKE_GRACE))
+
+    def test_a_download_keeps_it_awake(self):
+        a = server.Awake(lambda: self.busy, always=False)
+        self.busy = True
+        self.assertTrue(self.held(a, server.AWAKE_GRACE * 5))
+        self.busy = False                                             # done: the grace starts now
+        self.assertTrue(self.held(a, server.AWAKE_GRACE - 1))
+        self.assertFalse(self.held(a, 2))
+
+    def test_a_lost_caffeinate_is_started_again(self):
+        a = server.Awake(lambda: self.busy, always=False)
+        self.held(a)
+        self.procs[0].poll.return_value = 1
+        self.assertTrue(self.held(a))
+        self.assertEqual(len(self.procs), 2)
+
+    def test_always(self):
+        a = server.Awake(lambda: self.busy, always=True)
+        self.assertTrue(self.held(a, server.AWAKE_GRACE * 100))
+
+
 class Views(unittest.TestCase):
     def test_watching_again_is_counted(self):
         old = server.PROGRESS_FILE
