@@ -105,7 +105,7 @@ From then on `./hplayer tv`, "▶ On TV" and the Rakuten button open the app ins
 
 ## Mac app
 
-`mac-app/build.sh install` builds `hplayer.app` into `~/Applications` with the Swift compiler from the Command Line Tools (`xcode-select --install`; Xcode is not needed). It is the admin page in its own window, plus a menu bar icon: whether the server runs, what plays on the TV (pause, next episode), download progress, "Open at login". A notification pops up when a download finishes or a series you watch gets a new episode. If the server is not running, the app starts it. Build it from the folder you run hplayer from: the app remembers that path.
+`mac-app/build.sh install` builds `hplayer.app` into `~/Applications` with the Swift compiler from the Command Line Tools (`xcode-select --install`; Xcode is not needed). It is the admin page in its own window, plus a menu bar icon: whether the server runs, what plays on the TV (pause, next episode), download progress, "Open at login". Closing the window or pressing ⌘Q leaves it in the menu bar, out of the Dock and ⌘Tab; to quit it, use "Quit hplayer" in the menu bar. A notification pops up when a download finishes or a series you watch gets a new episode. If the server is not running, the app starts it. Build it from the folder you run hplayer from: the app remembers that path.
 
 ## Files
 
