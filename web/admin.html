@@ -578,11 +578,17 @@ function warnsOf(it) {
   else if (d && !d.streamable) warns.push("downloading, moov at the end: it can be watched only once the download is done");
   return warns;
 }
-// CDN lags: a link to the site page; opening it and pressing Play hands the server a fresh link
+// a link to the very page the video came from, named by its site: the same film on another site does not help
+function pageLink(page, text) {
+  if (!/^https?:\/\//.test(page || "")) return "";
+  return ` <a class="laglink" href="${esc(page)}" target="_blank" rel="noopener">${esc(text || "open the page")} (${esc(page.split("/")[2])}) ↗</a>`;
+}
+// a download in trouble: opening its page and pressing Play hands the server a fresh link
 function lagLink(it) {
   const d = it.download;
-  if (!d || !d.lag || !/^https?:\/\//.test(d.page || "")) return "";
-  return ` <a class="laglink" href="${esc(d.page)}" target="_blank" rel="noopener">The CDN is slow: open the page and press Play ↗</a>`;
+  if (!d) return "";
+  if (d.lag) return pageLink(d.page, "The CDN is slow: open the page and press Play");
+  return d.status === "expired" || d.status === "error" || (d.remote && d.note) ? pageLink(d.page) : "";
 }
 // where a series stands: the episode watched last; if finished, the one after it
 function resumeOf(g) {
@@ -688,7 +694,7 @@ function filmRow(it) {
     <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="pthumb"><span${artStyle(it.poster)}></span></td>
     <td class="tl"><div class="tt">${now ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
-      <div class="sub">${esc(bits.join(" · "))}</div>${warnsOf(it).length ? `<div class="warn">⚠ ${esc(warnsOf(it)[0])}</div>` : ""}</td>
+      <div class="sub">${esc(bits.join(" · "))}</div>${warnsOf(it).length ? `<div class="warn">⚠ ${esc(warnsOf(it)[0])}${lagLink(it)}</div>` : ""}</td>
     <td class="pr">${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}</td>
     <td class="act">${selectMode ? "" : `<button data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button> ${d && d.remote ? "" : '<button class="icon" data-edit title="Details">•••</button>'}`}</td></tr>`;
 }
@@ -1041,13 +1047,13 @@ async function loadGrabs() {
       : [j.status === "error" ? "error: " + (j.error || "") : GRAB_STATUS[j.status] || j.status, j.total ? `${size(j.have)} of ${size(j.total)}` : ""];
     const bad = j.status === "error" || j.status === "expired";
     return `<div class="dli"><div class="nm"><div title="${esc(j.id)}">${esc(name)}</div>
-      <div class="meta ${bad ? "bad" : going ? "live" : ""}">${esc(bits.filter(Boolean).join(" · "))}${j.page && (bad || j.lag) ? ` <a class="laglink" href="${esc(j.page)}" target="_blank">open the page ↗</a>` : ""}</div>
+      <div class="meta ${bad ? "bad" : going ? "live" : ""}">${esc(bits.filter(Boolean).join(" · "))}${bad || j.lag ? pageLink(j.page) : ""}</div>
       ${j.note ? `<div class="meta bad">${esc(j.note)}</div>` : ""}
       <div class="pbar"><i style="width:${(f * 100).toFixed(1)}%"></i></div></div>
       <button class="ghost x" data-gcancel="${esc(j.key)}" title="Cancel and delete what was downloaded">✕</button></div>`;
   }).join("");
   const pad = (n) => String(n).padStart(2, "0");
-  $("grabsQueue").innerHTML = queue.length ? `<div class="gq"><span>Queued: ${queue.slice(0, 6).map((q) => `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.length > 6 ? ` and ${queue.length - 6} more` : ""}${r.queue.note ? `<br><span class="bad">${esc(r.queue.note)}</span>` : ""}</span>
+  $("grabsQueue").innerHTML = queue.length ? `<div class="gq"><span>Queued: ${queue.slice(0, 6).map((q) => `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.length > 6 ? ` and ${queue.length - 6} more` : ""}${r.queue.note ? `<br><span class="bad">${esc(r.queue.note)}${pageLink(r.queue.page)}</span>` : ""}</span>
     <button class="ghost x" id="gqClear" title="Clear the queue">✕</button></div>` : "";
   grabsTimer = setTimeout(loadGrabs, live.length || queue.length ? 2000 : 10000);
 }

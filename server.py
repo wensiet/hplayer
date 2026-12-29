@@ -1113,12 +1113,16 @@ def tv_button_loop():
     import tv
     if not tv.load_conf().get("key") or "apps" not in tv.find().features:
         return   # not paired, or a TV that does not say which app is in front
-    last_fired = 0.0
+    last_fired = last_search = 0.0
     while True:
         t = None
         try:
             t = tv.find(timeout=5)
             if not t.reachable(timeout=2):
+                if time.time() - last_search > 60:   # off, or at a new address: a search is dearer than a probe
+                    last_search = time.time()
+                    if t.relocate():
+                        continue
                 t = None
                 time.sleep(10)
                 continue

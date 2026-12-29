@@ -164,6 +164,17 @@ class QueueAndSameFile(unittest.TestCase):
         self.assertEqual(g.added, [1])                    # one at a time: the next waits for this one (an expired one does not count)
         self.assertEqual(len(g.queue), 3)
 
+    def test_queue_that_got_no_link_says_which_page_to_open(self):
+        from unittest import mock
+        g, _types = self.grabber()
+        g.queue = [{"series": "S", "season": 5, "episode": 1, "quality": 1080, "page": "https://site.example/s.html"}]
+        g._fresh_url = mock.Mock(side_effect=ValueError("the player gave no link"))
+        with mock.patch.object(grab.time, "sleep"):
+            g._pump()
+        info = g.queue_info()
+        self.assertIn("S05E01", info["note"])
+        self.assertEqual(info["page"], "https://site.example/s.html")
+
     def test_same_file_without_quality_directory(self):
         from unittest import mock
         g, types = self.grabber()

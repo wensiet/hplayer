@@ -1104,6 +1104,6 @@ class Grabber:
 
     def queue_info(self):
         with self.lock:
-            return {"note": self.queue_note,
+            return {"note": self.queue_note, "page": self.queue[0].get("page") if self.queue else None,   # where to fix it
                     "items": [{"series": q["series"], "season": q["season"], "episode": q["episode"],
                                "voice": q.get("voice"), "quality": q["quality"]} for q in self.queue]}

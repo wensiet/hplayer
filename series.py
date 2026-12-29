@@ -414,7 +414,7 @@ class Series:
                     "has_meta": False, "url": "/media/" + "/".join(map(_q, iid.split("/"))), "poster": poster,
                     "subtitles": None, "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": {"remote": True, "streamable": True, "have": 0, "total": None,
-                                 "status": "queued" if iid in queued else "remote", "note": note},
+                                 "status": "queued" if iid in queued else "remote", "note": note, "page": sub.get("page")},
                 })
         return items
 

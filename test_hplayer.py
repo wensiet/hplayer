@@ -688,6 +688,44 @@ class WebOSApp(unittest.TestCase):
             self.assertEqual(fs.called, not in_app)
 
 
+class TvMoved(unittest.TestCase):
+    """The router gave the paired TV another address."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = mock.patch.object(tv, "CONF", os.path.join(d.name, "tv.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        tv.save_conf({"kind": "lg", "ip": "192.168.1.30", "key": "k", "cert_sha256": "ours", "macs": ["aa:bb:cc:dd:ee:ff"]})
+
+    def relocate(self, certs):
+        def ws(ip, port, path="/", timeout=10):
+            if ip not in certs:
+                raise OSError("no route to host")
+            return mock.Mock(fingerprint=certs[ip])
+        hits = [("samsung", "192.168.1.20")] + [("lg", ip) for ip in certs]
+        with mock.patch.object(tv, "discover", return_value=hits), mock.patch.object(tv, "WS", side_effect=ws), \
+                mock.patch("builtins.print"):
+            t = tv.find()
+            return t.relocate(), t.host, tv.load_conf()
+
+    def test_found_by_its_certificate_and_saved(self):
+        ok, host, conf = self.relocate({"192.168.1.40": "another", "192.168.1.51": "ours"})
+        self.assertEqual((ok, host, conf["ip"], conf["key"]), (True, "192.168.1.51", "192.168.1.51", "k"))
+
+    def test_another_tv_is_not_ours(self):
+        ok, host, conf = self.relocate({"192.168.1.40": "another"})
+        self.assertEqual((ok, host, conf["ip"]), (False, "192.168.1.30", "192.168.1.30"))
+
+    def test_connect_follows_the_tv(self):
+        sock = mock.Mock(fingerprint="ours")
+        with mock.patch.object(tv, "discover", return_value=[("lg", "192.168.1.51")]), mock.patch("builtins.print"), \
+                mock.patch.object(tv, "WS", side_effect=[OSError("host is down"), sock, sock]), \
+                mock.patch.object(tv.LG, "_register", return_value="k"):
+            self.assertEqual(tv.find().connect().host, "192.168.1.51")
+
+
 class SamsungWake(unittest.TestCase):
     """A Samsung in standby answers on the network and says PowerState "standby": that is not "on"."""
 
