@@ -21,6 +21,7 @@ DARK = 0.8             # a credits frame: at least this share is near-black, wit
 MIN_LENGTH = 12.0      # shorter text on black is a caption or a logo
 TO_THE_END = 45.0      # credits run up to the end of the file, give or take the logos...
 LONG = 120.0           # ...or are this long, with a scene after them
+MAX_SHARE = 0.1        # credits are never a bigger part of the video than this: what starts earlier is a scene
 MAX_GAP = 20.0         # a pause inside the credits (black, a logo) up to this long does not split them
 
 
@@ -54,6 +55,7 @@ def find_start(frames, duration, step=STEP):
         else:
             runs.append([t])
     # an early mark is the worst mistake (the end of the story is skipped, the file deleted as watched)
+    runs = [r for r in runs if duration - r[0] <= MAX_SHARE * duration]
     runs = [r for r in runs if duration - r[-1] <= TO_THE_END or r[-1] - r[0] >= LONG]
     runs = [r for r in runs if len(r) * step >= max(MIN_LENGTH, 0.5 * (r[-1] - r[0]))]
     return max(runs, key=lambda r: r[-1] - r[0])[0] if runs else None
