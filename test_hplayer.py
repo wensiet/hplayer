@@ -155,21 +155,34 @@ class EndCredits(unittest.TestCase):
 
     NAMES = [[0.5, 0.5], [0.5, 0.6]]
 
+    @staticmethod
+    def start(frames, before=6000):
+        """find_start() for a tail that comes after `before` seconds of video; counted from the tail's start."""
+        at = endcredits.find_start([dict(f, t=f["t"] + before) for f in frames], before + len(frames) * 3)
+        return None if at is None else at - before
+
     def test_start_of_the_text_on_black(self):
         f = self.frames((300, 0.3, []), (60, 0.95, self.NAMES), (12, 1.0, []), (30, 0.9, self.NAMES), (6, 0.1, []))
-        self.assertEqual(endcredits.find_start(f, len(f) * 3), 300)
+        self.assertEqual(self.start(f), 300)
 
     def test_longest_run_wins(self):   # a dark scene with letters before, a scene and more names after
         f = self.frames((60, 0.3, []), (39, 0.85, [[0.7, 0.8]]), (240, 0.3, []), (150, 0.95, self.NAMES),
                         (60, 0.2, []), (30, 0.95, self.NAMES))
-        self.assertEqual(endcredits.find_start(f, len(f) * 3), 339)
+        self.assertEqual(self.start(f), 339)
+
+    def test_never_more_than_a_tenth_of_the_video(self):
+        f = self.frames((300, 0.3, []), (150, 0.95, self.NAMES))
+        self.assertEqual(endcredits.find_start(f, 1600), None)      # placed at 300 of 1600: not even near the end
+        shift = lambda d: [dict(x, t=x["t"] + d - 450) for x in f]   # the same tail at the end of a video of d seconds
+        self.assertEqual(endcredits.find_start(shift(1600), 1600), 1450)
+        self.assertIsNone(endcredits.find_start(shift(1400), 1400))
 
     def test_not_credits(self):
         logo = [[0.95, 0.95]]
         for f in (self.frames((300, 0.3, []), (6, 0.99, self.NAMES)),                      # a caption
                   self.frames((300, 0.3, logo), (60, 0.9, logo)),                          # a channel's logo in a dark scene
                   self.frames((300, 0.3, []), (39, 0.85, [[0.7, 0.8]]), (240, 0.3, []))):  # a dark scene with letters, seen
-            self.assertIsNone(endcredits.find_start(f, len(f) * 3))                        # live; real credits not found
+            self.assertIsNone(self.start(f))                        # live; real credits not found
 
     def test_watched_from_the_credits_found(self):
         d = tempfile.mkdtemp()
