@@ -236,7 +236,7 @@ async function loadJobs() {
       const pad = (n) => String(n).padStart(2, "0");
       $("jobs").innerHTML += `<div class="queue"><div class="t row"><span style="flex:1">Queued: ${queue.items.slice(0, 6).map((q) =>
         `S${pad(q.season)}E${pad(q.episode)}`).join(", ")}${queue.items.length > 6 ? ` and ${queue.items.length - 6} more` : ""}</span>
-        <button id="qClear" title="Clear the queue">✕</button></div>${queue.note ? `<div class="bad">${esc(queue.note)}</div>` : ""}</div>`;
+        <button id="qClear" title="Clear the queue">✕</button></div>${queue.note ? `<div class="bad">${esc(queue.note)}${/^https?:/.test(queue.page || "") ? ` <a href="${esc(queue.page)}" target="_blank">open the page ↗</a>` : ""}</div>` : ""}</div>`;
       $("qClear").onclick = async () => { await api("/api/queue/clear", {}); loadJobs(); };
     }
     if (series && series.length) {

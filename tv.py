@@ -223,8 +223,38 @@ class TV:
     def reachable(self, timeout=1.0):
         return reachable(self.host, self.port, timeout)
 
+    def relocate(self):
+        """The paired TV does not answer at its saved address: look for it on the network, the router may
+        have given it a new one. Only the TV with the pinned certificate counts. True: found and saved."""
+        pinned = self.conf.get("cert_sha256")
+        if not pinned:
+            return False
+        try:
+            hits = discover()
+        except OSError:
+            return False
+        for kind, ip in hits:
+            if kind != self.kind or ip == self.host:
+                continue
+            try:
+                ws = WS(ip, self.port, timeout=3)   # no key sent: we do not know yet whose TV this is
+            except OSError:
+                continue
+            ws.close()
+            if ws.fingerprint == pinned:
+                print("hplayer: the TV moved from %s to %s" % (self.host, ip))
+                self.host = self.conf["ip"] = ip
+                save_conf(self.conf)
+                return True
+        return False
+
     def connect(self, pair_wait=60):
-        self.ws = WS(self.host, self.port, self.path, timeout=self.timeout)
+        try:
+            self.ws = WS(self.host, self.port, self.path, timeout=self.timeout)
+        except OSError:
+            if not self.relocate():
+                raise
+            self.ws = WS(self.host, self.port, self.path, timeout=self.timeout)
         pinned = self.conf.get("cert_sha256")
         if pinned and pinned != self.ws.fingerprint:
             self.close()
@@ -267,7 +297,7 @@ class TV:
     def power_on(self, wait=30):
         """Make sure the TV is on with the screen lit: wake it over the LAN if it is off, light the
         screen if it is in 'screen off' mode. Returns what was done: "on", "woke" or "screen"."""
-        if self.reachable():
+        if self.reachable() or self.relocate():
             self.connect(pair_wait=5)
             state = self._screen()
             if state != "standby":
@@ -280,7 +310,7 @@ class TV:
         deadline = time.time() + wait
         while time.time() < deadline:
             self._wake(macs)
-            if self.reachable(timeout=2):
+            if self.reachable(timeout=2) or self.relocate():
                 # An open port is not "on": a TV in standby keeps its network up (and its port open) for a
                 # while. Only the TV itself saying it is on counts.
                 time.sleep(3)   # the TV's service is up a moment after the port opens
