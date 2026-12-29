@@ -30,6 +30,7 @@ import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+import endcredits
 import grab
 import playlist
 import recs
@@ -579,12 +580,39 @@ def save_progress(item_id, position, duration):
         if again and d and float(position) >= 0.25 * d:
             views, again = views + 1, False
         data[item_id] = {"position": float(position), "duration": float(duration), "updated": time.time()}
+        at = CREDITS.get(item_id, d)
+        if at is not None:   # kept here: "watched" must outlive the file
+            data[item_id]["credits"] = at
         if views:
             data[item_id]["views"] = views
         if again:
             data[item_id]["again"] = True
         write_json(PROGRESS_FILE, data)
 
+
+
+def credits_found(item_id, duration, at):
+    """The credits of a file already started: what was watched by the old rule stays watched."""
+    with _progress_lock:
+        data = load_progress()
+        p = data.get(item_id)
+        if not p or abs((p.get("duration") or 0) - duration) > 3:
+            return
+        new = dict(p, credits=at)
+        if series.is_watched(p) and not series.is_watched(new):
+            return
+        data[item_id] = new
+        write_json(PROGRESS_FILE, data)
+
+
+def complete_files():
+    """[(id, path)] of the videos that are all there: the credits are looked for in these."""
+    out = []
+    for i in scan_library():
+        path = os.path.realpath(os.path.join(INPUTS, *i["id"].split("/")))
+        if not is_partial(path) and path.lower().endswith((".mp4", ".m4v", ".mov")):
+            out.append((i["id"], path))
+    return out
 
 
 def clear_progress(item_id):
@@ -1717,7 +1745,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/library":
                 progress = load_progress()
                 new = SERIES.new_ids(progress)
-                out = {"items": [dict(i, progress=progress.get(i["id"]), new=new.get(i["id"])) for i in library_items()],
+                out = {"items": [dict(i, progress=progress.get(i["id"]), new=new.get(i["id"]), credits=CREDITS.get(i["id"])) for i in library_items()],
                        "shows": SERIES.shows()}
                 if may_delete(self.client_address[0], ask=False):   # the TV page shows its delete buttons by this
                     free = shutil.disk_usage(INPUTS).free
@@ -1829,7 +1857,8 @@ class Handler(BaseHTTPRequestHandler):
                     SERIES.prefetch_next(item_id)
                     if float(data.get("position") or 0) > 15:   # as for "Continue": opened by mistake is not started
                         SERIES.drop_new(item_id)
-                return self._json({"ok": True})
+                # found while it plays (it was still downloading when the page got its library)
+                return self._json({"ok": True, "credits": CREDITS.get(item_id, float(data.get("duration") or 0))})
             if path == "/api/meta":
                 full = self._resolve(str(data["id"]))
                 if not full:
@@ -2327,6 +2356,8 @@ def recs_status(force=False):
 
 
 GRABS = grab.Grabber(GRAB_DIR, INPUTS)
+CREDITS = endcredits.Marks(STATE_DIR)
+GRABS.on_done = CREDITS.wake.set
 SERIES = series.Series(os.path.join(os.path.dirname(GRAB_DIR), "series.json"), INPUTS, GRABS)
 
 AWAKE = Awake(lambda: any(j["status"] == "downloading" for j in GRABS.list()))
@@ -2339,6 +2370,7 @@ def main():
     SERIES.load()
     threading.Thread(target=retention_loop, daemon=True, name="retention").start()
     threading.Thread(target=tv_button_loop, daemon=True, name="tv-button").start()
+    threading.Thread(target=CREDITS.loop, args=(complete_files, credits_found), daemon=True, name="credits").start()
     threading.Thread(target=AWAKE.loop, daemon=True, name="awake").start()
     items = scan_library()
     print("hplayer: %d video(s) in %s" % (len(items), INPUTS))

@@ -639,6 +639,8 @@ class Job:
         if not self.linked:
             self.mgr.link(self)
         self.mgr.finish(self)
+        if self.mgr.on_done:
+            self.mgr.on_done()
 
     # -- readers (the HTTP server)
     def wait_available(self, pos, want, timeout):
@@ -666,6 +668,8 @@ class Job:
 
 
 class Grabber:
+    on_done = None               # f(): a download is complete and in the library
+
     def __init__(self, grab_dir, inputs):
         self.dir = grab_dir
         self.inputs = inputs

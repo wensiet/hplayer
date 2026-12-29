@@ -599,8 +599,8 @@ function resumeOf(g) {
   const nx = g[g.indexOf(last) + 1];
   return nx ? { it: nx, at: 0, after: last } : { it: last, at: 0, done: true };
 }
-// watched = into the credits: the last max(5%, min(3 min, 15%)) (same rule as the TV page and the server)
-const watchedP = (p) => !!(p && p.duration) && p.position >= p.duration - Math.min(90, 0.1 * p.duration);   // same as the TV page
+// watched = into the credits: where the server found them, else the last min(90 s, 10%) (same rule as the TV page and the server)
+const watchedP = (p) => !!(p && p.duration) && p.position >= (p.credits || p.duration - Math.min(90, 0.1 * p.duration));
 const isWatched = (it) => watchedP(it.progress);
 const fracOf = (it) => { const p = it.progress; return p && p.duration ? Math.min(1, p.position / p.duration) : 0; };
 // a series episode that is not on disk and not queued: it can be downloaded ahead of watching

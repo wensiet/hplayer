@@ -401,11 +401,11 @@
     var p = it.progress;
     return p && p.duration ? Math.min(1, p.position / p.duration) : 0;
   }
-  // credits: the last min(90 s, 10%) of a video. Past that point it counts as watched and the
-  // "next episode" card is offered (22-min episode: last 90 s; 10-min video: last 60 s)
-  function creditsAt(d) { return d - Math.min(90, 0.1 * d); }
-  function watchedAt(pos, d) { return !!d && pos >= creditsAt(d); }
-  function watched(it) { var p = it.progress; return !!p && watchedAt(p.position, p.duration); }
+  // credits: where the server found them (c), else the last min(90 s, 10%) of a video. Past that point it
+  // counts as watched and the "next episode" card is offered. Same rule as the server and the admin page
+  function creditsAt(d, c) { return c || d - Math.min(90, 0.1 * d); }
+  function watchedAt(pos, d, c) { return !!d && pos >= creditsAt(d, c); }
+  function watched(it) { var p = it.progress; return !!p && watchedAt(p.position, p.duration, p.credits); }
   function dlBadge(it) {
     var d = it.download;
     if (!d) return "";
@@ -1856,7 +1856,7 @@
     }
     var p = it.progress;
     creditsShown = false;
-    resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration) ? p.position - 3 : null);
+    resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration, p.credits) ? p.position - 3 : null);
     resetStall();
     v.src = mediaUrl(it);
     v.load();
@@ -1946,7 +1946,7 @@
   }
   v.addEventListener("timeupdate", function () {
     if (view !== "player" || creditsShown || v.paused || !playing || !isFinite(v.duration)) return;
-    if (watchedAt(v.currentTime, v.duration)) { creditsShown = true; saveProgress(); if (!startNextCountdown(null)) offerMoreLike(); }
+    if (watchedAt(v.currentTime, v.duration, playing.credits)) { creditsShown = true; saveProgress(); if (!startNextCountdown(null)) offerMoreLike(); }
   });
   v.addEventListener("ended", function () {
     saveProgress(true);
@@ -1996,8 +1996,12 @@
     if (!playing || !v.duration || !isFinite(v.duration)) return;
     var pos = done === true ? v.duration : v.currentTime;
     var p = { position: pos, duration: v.duration, updated: Date.now() / 1000 };
-    playing.progress = p;
-    xhr("POST", "/api/progress", { id: playing.id, position: pos, duration: v.duration });
+    var it = playing;
+    if (it.credits) p.credits = it.credits;
+    it.progress = p;
+    xhr("POST", "/api/progress", { id: it.id, position: pos, duration: v.duration }, function (err, r) {
+      if (!err && r) it.credits = p.credits = r.credits;
+    });
   }
 
   function stopPlayer() {

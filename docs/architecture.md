@@ -103,3 +103,11 @@ The LG demuxer gives up if `mdat` starts far from the beginning of the file: at 
 - **There is no token**, deliberately. The TV browser is opened from a bookmark, and typing a token with the remote is inconvenient. If access from outside the home is ever needed, a token is needed.
 - **File names from the extension are sanitized**: `/` and `\` in the title are replaced, and the final path must lie inside `inputs/`. The title comes from the site's page and cannot be trusted.
 - **The server only follows links to the player or to a site page of the shape `/<id>-<slug>.html`** (`playlist.is_embed`) from `/api/queue` and `/api/series/add`. There is no restriction on local network addresses: the CDN and the player can be anywhere, and POSTs from foreign sites are cut off by the Origin check.
+
+## End credits (`endcredits.py`)
+
+- **The credits are found by the picture: near-black frames with text on them, the longest run in the last 20% of the file (at most 15 minutes).** Text that stands in the same place in ordinary frames too (a channel's logo, burned-in subtitles) does not count. The run must also reach the last 45 s of the file or be 2 minutes long. Why: a dark scene with letters in it can come before the credits (seen live, 7 minutes before the end), a scene after them; and a mark that is too early is the worst mistake.
+- **A small Swift helper reads the frames (AVFoundation, Vision), built into `state/bin/` on first use.** Why: no ffmpeg and no Python packages, and macOS has both parts built in. Without the Command Line Tools, or off macOS, nothing is looked for and the fixed rule stays.
+- **Only complete files are looked at: right after a download, at the start and once an hour, one at a time at low priority.** A few seconds per episode. A file is looked at again only when its size changes (`state/credits.json`).
+- **The time found is also written into the title's progress.** Why: retention deletes the file, and "watched" must not change after that. A length that differs by more than 3 s is another file, its credits are not used.
+- **Credits over the picture are not found**, the fixed rule is used. Why: text over a scene cannot be told from signs and captions reliably, and a wrong early mark is worse than the old rule (the episode can be auto-deleted as watched).
