@@ -30,9 +30,10 @@ BROWSER = os.environ.get("HPLAYER_BROWSER", "Google Chrome")   # the macOS app t
 
 
 def is_watched(p):
-    """Into the credits: the last min(90 s, 10%). Same rule as the TV page and admin."""
+    """Into the credits: where they were found (endcredits.py), else the last min(90 s, 10%).
+    Same rule as the TV page and admin."""
     d = p.get("duration") or 0
-    return bool(d) and (p.get("position") or 0) >= d - min(90, 0.1 * d)
+    return bool(d) and (p.get("position") or 0) >= (p.get("credits") or d - min(90, 0.1 * d))
 
 
 REFETCH_EVERY = 6 * 3600   # playlists of series are re-read this often (new episodes, voices catching up)

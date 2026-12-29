@@ -62,7 +62,7 @@ What an agent needs to know (details in [AGENTS.md](AGENTS.md), decisions in [do
 - `state/` and `inputs/` stay out of git: they hold the TV key, progress, downloads and the videos themselves. Do not commit anything from there.
 - Stop only your own: `./hplayer stop`. Do not touch other servers' processes.
 - The code has no dependencies, and that is a deliberate decision. Do not add `requirements.txt` or third-party packages.
-- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (registry of local video source modules, see [docs/sources.md](docs/sources.md)), `series.py` (series with lazy download), `tv.py` (TV control: one interface, LG and Samsung connectors), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
+- Modules: `server.py` (HTTP, library, streaming with Range), `grab.py` (resumable MP4 download in chunks), `playlist.py` (registry of local video source modules, see [docs/sources.md](docs/sources.md)), `series.py` (series with lazy download), `endcredits.py` + `endcredits.swift` (finds where the credits start), `tv.py` (TV control: one interface, LG and Samsung connectors), `web/` (the TV player and the admin page), `ext/` (the Chrome extension).
 
 ## Running
 

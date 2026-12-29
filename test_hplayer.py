@@ -13,6 +13,7 @@ from unittest import mock
 import grab
 import playlist
 import series
+import endcredits
 import server
 import tv
 
@@ -140,6 +141,72 @@ class Views(unittest.TestCase):
             self.assertNotIn("views", server.load_progress()["g"])
         finally:
             server.PROGRESS_FILE = old
+
+
+class EndCredits(unittest.TestCase):
+    """Frames as endcredits.swift reports them: a scene has no text, credits are text on black."""
+
+    @staticmethod
+    def frames(*parts):
+        out = []
+        for seconds, dark, text in parts:
+            out += [{"t": 3.0 * (len(out) + i), "dark": dark, "text": text} for i in range(seconds // 3)]
+        return out
+
+    NAMES = [[0.5, 0.5], [0.5, 0.6]]
+
+    def test_start_of_the_text_on_black(self):
+        f = self.frames((300, 0.3, []), (60, 0.95, self.NAMES), (12, 1.0, []), (30, 0.9, self.NAMES), (6, 0.1, []))
+        self.assertEqual(endcredits.find_start(f, len(f) * 3), 300)
+
+    def test_longest_run_wins(self):   # a dark scene with letters before, a scene and more names after
+        f = self.frames((60, 0.3, []), (39, 0.85, [[0.7, 0.8]]), (240, 0.3, []), (150, 0.95, self.NAMES),
+                        (60, 0.2, []), (30, 0.95, self.NAMES))
+        self.assertEqual(endcredits.find_start(f, len(f) * 3), 339)
+
+    def test_not_credits(self):
+        logo = [[0.95, 0.95]]
+        for f in (self.frames((300, 0.3, []), (6, 0.99, self.NAMES)),                      # a caption
+                  self.frames((300, 0.3, logo), (60, 0.9, logo)),                          # a channel's logo in a dark scene
+                  self.frames((300, 0.3, []), (39, 0.85, [[0.7, 0.8]]), (240, 0.3, []))):  # a dark scene with letters, seen
+            self.assertIsNone(endcredits.find_start(f, len(f) * 3))                        # live; real credits not found
+
+    def test_watched_from_the_credits_found(self):
+        d = tempfile.mkdtemp()
+        marks = endcredits.Marks(d)
+        with mock.patch.object(server, "PROGRESS_FILE", os.path.join(d, "progress.json")), \
+                mock.patch.object(server, "CREDITS", marks):
+            watched = lambda i: server.series.is_watched(server.load_progress()[i])
+            server.save_progress("film", 6600, 7000)
+            server.save_progress("old", 1285, 1345)             # watched by the old rule, the credits are later
+            self.assertFalse(watched("film"))
+            server.credits_found("film", 7000.5, 6530)
+            server.credits_found("old", 1345, 1307)
+            self.assertTrue(watched("film"))
+            self.assertTrue(watched("old"))
+            marks.marks = {"show": {"size": 1, "duration": 1345, "at": 1307}}
+            server.save_progress("show", 1285, 1345)
+            self.assertFalse(watched("show"))                   # the last scene still runs
+            server.save_progress("show", 1308, 1345)
+            self.assertTrue(watched("show"))
+            server.save_progress("show", 1285, 1400)            # another file: the old rule
+            self.assertNotIn("credits", server.load_progress()["show"])
+
+    def test_each_file_is_looked_at_once(self):
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "a.mp4")
+        with open(path, "wb") as f:
+            f.write(b"x")
+        got = []
+        with mock.patch.object(endcredits, "helper", return_value="tool"), mock.patch("builtins.print"), \
+                mock.patch.object(endcredits, "detect", return_value=(100.0, 80.0)) as detect:
+            endcredits.Marks(d).scan([("a.mp4", path)], lambda *a: got.append(a))
+            endcredits.Marks(d).scan([("a.mp4", path)], lambda *a: got.append(a))   # read back from the file
+            self.assertEqual((detect.call_count, got), (1, [("a.mp4", 100.0, 80.0)]))
+            with open(path, "ab") as f:
+                f.write(b"y")
+            endcredits.Marks(d).scan([("a.mp4", path)])
+            self.assertEqual(detect.call_count, 2)
 
 
 class Discovery(unittest.TestCase):
