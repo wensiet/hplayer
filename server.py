@@ -8,7 +8,7 @@ Layout:
     inputs/Show.S01E02.mp4     the video
     inputs/Show.S01E02.json    optional metadata (title, series, season, episode, ...)
     inputs/Show.S01E02.jpg     optional poster (.jpg / .jpeg / .png / .webp)
-    inputs/Show.S01E02.srt     optional subtitles (.srt or .vtt)
+    inputs/Show.S01E02.srt     optional subtitles (.srt or .vtt); Show.S01E02.English.srt: one of several
 
 Subfolders are fine. Only the Python standard library is used.
 """
@@ -48,7 +48,7 @@ GRAB_DIR = os.path.abspath(os.environ.get("HPLAYER_GRABS", os.path.join(STATE_DI
 
 VIDEO_EXT = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
 POSTER_EXT = (".jpg", ".jpeg", ".png", ".webp")
-SUB_EXT = (".vtt", ".srt")
+SUB_EXT = grab.SUB_EXT
 CHUNK = 1024 * 1024
 PARTIAL_EXT = (".crdownload", ".part")   # Chrome, Firefox; Safari uses a "<name>.download/" folder
 GROW_TIMEOUT = 120                       # stop waiting for a growing download after this many idle seconds
@@ -426,7 +426,9 @@ def scan_library():
                             "source": os.path.basename(real)}
                 size = total or size
         poster = find_sidecar(base, POSTER_EXT) or find_sidecar(os.path.join(os.path.dirname(full), "folder"), POSTER_EXT)
-        subs = find_sidecar(base, SUB_EXT)
+        subs = [{"title": t or "Subtitles", "url": "/subs/" + quote(os.path.relpath(p, INPUTS).replace(os.sep, "/"))}
+                for t, p in grab.sub_files(full)]
+        voice = meta.get("voice") or series_voice(meta.get("series"))
         items.append({
             "id": item_id,
             "title": str(meta.get("title") or stem),
@@ -440,13 +442,15 @@ def scan_library():
             "has_meta": bool(meta_path),
             "url": "/media/" + q,
             "poster": ("/file/" + quote(os.path.relpath(poster, INPUTS).replace(os.sep, "/"))) if poster else None,
-            "subtitles": ("/subs/" + quote(os.path.relpath(subs, INPUTS).replace(os.sep, "/"))) if subs else None,
+            "subs": subs,
+            # on by themselves: a file put there by hand, or the original voice-over (docs/ux.md)
+            "subs_on": bool(subs) and (subs[0]["title"] == "Subtitles" or bool(ORIGINAL_VOICE.search(voice or ""))),
             "faststart": info["faststart"],
             "download": download,
-            "voice": meta.get("voice") or series_voice(meta.get("series")),
+            "voice": voice,
             "audio_tracks": audio_tracks,
             "audio": _int_or_none(meta.get("audio")) if meta.get("audio") not in (None, "") else
-                     original_track(audio_tracks, meta.get("voice") or series_voice(meta.get("series"))),
+                     original_track(audio_tracks, voice),
             "meta_error": meta_error,
         })
 
@@ -497,7 +501,7 @@ def preparing_items(present_ids):
                     "series": None, "season": None, "episode": None, "year": job.meta.get("year"),
                     "description": job.meta.get("description") or "", "size": 0, "added": job.created,
                     "voice": job.meta.get("voice"),
-                    "has_meta": False, "url": "/media/" + quote(iid), "poster": None, "subtitles": None,
+                    "has_meta": False, "url": "/media/" + quote(iid), "poster": None, "subs": [],
                     "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": dict(info, source="browser", streamable=False, preparing=True)})
     return out
@@ -677,7 +681,7 @@ def is_video(path):
 def item_files(full):
     """The video and the files beside it that belong to it (.json, poster, subtitles)."""
     base = os.path.splitext(full)[0]
-    side = [find_sidecar(base, (ext,)) for ext in (".json",) + POSTER_EXT + SUB_EXT]
+    side = [find_sidecar(base, (ext,)) for ext in (".json",) + POSTER_EXT] + [p for _t, p in grab.sub_files(full)]
     return [f for f in [full] + side if f and os.path.lexists(f)]
 
 
@@ -1902,7 +1906,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/remote/cmd":
                 cmd = str(data.get("cmd"))
-                if cmd not in ("play", "pause", "resume", "toggle", "stop", "seek", "seekto", "audio", "next", "prev"):
+                if cmd not in ("play", "pause", "resume", "toggle", "stop", "seek", "seekto", "audio", "subs", "next", "prev"):
                     return self._err(400, "bad cmd")
                 if cmd == "play" and not self._resolve(str(data.get("id", ""))) and not SERIES.find(str(data.get("id", ""))):
                     return self._err(404)
@@ -2358,6 +2362,7 @@ def recs_status(force=False):
 GRABS = grab.Grabber(GRAB_DIR, INPUTS)
 CREDITS = endcredits.Marks(STATE_DIR)
 GRABS.on_done = CREDITS.wake.set
+GRABS.cookie_for = site_cookie
 SERIES = series.Series(os.path.join(os.path.dirname(GRAB_DIR), "series.json"), INPUTS, GRABS)
 
 AWAKE = Awake(lambda: any(j["status"] == "downloading" for j in GRABS.list()))

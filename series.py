@@ -200,6 +200,7 @@ class Series:
                         continue
                     if job:
                         self.grabs.cancel(job.key, delete=job.status != "done")
+                    grab.remove_downloaded_subs(path)     # timed for the old file
                     for f in (path, os.path.splitext(path)[0] + ".json"):
                         if os.path.lexists(f):
                             os.remove(f)
@@ -413,7 +414,7 @@ class Series:
                     "id": iid, "title": title, "series": sub["name"], "season": s, "episode": e, "voice": v["title"],
                     "year": None, "description": sub.get("description") or "", "size": 0, "added": sub.get("created", 0),
                     "has_meta": False, "url": "/media/" + "/".join(map(_q, iid.split("/"))), "poster": poster,
-                    "subtitles": None, "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
+                    "subs": [], "faststart": True, "audio_tracks": None, "audio": None, "meta_error": None,
                     "download": {"remote": True, "streamable": True, "have": 0, "total": None,
                                  "status": "queued" if iid in queued else "remote", "note": note, "page": sub.get("page")},
                 })
@@ -546,6 +547,7 @@ class Series:
         if not dry_run:
             for path, iid, size, why in gone:
                 base = os.path.splitext(path)[0]
+                grab.remove_downloaded_subs(path)
                 for f in (path, base + ".json"):
                     try:
                         os.remove(f)

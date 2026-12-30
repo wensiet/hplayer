@@ -14,6 +14,7 @@ A source module provides (see docs/sources.md):
                                               or {"kind": "film", "voices": [...]}
     mp4_url(embed, data, quality, size_of, cookie=None) -> (url, quality)   a fresh MP4 link for one item
     resolve(embed, data) -> str               optional: the directory that holds <quality>.mp4 files
+    subtitles(embed, data, cookie=None) -> [{"title", "url"}]   optional: the subtitle files of one item
     video_prefix(url) -> str | None           optional: the part of a link that survives a token refresh
     HINTS = {...}                             optional: what the browser extension should look for
     search(query, year=None, media=None, cookie_for=None, browser=None) -> [{"title", "year", "page", "poster",
@@ -111,6 +112,12 @@ def resolve(embed, data):
     if not callable(getattr(m, "resolve", None)):
         raise NotImplementedError("this source has no quality directory")
     return m.resolve(embed, data)   # a source may raise NotImplementedError for some of its links
+
+
+def subtitles(embed, data, cookie=None):
+    """[{"title": language, "url": .vtt or .srt}] of one item; [] when the source knows none."""
+    f = getattr(_need(embed), "subtitles", None)
+    return f(embed, data, cookie) if callable(f) else []
 
 
 def hints():
