@@ -112,7 +112,7 @@ From then on `./hplayer tv`, "▶ On TV" and the Rakuten button open the app ins
     inputs/Show.S01E02.mp4    video (mp4/m4v/mov/webm), subfolders are fine
     inputs/Show.S01E02.json   {"title","series","season","episode","year","description"}, all optional
     inputs/Show.S01E02.jpg    poster (.jpg/.png/.webp)
-    inputs/Show.S01E02.srt    subtitles (.srt/.vtt)
+    inputs/Show.S01E02.srt    subtitles (.srt/.vtt); several: Show.S01E02.English.srt, Show.S01E02.Русский.srt
 
 Without the JSON, the season and episode are guessed from `S01E02` / `1x02` in the file name, and the series from the folder name.
 
@@ -145,7 +145,7 @@ To take into account what you watched on sites before, copy the watch history pa
 
 ## TV remote
 
-OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles · red button: voice-over · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.
+OK: pause · ◀▶: ±10 s · ▲▼: ±1 min · green button: audio track · yellow button: subtitles (each language in turn, then off) · red button: voice-over · CH+/CH−: previous or next episode · Back: exit. Progress is saved on the Mac, and there is "Continue" and auto-advance to the next episode.
 
 **Deleting** ("Free up space" at the bottom of the home screen, "Delete…" on a series page): an episode, a film or a whole series, after a confirmation. Only the TV paired with the Mac can do it (`./hplayer tv pair`), other devices on the network do not see the buttons. An episode of an added series is erased and downloads again when you play it; films and your own files wait for 3 days under "Recently deleted" in the admin page (`HPLAYER_KEEP_DELETED_DAYS`), less if the disk is nearly full.
 

@@ -55,6 +55,9 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 QUALITIES = (2160, 1440, 1080, 720, 480, 360)
 QUEUE_FILE = "queue.json"
+VIDEO_EXT = (".mp4", ".m4v", ".mov", ".webm")
+SUB_EXT = (".vtt", ".srt")
+MAX_SUBS = 4 << 20           # bytes read of one subtitle file (a film's is about 100 KB)
 
 HLS_MP4_RE = re.compile(r"^(.*?\.mp4):hls:(.*)$", re.I)          # CDN that cuts HLS from an MP4 on the fly
 QUALITY_RE = re.compile(r"/(\d{3,4})\.mp4$", re.I)
@@ -158,6 +161,36 @@ def mp4_ready_offset(head):
             raise ValueError("does not look like an MP4")
         pos += size
     return None
+
+
+def sub_files(video):
+    """The subtitles beside a video: [(title, path)], the one to show first in front. "Film.srt" (put there
+    by hand) has the title ""; "Film.English.vtt" (downloaded with the video) has "English"."""
+    folder, stem = os.path.split(os.path.splitext(video)[0])
+    out = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    for fn in names:
+        root, ext = os.path.splitext(fn)
+        if ext.lower() not in SUB_EXT:
+            continue
+        if root == stem:
+            out.append(("", os.path.join(folder, fn)))
+        elif root.startswith(stem + ".") and "." not in root[len(stem) + 1:] and \
+                not any(os.path.lexists(os.path.join(folder, root + e)) for e in VIDEO_EXT):   # another video's own
+            out.append((root[len(stem) + 1:], os.path.join(folder, fn)))
+    return sorted(out, key=lambda s: (s[0] != "", not s[0].lower().startswith("рус"), s[0], not s[1].lower().endswith(".vtt")))
+
+
+def remove_downloaded_subs(video):
+    for title, path in sub_files(video):
+        if title:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 def read_sidecar(video):
@@ -678,6 +711,7 @@ class Grabber:
         self.queue = []          # series episodes waiting their turn, see enqueue()
         self.queue_note = None
         self.wake = threading.Event()
+        self.cookie_for = lambda url: None   # the viewer's cookies for a site (server.site_cookie)
         self.on_stale = None     # f(src) -> bool: try to get a fresh player link (series.Series.reopen)
         os.makedirs(self.dir, exist_ok=True)
 
@@ -698,6 +732,8 @@ class Grabber:
                 job.total, job.done, job.ready = None, bytearray(), None
             self.jobs[job.key] = job
             job.start()
+            if not any(t for t, _p in sub_files(job.dest)):   # stopped before they came
+                self.fetch_subs(job)
             if job.source:      # links from hours ago point at whatever node was free then: ask again
                 threading.Thread(target=self.swap_link, args=(job,), daemon=True).start()
         threading.Thread(target=self._speed_loop, daemon=True, name="grab-speed").start()
@@ -754,7 +790,62 @@ class Grabber:
                 f.write(data)
         job.save(force=True)
         job.start()
+        self.fetch_subs(job)
         return job, True
+
+    def fetch_subs(self, job):
+        """Every subtitle file the player has for this video, next to it. In the background: the video
+        does not wait for them, and a video without them is still a video."""
+        if job.source or job.meta.get("embed"):
+            threading.Thread(target=self._fetch_subs, args=(job,), daemon=True, name="subs-%s" % job.key).start()
+
+    def _fetch_subs(self, job, tries=3):
+        for n in range(tries):
+            try:
+                got = self._read_subs(job)
+                break
+            except (OSError, ValueError, KeyError) as e:
+                print("hplayer: subtitles for %s: %s" % (job.name, str(e)[:120]))
+                if n + 1 == tries:
+                    return
+                time.sleep(5 * (n + 1))
+        with job.cond:            # not after a cancel: it has cleaned up already
+            if job.status == "cancelled" or not got:
+                return
+            base = os.path.splitext(job.dest)[0]
+            os.makedirs(os.path.dirname(base), exist_ok=True)
+            for title, body in got:
+                path = "%s.%s%s" % (base, title, ".vtt" if body.lstrip(b"\xef\xbb\xbf").startswith(b"WEBVTT") else ".srt")
+                with open(path + ".tmp", "wb") as f:
+                    f.write(body)
+                os.replace(path + ".tmp", path)
+        print("hplayer: subtitles for %s: %s" % (job.name, ", ".join(t for t, _b in got)))
+
+    def _read_subs(self, job):
+        """[(title, file content)] from the player."""
+        src = job.source
+        if src:
+            embed, data, cookie = src["embed"], src["data"], src.get("cookie") or self.cookie_for(src["embed"])
+        else:                     # a film: its voice-over is known by name only
+            embed = job.meta["embed"]
+            cookie = self.cookie_for(embed)
+            voices = playlist.fetch(embed, job.page, cookie).get("voices") or []
+            v = next((v for v in voices if v["title"] == job.meta.get("voice")), voices[0] if len(voices) == 1 else None)
+            if not v:             # another voice-over's subtitles may be timed for another cut
+                print("hplayer: subtitles for %s: the site lists no voice-over %r" % (job.name, job.meta.get("voice")))
+                return []
+            data = v["data"]
+        out = []
+        for s in playlist.subtitles(embed, data, cookie):
+            title = re.sub(r"[^\w()+-]+", " ", s["title"]).strip()[:40] or "Subtitles"
+            if not s["url"].startswith(("http://", "https://")):
+                continue
+            req = urllib.request.Request(s["url"], headers={"User-Agent": UA, "Referer": job.page_url or embed})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                body = r.read(MAX_SUBS)
+            if b"-->" in body:    # an error page is not subtitles
+                out.append((title, body))
+        return out
 
     def refresh(self, url, referer=None):
         """A fresh link for a video we already download: swap it in and resume if it was stuck."""
@@ -845,6 +936,7 @@ class Grabber:
                     pass
             if os.path.islink(job.dest):
                 os.remove(job.dest)
+            remove_downloaded_subs(job.dest)
         with self.lock:
             self.jobs.pop(key, None)
 

@@ -427,6 +427,7 @@
       if (playing && byId[playing.id] && byId[playing.id] !== playing) {
         byId[playing.id].progress = playing.progress || byId[playing.id].progress;
         playing = byId[playing.id];
+        if (view === "player") syncSubs();         // subtitles come a moment after the video
         if (view === "player") osdInfo(playing);   // the chips now see the file's audio tracks
       }
       if (view !== "player") tellNew();
@@ -1561,7 +1562,7 @@
   });
 
   // ---------------------------------------------------------------- player
-  var v = $("v"), osdTimer, progressTimer, pendingSeek = null, seekTimer, nextTimer, resumeAt = null, subsOn = true;
+  var v = $("v"), osdTimer, progressTimer, pendingSeek = null, seekTimer, nextTimer, resumeAt = null;
   var audioSel = {};  // id -> chosen audio track index (this session)
   function defaultAudio(it) {
     var tr = it.audio_tracks;
@@ -1600,7 +1601,7 @@
       var i = currentAudio(), tr = it.audio_tracks[i];
       a.innerHTML = '<span class="dot g"></span><b>Audio</b>' + esc(tr.name || tr.lang || String(i + 1));
     } else a.innerHTML = "";
-    sb.innerHTML = it && it.subtitles ? '<span class="dot y"></span><b>Subtitles</b>' + (subsOn ? "On" : "Off") : "";
+    sb.innerHTML = it && it.subs && it.subs.length ? '<span class="dot y"></span><b>Subtitles</b>' + esc(subLabel()) : "";
   }
   function currentAudio() {
     if (!playing || !playing.audio_tracks) return null;
@@ -1848,12 +1849,8 @@
     osdInfo(it);
     updateNextBtn();
     hideNext();
-    while (v.firstChild) v.removeChild(v.firstChild);
-    if (it.subtitles) {
-      var tr = document.createElement("track");
-      tr.kind = "subtitles"; tr.src = it.subtitles; tr.srclang = "ru"; tr.label = "Subtitles"; tr["default"] = true;
-      v.appendChild(tr);
-    }
+    subUrls = ""; subTracks = [];
+    syncSubs();
     var p = it.progress;
     creditsShown = false;
     resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration, p.credits) ? p.position - 3 : null);
@@ -1988,8 +1985,56 @@
   $("nextBtn").addEventListener("click", function (e) { e.stopPropagation(); gotoEpisode(1); });
   function hideNext() { if (nextTimer !== true) clearInterval(nextTimer); nextTimer = null; endOffer = null; $("next").className = "next"; }
 
+  // ---------------------------------------------------------------- subtitles
+  // subPick: what the viewer chose (this session): a title, "" for off, null: nothing yet, the server says (subs_on)
+  var subPick = null, subTracks = [], subUrls = "";
+  function subIndex() {
+    var s = (playing && playing.subs) || [];
+    if (!s.length || subPick === "" || (subPick == null && !playing.subs_on)) return -1;
+    for (var i = 0; i < s.length; i++) if (s[i].title === subPick) return i;
+    return 0;                              // on, but this video has no such language
+  }
+  function subLabel() { var i = subIndex(); return i < 0 ? "Off" : playing.subs[i].title === "Subtitles" ? "On" : playing.subs[i].title; }
+  function syncSubs() {                    // the <track> elements of what plays, rebuilt only when its files changed
+    var s = (playing && playing.subs) || [], urls = "", i;
+    for (i = 0; i < s.length; i++) urls += s[i].url + "\n";
+    if (urls !== subUrls || !s.length) {
+      while (v.firstChild) v.removeChild(v.firstChild);
+      subTracks = []; subUrls = urls;
+      for (i = 0; i < s.length; i++) {
+        var tr = document.createElement("track");
+        tr.kind = "subtitles"; tr.src = s[i].url; tr.srclang = "und"; tr.label = s[i].title;
+        v.appendChild(tr); subTracks.push(tr);
+      }
+    }
+    applySubs();
+  }
+  function setSub(i) {
+    var s = (playing && playing.subs) || [];
+    if (!s.length) return center("No subtitles");
+    subPick = s[i] ? s[i].title : "";
+    applySubs(); updateChips(); center("Subtitles: " + subLabel());
+  }
+  function cycleSubs() {                   // off → each language → off
+    var n = playing && playing.subs ? playing.subs.length : 0, i = subIndex() + 1;
+    setSub(i < n ? i : -1);
+  }
+
+  // a pointer clicks the chips: the same as their coloured keys
+  function chipClick(fn) {
+    return function (e) {
+      if (fsJustAsked()) return;           // see goFullscreen
+      e.stopPropagation();                 // a click elsewhere on the picture pauses
+      fn(); showOsd();
+    };
+  }
+  $("chipVoice").onclick = chipClick(function () { if (playing) voiceOpen({ id: playing.id }); });
+  $("chipAudio").onclick = chipClick(cycleAudio);
+  $("chipSubs").onclick = chipClick(cycleSubs);
+
   function applySubs() {
-    for (var i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = subsOn ? "showing" : "hidden";
+    var on = subIndex();
+    for (var i = 0; i < subTracks.length; i++) subTracks[i].track.mode = i === on ? "showing" : "disabled";
   }
 
   function saveProgress(done) {
@@ -2120,10 +2165,7 @@
       else if (k === K.CHUP || k === K.NEXT || k === K.S_CHUP || k === K.S_NEXT) gotoEpisode(1);
       else if (k === K.CHDOWN || k === K.PREV || k === K.S_CHDOWN || k === K.S_PREV) gotoEpisode(-1);
       else if (k === K.RED) { if (playing) voiceOpen({ id: playing.id }); }
-      else if (k === K.YELLOW) {
-        subsOn = !subsOn; applySubs(); updateChips(); showOsd();
-        center(playing && playing.subtitles ? (subsOn ? "Subtitles: on" : "Subtitles: off") : "No subtitles");
-      }
+      else if (k === K.YELLOW) { cycleSubs(); showOsd(); }
       else handled = false;
     } else {
       var onHero = document.activeElement && document.activeElement.getAttribute("data-hero");
@@ -2172,6 +2214,7 @@
     else if (c.cmd === "next") gotoEpisode(1);
     else if (c.cmd === "prev") gotoEpisode(-1);
     else if (c.cmd === "audio") { if (c.t != null && c.t !== "") setAudio(+c.t); else cycleAudio(); }
+    else if (c.cmd === "subs") { if (c.t != null && c.t !== "") setSub(+c.t); else cycleSubs(); }
     showOsd();
   }
   // the server says the CDN lags on what is playing: tell the viewer how to help, once a minute at most
@@ -2190,6 +2233,7 @@
       position: view === "player" ? v.currentTime : null, duration: view === "player" && isFinite(v.duration) ? v.duration : null,
       paused: view === "player" ? v.paused : null, buffered: br ? br.end - v.currentTime : null,
       ua: navigator.userAgent, error: lastError, hidden: !!document.hidden, fs: IN_APP || isFullscreen(), app: IN_APP, audio: view === "player" ? currentAudio() : null,
+      sub: view === "player" ? subIndex() : null,
       tracks: view === "player" && v.audioTracks ? v.audioTracks.length : null
     };
   }

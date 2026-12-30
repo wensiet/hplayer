@@ -37,6 +37,10 @@ def resolve(embed, data) -> str: ...          # optional
     # of the same quality (grab.py). Raise NotImplementedError for a link that has no such
     # directory: hplayer then looks for the same file name among the links mp4_url gives.
 
+def subtitles(embed, data, cookie=None) -> list: ...   # optional
+    # The subtitle files the player has for one item: [{"title": "English", "url": ".vtt or .srt"}].
+    # hplayer keeps every one of them next to the video.
+
 def video_prefix(url) -> str | None: ...      # optional
     # The part of a player link that names the video and survives a token refresh. When a player
     # link expires, hplayer reopens the page in the browser and matches the new link by this prefix.

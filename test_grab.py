@@ -1,14 +1,59 @@
 """Downloader: switching a slow series download to a fresh CDN link, A/B judged. Run: python3 test_grab.py"""
 
+import io
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import grab  # noqa: E402
 
 OLD, NEW = "https://old.example/1080.mp4", "https://new.example/1080.mp4"
+
+
+class SubtitlesTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.g = grab.Grabber(os.path.join(self.d, "grabs"), os.path.join(self.d, "in"))
+        os.makedirs(os.path.join(self.d, "in"))
+        self.film = os.path.join(self.d, "in", "Film.mp4")
+
+    def put(self, *names):
+        for n in names:
+            open(os.path.join(self.d, "in", n), "w").close()
+
+    def titles(self):
+        return [t for t, _p in grab.sub_files(self.film)]
+
+    def test_which_files_belong_to_a_video(self):
+        self.put("Film.mp4", "Film.English.vtt", "Film.Русский.vtt", "Film.srt", "Film [2].mp4", "Film [2].srt",
+                 "Film.Two.mp4", "Film.Two.srt", "Film.json")
+        self.assertEqual(self.titles(), ["", "Русский", "English"])
+        grab.remove_downloaded_subs(self.film)
+        self.assertEqual(self.titles(), [""])                       # the viewer's own file stays
+        self.assertTrue(os.path.exists(os.path.join(self.d, "in", "Film.Two.srt")))
+
+    def fetch(self, voice, status="downloading"):
+        job = grab.Job(self.g, {"key": "k", "url": OLD, "name": "Film.mp4", "status": status,
+                                "meta": {"embed": "e", "voice": voice}})
+        voices = {"voices": [{"title": "Dub", "data": "dub"}, {"title": "Original", "data": "orig"}]}
+        subs = lambda e, data, c: [{"title": "En/../glish", "url": "https://c/en"}, {"title": "Bad", "url": "https://c/bad"},
+                                   {"title": "File", "url": "file:///etc/hosts"}] if data == "orig" else []
+        body = lambda req, timeout: io.BytesIO({"https://c/en": b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"}.get(req.full_url, b"<html>"))
+        with mock.patch.object(grab.playlist, "fetch", return_value=voices), \
+             mock.patch.object(grab.playlist, "subtitles", subs), mock.patch.object(grab.urllib.request, "urlopen", body):
+            self.g._fetch_subs(job, tries=1)
+
+    def test_downloaded_next_to_the_film(self):
+        self.fetch("Original")
+        self.assertEqual([os.path.basename(p) for _t, p in grab.sub_files(self.film)], ["Film.En glish.vtt"])
+
+    def test_none_for_an_unknown_voice_or_a_cancelled_download(self):
+        self.fetch("Another cut")
+        self.fetch("Original", status="cancelled")
+        self.assertEqual(self.titles(), [])
 
 
 class FasterLinkTest(unittest.TestCase):

@@ -254,8 +254,8 @@
   .seek:hover { height: 6px; }
   .seek .b { position: absolute; top: 0; bottom: 0; background: rgba(255,255,255,.22); } .seek .p { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-radius: 2px; }
   .np-r { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-  #tvAudioRow { display: none; min-width: 0; } #tvAudioRow.on { display: block; }
-  #tvAudio { width: 200px; max-width: 100%; height: 28px; border-radius: 1000px; padding: 0 12px; }
+  #tvAudioRow, #tvSubsRow { display: none; min-width: 0; } #tvAudioRow.on, #tvSubsRow.on { display: block; }
+  #tvSubs, #tvAudio { width: 200px; max-width: 100%; height: 28px; border-radius: 1000px; padding: 0 12px; }
 
   /* the edit sheet */
   .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; z-index: 50; }
@@ -440,6 +440,7 @@
       <div id="tvNp"></div>
       <div class="np-r">
         <div id="tvAudioRow"><select id="tvAudio" title="Audio track"></select></div>
+        <div id="tvSubsRow"><select id="tvSubs" title="Subtitles"></select></div>
         <button class="icon" id="tvStop" title="Stop and close the film on the TV" hidden><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
         <button id="tvLaunch">Open the player on the TV</button>
       </div>
@@ -618,7 +619,7 @@ function row(it, current) {
     <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="th"><div class="thumb" style="${it.poster ? `background-image:url('${esc(it.poster)}')` : ""}">${it.poster ? "" : esc((it.title[0] || "?").toUpperCase())}</div></td>
     <td class="ep">${esc(ep(it))}</td>
-    <td class="tl"><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
+    <td class="tl"><div class="tt">${playingNow ? "▶ " : ""}${esc(it.title)}${it.subs?.length ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
         <div class="sub">${d && d.remote ? "" : esc(it.description || it.id)}</div>${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns.join(" · ")) : ""}${lagLink(it)}</div>` : ""}</td>
     <td class="pr">${f > 0.01 ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div><div class="sub">${isWatched(it) ? "watched" : fmt(p.position)}</div>` : ""}</td>
     <td class="sz">${d && d.remote ? "" : size(it.size)}</td>
@@ -669,7 +670,7 @@ function filmTile(it) {
       ${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}
       ${f > 0.01 && !isWatched(it) ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}
       <div class="hov"><button class="play" data-play title="Play on the TV" ${d && !d.streamable ? "disabled" : ""}>▶</button>${d && d.remote ? "" : `<button data-edit title="Details">•••</button>`}</div></div>
-    <div class="t" title="${esc(it.title)}">${esc(it.title)}${it.subtitles ? " · CC" : ""}</div>
+    <div class="t" title="${esc(it.title)}">${esc(it.title)}${it.subs?.length ? " · CC" : ""}</div>
     <div class="s ${now ? "now" : ""}">${now ? "▶ on the TV now" : esc(bits.join(" · "))}</div>
     ${warns.length || lagLink(it) ? `<div class="warn">${warns.length ? "⚠ " + esc(warns[0]) : ""}${lagLink(it)}</div>` : ""}
   </div>`;
@@ -693,7 +694,7 @@ function filmRow(it) {
   return `<tr class="lrow ${d && d.remote ? "remote" : ""} ${selected.has(it.id) ? "sel" : ""}" data-id="${esc(it.id)}">
     <td class="ck">${selectMode && !(d && d.remote) ? selmark(selected.has(it.id) ? "on" : "") : ""}</td>
     <td class="pthumb"><span${artStyle(it.poster)}></span></td>
-    <td class="tl"><div class="tt">${now ? "▶ " : ""}${esc(it.title)}${it.subtitles ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
+    <td class="tl"><div class="tt">${now ? "▶ " : ""}${esc(it.title)}${it.subs?.length ? ' <span class="sub" style="display:inline">· CC</span>' : ""}${pillOf(d)}</div>
       <div class="sub">${esc(bits.join(" · "))}</div>${warnsOf(it).length ? `<div class="warn">⚠ ${esc(warnsOf(it)[0])}${lagLink(it)}</div>` : ""}</td>
     <td class="pr">${f > 0.01 && !isWatched(it) ? `<div class="mini"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ""}</td>
     <td class="act">${selectMode ? "" : `<button data-play ${d && !d.streamable ? "disabled" : ""}>▶ On TV</button> ${d && d.remote ? "" : '<button class="icon" data-edit title="Details">•••</button>'}`}</td></tr>`;
@@ -885,7 +886,7 @@ function openEdit(id) {
   }
   $("fPoster").style.backgroundImage = it.poster ? `url('${it.poster}?${Date.now()}')` : "";
   $("fPosterName").textContent = it.poster ? "set" : "none";
-  $("fSubsName").textContent = it.subtitles ? decodeURIComponent(it.subtitles.split("/").pop()) : "none";
+  $("fSubsName").textContent = it.subs?.map((s) => s.title).join(", ") || "none";
   $("fFile").textContent = `inputs/${it.id} · ${size(it.size)}${it.has_meta ? "" : " · metadata guessed from the file name"}`;
   $("modalBg").classList.add("on"); $("fTitle").focus();
 }
@@ -1121,9 +1122,27 @@ async function pollTv() {
     $("tvStop").hidden = !$("tvLaunch").hidden;
     if (html !== lastTvRender) { $("tvNp").innerHTML = html; lastTvRender = html; render(); }
     renderTvAudio(online && tv.view === "player" ? tv : null);
+    renderTvSubs(online && tv.view === "player" ? tv : null);
   } catch { $("tvDot").classList.remove("on"); $("tvState").textContent = "Server unavailable"; }
   setTimeout(pollTv, 1500);
 }
+let tvSubsKey = "", tvSubsAt = 0;
+function renderTvSubs(tv) {
+  const sel = $("tvSubs"), list = (tv && items.find((i) => i.id === tv.id)?.subs) || [];
+  $("tvSubsRow").classList.toggle("on", !!list.length);
+  const key = list.map((s) => s.url).join("|");
+  if (key !== tvSubsKey) {
+    sel.innerHTML = `<option value="-1">Subtitles: off</option>` + list.map((s, i) => `<option value="${i}">${s.title === "Subtitles" ? "Subtitles: on" : "Subtitles: " + esc(s.title)}</option>`).join("");
+    tvSubsKey = key;
+  }
+  // don't fight the user while the list is open or a switch is in flight
+  if (document.activeElement !== sel && Date.now() - tvSubsAt > 4000 && tv?.sub != null) sel.value = String(tv.sub);
+}
+$("tvSubs").addEventListener("change", (e) => {
+  tvSubsAt = Date.now();
+  cmd({ cmd: "subs", t: +e.target.value });
+  e.target.blur();
+});
 let tvAudioKey = "", tvAudioPending = null;
 function renderTvAudio(tv) {
   const row = $("tvAudioRow"), sel = $("tvAudio");
