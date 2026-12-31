@@ -320,6 +320,42 @@
   .toast { position: absolute; top: 40px; left: 50%; width: 680px; margin-left: -340px; text-align: center;
     padding: 18px 26px; border-radius: 34px; font-size: 21px; display: none; z-index: 30; }
   .toast.on { display: block; }
+
+  /* continuous corners (squircles), as on Apple's devices: border-radius is a circle's arc that meets the straight
+     edge abruptly and looked cheap. The TV's browser has no corner-shape, so one SVG shape is cut into nine parts
+     and stretched: as a mask on pictures and rows, as a border-image for the panels and the focus rings (a mask
+     cuts off outer shadows). The *-width is how far the curve reaches: ~1.5 x the border-radius it replaces, which
+     stays as the fallback. Capsules and circles stay border-radius. */
+  @supports (-webkit-mask-box-image-source: none) {
+    .hero, .card .thumb, .ep, .opt, .fi, .fi .pic, .key, .skrow .sk.pic { border-radius: 0;
+      -webkit-mask-box-image-source: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0 48C0 8.64 8.64 0 48 0H52C91.36 0 100 8.64 100 48V52C100 91.36 91.36 100 52 100H48C8.64 100 0 91.36 0 52z'/%3E%3C/svg%3E");
+      -webkit-mask-box-image-slice: 48 fill; -webkit-mask-box-image-width: 33px; }
+    .card .thumb { -webkit-mask-box-image-width: 30px; }
+    .hero { -webkit-mask-box-image-width: 51px; }
+    .opt { -webkit-mask-box-image-width: 25px; }
+    .key { -webkit-mask-box-image-width: 23px; }
+    .fi .pic, .skrow .sk.pic { -webkit-mask-box-image-width: 15px; }
+
+    /* rings: a card's sits outside the picture, a row's and the carousel's along the inner edge */
+    .card:focus:before, .card.focus:before, .ep:focus:after, .ep.focus:after, .hero:after {
+      content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; box-sizing: border-box;
+      border: 1px solid transparent; border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M2.2 48C2.2 10.44 10.44 2.2 48 2.2H52C89.56 2.2 97.8 10.44 97.8 48V52C97.8 89.56 89.56 97.8 52 97.8H48C10.44 97.8 2.2 89.56 2.2 52z' fill='none' stroke='%23fff' stroke-width='4.4'/%3E%3C/svg%3E") 48 / 33px stretch; }
+    .card:focus:before, .card.focus:before { top: -4px; left: -4px; right: -4px; bottom: auto; height: 170px; border-radius: 22px;
+      border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M2.9 48C2.9 11.02 11.02 2.9 48 2.9H52C88.98 2.9 97.1 11.02 97.1 48V52C97.1 88.98 88.98 97.1 52 97.1H48C11.02 97.1 2.9 88.98 2.9 52z' fill='none' stroke='%23fff' stroke-width='5.8'/%3E%3C/svg%3E") 48 / 33px stretch; box-shadow: 0 22px 48px rgba(0,0,0,.6); }
+    .card[data-reload]:before { display: none; }   /* "Refresh" has no picture to ring */
+    .card:focus .thumb, .card.focus .thumb { box-shadow: none; }
+    .card .meta { position: relative; }   /* above the ring's shadow */
+    .card:focus .thumb:after, .card.focus .thumb:after { border-radius: 0; }
+    .ep { position: relative; }
+    .hero:after { border-radius: 0; box-shadow: none; border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0.6 48C0.6 9.13 9.13 0.6 48 0.6H52C90.87 0.6 99.4 9.13 99.4 48V52C99.4 90.87 90.87 99.4 52 99.4H48C9.13 99.4 0.6 90.87 0.6 52z' fill='none' stroke='%23fff' stroke-width='1.2' stroke-opacity='.3'/%3E%3C/svg%3E") 48 / 51px stretch; }
+    .hero:focus:after, .hero.focus:after { border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M2.35 48C2.35 10.57 10.57 2.35 48 2.35H52C89.43 2.35 97.65 10.57 97.65 48V52C97.65 89.43 89.43 97.65 52 97.65H48C10.57 97.65 2.35 89.43 2.35 52z' fill='none' stroke='%23fff' stroke-width='4.7'/%3E%3C/svg%3E") 48 / 51px stretch; }
+
+    /* the panels: the fill and the rim in one picture; nothing to composite over a playing video */
+    .findbox, .kb, .next { background: none; border: 1px solid transparent; box-shadow: 0 13px 50px rgba(0,0,0,.45);
+      border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='%23fff' stop-opacity='.6'/%3E%3Cstop offset='.4' stop-color='%23a6a6a6' stop-opacity='.55'/%3E%3C/linearGradient%3E%3Cpath d='M0.6 48C0.6 9.13 9.13 0.6 48 0.6H52C90.87 0.6 99.4 9.13 99.4 48V52C99.4 90.87 90.87 99.4 52 99.4H48C9.13 99.4 0.6 90.87 0.6 52z' fill='%231c1c1e' fill-opacity='.94' stroke='url(%23g)' stroke-width='1.2'/%3E%3C/svg%3E") 48 fill / 53px stretch; }
+    .kb, .next { border-image-width: 46px; }
+    .next { border-image-width: 37px; }
+  }
 </style>
 </head>
 <body>
