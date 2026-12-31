@@ -18,6 +18,7 @@ picks up where it stopped. Only the Python standard library is used.
 """
 
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -98,6 +99,11 @@ def key_for(mp4_url):
     return hashlib.sha1(path.encode()).hexdigest()[:16]
 
 
+def _public_ip(addr):
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    return ip.is_global and not ip.is_multicast
+
+
 def public_url(url):
     """http(s) and every address of the host is on the internet, not on this Mac or the home network."""
     try:
@@ -105,10 +111,38 @@ def public_url(url):
         if u.scheme not in ("http", "https") or not u.hostname:
             return False
         found = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
-        ips = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in found]
     except ValueError:            # a malformed URL or port
         return False
-    return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
+    return bool(found) and all(_public_ip(a[4][0]) for a in found)
+
+
+# the address really connected to, before the request is sent: a DNS name can answer differently the second time
+def _check_peer(conn):
+    if not _public_ip(conn.sock.getpeername()[0]):
+        conn.close()
+        raise OSError("%s is not at a public address" % conn.host)
+
+
+class _PublicHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _PublicHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTP, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPS, req)
 
 
 class _PublicRedirects(urllib.request.HTTPRedirectHandler):
@@ -118,7 +152,8 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_public = urllib.request.build_opener(_PublicRedirects)
+# no proxy: the peer would be the proxy, not the site
+_public = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicHTTPHandler, _PublicHTTPSHandler, _PublicRedirects)
 
 
 def _request(url, referer, start, end, timeout=30):

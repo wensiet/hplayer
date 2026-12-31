@@ -2,6 +2,7 @@
 
 import io
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -64,6 +65,17 @@ class SubtitlesTest(unittest.TestCase):
             go = lambda to: grab._PublicRedirects().redirect_request(req, None, 302, "", {}, to)
             self.assertEqual(go("https://cdn/b.vtt").full_url, "https://cdn/b.vtt")
             self.assertRaises(grab.urllib.error.HTTPError, go, "http://192.168.1.1/")
+
+    def test_the_address_connected_to_is_checked(self):
+        """The name was public when checked and is this Mac when connected to: no request is sent."""
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        with self.assertRaisesRegex(OSError, "not at a public address"):
+            grab._public.open("http://127.0.0.1:%d/" % srv.getsockname()[1], timeout=5)
+        conn, _ = srv.accept()
+        conn.settimeout(5)
+        self.assertEqual(conn.recv(100), b"")
+        conn.close()
 
     def test_none_for_an_unknown_voice_or_a_cancelled_download(self):
         self.fetch("Another cut")
