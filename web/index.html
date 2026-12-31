@@ -1855,6 +1855,12 @@
     creditsShown = false;
     resumeAt = at != null ? at : (p && p.position > 15 && p.duration && !watchedAt(p.position, p.duration, p.credits) ? p.position - 3 : null);
     resetStall();
+    // nothing of the video before may show or act here: its clock stood until this one had loaded, and a seek
+    // made just before the switch landed in this one
+    clearTimeout(seekTimer); pendingSeek = null;
+    $("pos").style.width = $("buf").style.width = $("knob").style.left = "0";
+    $("cur").innerHTML = fmt(resumeAt || 0);
+    $("dur").innerHTML = $("ends").innerHTML = $("bufInfo").innerHTML = "";
     v.src = mediaUrl(it);
     v.load();
     var pr = v.play(); if (pr && pr["catch"]) pr["catch"](function () {});
@@ -1867,6 +1873,7 @@
     if (resumeAt != null && resumeAt > 0 && resumeAt < v.duration) { v.currentTime = resumeAt; center("▶ " + fmt(resumeAt)); }
     resumeAt = null;
     applySubs();
+    updateOsd();
   });
   v.addEventListener("waiting", function () { $("spin").className = "spin on"; });
   v.addEventListener("playing", function () { $("spin").className = "spin"; trackRefresh(); });
@@ -2100,6 +2107,7 @@
 
   function togglePlay() {
     if (v.paused) { var p = v.play(); if (p && p["catch"]) p["catch"](function () {}); center("▶"); }
+    else if (!v.duration) center("Loading…");   // a second OK on "Next episode" must not leave it paused before it starts
     else { v.pause(); center("❚❚"); }
   }
 
@@ -2110,11 +2118,18 @@
     center((sec > 0 ? "» " : "« ") + fmt(pendingSeek));
     showOsd();
     clearTimeout(seekTimer);
-    seekTimer = setTimeout(function () { v.currentTime = pendingSeek; pendingSeek = null; updateOsd(); }, 500);
+    if (v.ended) hideNext();               // rewinding from the end: no countdown under the viewer's hands
+    seekTimer = setTimeout(function () { var t = pendingSeek; pendingSeek = null; seekTo(t); }, 500);
   }
   function seekTo(t) {
     if (!isFinite(v.duration)) return;
-    v.currentTime = Math.max(0, Math.min(v.duration - 1, t)); showOsd();
+    var ended = v.ended;
+    v.currentTime = Math.max(0, Math.min(v.duration - 1, t));
+    if (ended) {                           // the browser paused it at the end, not the viewer: play on
+      hideNext();
+      var p = v.play(); if (p && p["catch"]) p["catch"](function () {});
+    }
+    showOsd();
   }
 
   // ---------------------------------------------------------------- keys (LG remote codes included)
