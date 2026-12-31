@@ -18,9 +18,11 @@ picks up where it stopped. Only the Python standard library is used.
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import struct
 import threading
 import time
@@ -94,6 +96,29 @@ def key_for(mp4_url):
     path = re.sub(r"/md5\([^)]*\)", "", path)
     path = re.sub(r"/[0-9a-f]{16,}:\d+(?::[^/]*)?(?=/)", "", path)   # /<hash>:<time>[:<token>]/
     return hashlib.sha1(path.encode()).hexdigest()[:16]
+
+
+def public_url(url):
+    """http(s) and every address of the host is on the internet, not on this Mac or the home network."""
+    try:
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return False
+        found = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        ips = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in found]
+    except ValueError:            # a malformed URL or port
+        return False
+    return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_url(newurl):
+            raise urllib.error.HTTPError(newurl, code, "redirect to a non-public address", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_public = urllib.request.build_opener(_PublicRedirects)
 
 
 def _request(url, referer, start, end, timeout=30):
@@ -838,10 +863,11 @@ class Grabber:
         out = []
         for s in playlist.subtitles(embed, data, cookie):
             title = re.sub(r"[^\w()+-]+", " ", s["title"]).strip()[:40] or "Subtitles"
-            if not s["url"].startswith(("http://", "https://")):
+            if not public_url(s["url"]):      # the page names it: it must not point into the home network
+                print("hplayer: subtitles for %s: %r is not at a public address, skipped" % (job.name, title))
                 continue
             req = urllib.request.Request(s["url"], headers={"User-Agent": UA, "Referer": job.page_url or embed})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with _public.open(req, timeout=20) as r:
                 body = r.read(MAX_SUBS)
             if b"-->" in body:    # an error page is not subtitles
                 out.append((title, body))
