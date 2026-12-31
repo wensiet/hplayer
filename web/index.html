@@ -492,6 +492,24 @@
     }
     return out.sort(function (a, b) { return b.it["new"] - a.it["new"]; });
   }
+  // "Continue": the films left in the middle and one card per series, where it stands (the episode watched last
+  // or, once that is finished, the one after it), the latest first
+  function continueCards(g, news) {
+    var out = [], i, j, shown = {};
+    for (i = 0; i < news.length; i++) shown[news[i].it.id] = 1;    // already a card in "New episodes"
+    for (i = 0; i < g.movies.length; i++) {
+      var m = g.movies[i], p = m.progress;
+      if (p && p.position > 15 && !watched(m)) out.push({ it: m, at: p.position, time: p.updated });
+    }
+    for (i = 0; i < g.order.length; i++) {
+      var eps = g.shows[g.order[i]], rs = resumeOf(eps), started = 0;
+      if (!rs || shown[rs.it.id]) continue;
+      if (rs.after && rs.after.season !== rs.it.season) continue;    // a season finished is an end: the next may be another story
+      for (j = 0; j < eps.length; j++) if (eps[j].progress && eps[j].progress.position > 15) started++;
+      if (started) out.push({ it: rs.it, at: rs.at, time: (rs.after || rs.it).progress.updated });   // not a series only glanced at
+    }
+    return out.sort(function (a, b) { return b.time - a.time; });
+  }
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function dayText(iso) {                  // "3 Jan", with the year when it is far away
     var p = iso.split("-"), far = new Date(+p[0], +p[1] - 1, +p[2]) - new Date() > 180 * 864e5;
@@ -1190,7 +1208,6 @@
       html += '<div class="empty">Empty. Drop an MP4 into the <b>inputs</b> folder on the Mac or upload it via <b>/admin</b>, then press OK to refresh.</div>';
       html += '<div class="row"><div class="card f" tabindex="0" data-reload="1"><div class="meta"><div class="t">Refresh</div></div></div></div>';
     }
-    // continue watching: in progress, most recently updated
     if (heroN) html += '<div class="hero f" tabindex="0" data-hero="1" id="hero"></div>';
     var news = mine ? newCards(g.shows, g.order) : [], i;
     if (news.length) {
@@ -1202,18 +1219,13 @@
       }
       html += LINE_END;
     }
-    var cont = [];
-    for (i = 0; i < items.length; i++) {
-      var p = items[i].progress;
-      if (p && p.position > 15 && !watched(items[i]) && isShown(items[i])) cont.push(items[i]);
-    }
-    // also: next unwatched episode of a show whose last-watched ep is finished
-    cont.sort(function (a, b) { return b.progress.updated - a.progress.updated; });
-    if (mine && cont.length) {
+    var cont = mine ? continueCards(g, news) : [];
+    if (cont.length) {
       html += lineStart("Continue", Math.min(cont.length, 8));
       for (i = 0; i < Math.min(cont.length, 8); i++) {
-        var c = cont[i];
-        html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") + fmt(c.progress.position) + " / " + fmt(c.progress.duration) });
+        var c = cont[i].it;
+        html += card(c, { sub: (c.series ? c.series + " · " + epLabel(c) + " · " : "") +
+          (cont[i].at > 15 ? fmt(cont[i].at) + " / " + fmt(c.progress.duration) : "next episode") });
       }
       html += LINE_END;
     }
