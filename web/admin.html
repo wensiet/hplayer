@@ -368,15 +368,12 @@
   .chip.muted { color: var(--dim); }
 
   /* continuous corners (squircles), as in macOS: a circle's arc meets the straight edge abruptly and looked cheap.
-     The curve needs ~1.5 x the radius for the same roundness. Buttons and tags reach half their height (their radius
-     is 1000px). Circles stay as they are; a browser without corner-shape keeps the plain radii above. */
+     The curve needs ~1.5 x the radius for the same roundness. Capsules and circles stay as they are; a browser
+     without corner-shape keeps the plain radii above. */
   @supports (corner-shape: superellipse(1.7)) {
     .sidebar, .miniplayer, .sheet, .dlcol, .card, .drop, .art, .qi, .dli, .form, .thumb, .np-art, .nav a, .sheet .poster,
     td.pthumb span, textarea, select:not(#tvSubs):not(#tvAudio), input:not([type=checkbox]):not(.search) { corner-shape: superellipse(1.7); }
-    button, .group, .search, .bulk, .toast, .chip, .pill, .art .tag, .rc .ai, .nav .count, #tvSubs, #tvAudio { corner-shape: superellipse(1.7); }
-    .transport button, .hov button { corner-shape: round; }   /* the players' round buttons */
-    .sidebar::before, .miniplayer::before, .sheet::before, .dlcol::before, .group::before, .bulk::before, .toast::before,
-    button:not(.ghost):not(.plain)::before { corner-shape: inherit; }
+    .sidebar::before, .miniplayer::before, .sheet::before, .dlcol::before { corner-shape: inherit; }
     .sidebar, .miniplayer, .sheet { border-radius: 38px; }
     .miniplayer { border-radius: 32px; }
     .dlcol, .card { border-radius: 30px; }
