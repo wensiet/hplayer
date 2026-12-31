@@ -967,6 +967,7 @@ TV_POST = ("/api/progress", "/api/remote/status", "/api/recs/hide", "/api/recs/w
            "/api/find/voices", "/api/find/add")   # search on the TV: by the id of a result this server found
 PAIRED_POST = ("/api/library/delete",             # only the TV paired with this Mac, not the rest of the network
                "/api/recs/rate")                  # it may end up in the viewer's public profile
+NOT_PAIRED = "the Mac could not check that this is its paired TV. Restart the server on the Mac or pair the TV again"
 
 
 def client_ok(addr, method, path):
@@ -1843,7 +1844,7 @@ class Handler(BaseHTTPRequestHandler):
         if (not self._host_ok(self.headers.get("Host")) or not self._origin_ok()
                 or not client_ok(self.client_address[0], "POST", path)):
             self.close_connection = True   # the body was not read
-            return self._err(403, "only the TV paired with the Mac may delete (./hplayer tv pair)" if path in PAIRED_POST else "")
+            return self._err(403, NOT_PAIRED if path in PAIRED_POST else "")
         try:
             if path == "/api/upload":
                 return self._upload(qs)
