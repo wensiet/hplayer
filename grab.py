@@ -18,9 +18,12 @@ picks up where it stopped. Only the Python standard library is used.
 """
 
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import re
+import socket
 import struct
 import threading
 import time
@@ -94,6 +97,63 @@ def key_for(mp4_url):
     path = re.sub(r"/md5\([^)]*\)", "", path)
     path = re.sub(r"/[0-9a-f]{16,}:\d+(?::[^/]*)?(?=/)", "", path)   # /<hash>:<time>[:<token>]/
     return hashlib.sha1(path.encode()).hexdigest()[:16]
+
+
+def _public_ip(addr):
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    return ip.is_global and not ip.is_multicast
+
+
+def public_url(url):
+    """http(s) and every address of the host is on the internet, not on this Mac or the home network."""
+    try:
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return False
+        found = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except ValueError:            # a malformed URL or port
+        return False
+    return bool(found) and all(_public_ip(a[4][0]) for a in found)
+
+
+# the address really connected to, before the request is sent: a DNS name can answer differently the second time
+def _check_peer(conn):
+    if not _public_ip(conn.sock.getpeername()[0]):
+        conn.close()
+        raise OSError("%s is not at a public address" % conn.host)
+
+
+class _PublicHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _PublicHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTP, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPS, req)
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_url(newurl):
+            raise urllib.error.HTTPError(newurl, code, "redirect to a non-public address", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# no proxy: the peer would be the proxy, not the site
+_public = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicHTTPHandler, _PublicHTTPSHandler, _PublicRedirects)
 
 
 def _request(url, referer, start, end, timeout=30):
@@ -838,10 +898,11 @@ class Grabber:
         out = []
         for s in playlist.subtitles(embed, data, cookie):
             title = re.sub(r"[^\w()+-]+", " ", s["title"]).strip()[:40] or "Subtitles"
-            if not s["url"].startswith(("http://", "https://")):
+            if not public_url(s["url"]):      # the page names it: it must not point into the home network
+                print("hplayer: subtitles for %s: %r is not at a public address, skipped" % (job.name, title))
                 continue
             req = urllib.request.Request(s["url"], headers={"User-Agent": UA, "Referer": job.page_url or embed})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with _public.open(req, timeout=20) as r:
                 body = r.read(MAX_SUBS)
             if b"-->" in body:    # an error page is not subtitles
                 out.append((title, body))

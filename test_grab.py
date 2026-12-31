@@ -2,6 +2,7 @@
 
 import io
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -43,12 +44,38 @@ class SubtitlesTest(unittest.TestCase):
                                    {"title": "File", "url": "file:///etc/hosts"}] if data == "orig" else []
         body = lambda req, timeout: io.BytesIO({"https://c/en": b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"}.get(req.full_url, b"<html>"))
         with mock.patch.object(grab.playlist, "fetch", return_value=voices), \
-             mock.patch.object(grab.playlist, "subtitles", subs), mock.patch.object(grab.urllib.request, "urlopen", body):
+             mock.patch.object(grab.playlist, "subtitles", subs), mock.patch.object(grab._public, "open", body), \
+             mock.patch.object(grab.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("8.8.8.8", 443))]):
             self.g._fetch_subs(job, tries=1)
 
     def test_downloaded_next_to_the_film(self):
         self.fetch("Original")
         self.assertEqual([os.path.basename(p) for _t, p in grab.sub_files(self.film)], ["Film.En glish.vtt"])
+
+    def test_only_public_addresses(self):
+        def dns(host, port, **kw):
+            return [(2, 1, 6, "", (ip, port)) for ip in {"cdn": ["8.8.8.8"], "mixed": ["8.8.8.8", "10.0.0.1"]}.get(host, [host])]
+        with mock.patch.object(grab.socket, "getaddrinfo", dns):
+            for url in ("https://cdn/a.vtt", "http://cdn:8000/a.vtt"):
+                self.assertTrue(grab.public_url(url), url)
+            for url in ("http://127.0.0.1:8080/x", "http://192.168.1.1/", "http://[::1]/", "http://169.254.1.1/", "http://mixed/",
+                        "file:///etc/hosts", "http://cdn:port/", "http://"):
+                self.assertFalse(grab.public_url(url), url)
+            req = grab.urllib.request.Request("https://cdn/a.vtt")
+            go = lambda to: grab._PublicRedirects().redirect_request(req, None, 302, "", {}, to)
+            self.assertEqual(go("https://cdn/b.vtt").full_url, "https://cdn/b.vtt")
+            self.assertRaises(grab.urllib.error.HTTPError, go, "http://192.168.1.1/")
+
+    def test_the_address_connected_to_is_checked(self):
+        """The name was public when checked and is this Mac when connected to: no request is sent."""
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        with self.assertRaisesRegex(OSError, "not at a public address"):
+            grab._public.open("http://127.0.0.1:%d/" % srv.getsockname()[1], timeout=5)
+        conn, _ = srv.accept()
+        conn.settimeout(5)
+        self.assertEqual(conn.recv(100), b"")
+        conn.close()
 
     def test_none_for_an_unknown_voice_or_a_cancelled_download(self):
         self.fetch("Another cut")
