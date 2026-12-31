@@ -366,6 +366,27 @@
   .chip { padding: 6px 12px; border-radius: 1000px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); font-size: 12.5px; }
   .chip small { color: var(--dim); margin-left: 6px; }
   .chip.muted { color: var(--dim); }
+
+  /* continuous corners (squircles), as in macOS: a circle's arc meets the straight edge abruptly and looked cheap.
+     The curve needs ~1.5 x the radius for the same roundness. Capsules and circles stay as they are; a browser
+     without corner-shape keeps the plain radii above. */
+  @supports (corner-shape: superellipse(1.7)) {
+    .sidebar, .miniplayer, .sheet, .dlcol, .card, .drop, .art, .qi, .dli, .form, .thumb, .np-art, .nav a, .sheet .poster,
+    td.pthumb span, textarea, select:not(#tvSubs):not(#tvAudio), input:not([type=checkbox]):not(.search) { corner-shape: superellipse(1.7); }
+    .sidebar::before, .miniplayer::before, .sheet::before, .dlcol::before { corner-shape: inherit; }
+    .sidebar, .miniplayer, .sheet { border-radius: 38px; }
+    .miniplayer { border-radius: 32px; }
+    .dlcol, .card { border-radius: 30px; }
+    .drop { border-radius: 28px; }
+    .art { border-radius: 22px; }
+    .qi, .dli { border-radius: 20px; }
+    .form { border-radius: 18px; }
+    .nav a, .np-art { border-radius: 13px; }
+    .sheet .poster { border-radius: 12px; }
+    .thumb { border-radius: 11px; }
+    td.pthumb span { border-radius: 9px; }
+    textarea, .frow textarea, select:not(#tvSubs):not(#tvAudio), input:not([type=checkbox]):not(.search) { border-radius: 12px; }
+  }
 </style>
 </head>
 <body>
