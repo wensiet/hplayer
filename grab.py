@@ -99,9 +99,12 @@ def key_for(mp4_url):
     return hashlib.sha1(path.encode()).hexdigest()[:16]
 
 
+TUNNEL_NET = ipaddress.ip_network("198.18.0.0/15")   # what some VPN apps answer for every name; never a home device
+
+
 def _public_ip(addr):
     ip = ipaddress.ip_address(addr.split("%")[0])
-    return ip.is_global and not ip.is_multicast
+    return (ip.is_global and not ip.is_multicast) or (ip.version == 4 and ip in TUNNEL_NET)
 
 
 def public_url(url):
@@ -156,13 +159,42 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
 _public = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicHTTPHandler, _PublicHTTPSHandler, _PublicRedirects)
 
 
+def public_open(req, timeout=20):
+    """urlopen() for a link a site gave us (source modules use it too): it may lead only to the internet, never
+    to this Mac or the home network, redirects included. With a proxy configured the peer is the proxy, so
+    there only the names are checked."""
+    if not isinstance(req, urllib.request.Request):
+        req = urllib.request.Request(req)
+    if req.type not in ("http", "https"):
+        raise urllib.error.URLError("an http(s) link is needed")
+    if req.type in urllib.request.getproxies() and not urllib.request.proxy_bypass(req.host):
+        if not public_url(req.full_url):
+            raise urllib.error.URLError("%s is not at a public address" % req.host)
+        return urllib.request.build_opener(_PublicRedirects).open(req, timeout=timeout)
+    return _public.open(req, timeout=timeout)
+
+
+def _own_device(url, referer):
+    """A video on a device at home, from a page of that same device: the viewer opened it there themselves. Only
+    an address or a name no website can own, or a site could name its own host and point it at the router."""
+    try:
+        host = urlparse(url).hostname or ""
+        same = host and host == urlparse(referer or "").hostname
+        if same and (host.endswith(".local") or "." not in host and ":" not in host):
+            return True
+        return bool(same and not _public_ip(host))
+    except ValueError:            # a name, not an address
+        return False
+
+
 def _request(url, referer, start, end, timeout=30):
     headers = {"User-Agent": UA, "Accept": "*/*", "Range": "bytes=%d-%s" % (start, "" if end is None else end)}
     if referer:
         headers["Referer"] = referer
         o = urlparse(referer)
         headers["Origin"] = "%s://%s" % (o.scheme, o.netloc)
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    get = urllib.request.urlopen if _own_device(url, referer) else public_open
+    return get(urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
 def remote_size(url, referer):
@@ -902,7 +934,7 @@ class Grabber:
                 print("hplayer: subtitles for %s: %r is not at a public address, skipped" % (job.name, title))
                 continue
             req = urllib.request.Request(s["url"], headers={"User-Agent": UA, "Referer": job.page_url or embed})
-            with _public.open(req, timeout=20) as r:
+            with public_open(req, timeout=20) as r:
                 body = r.read(MAX_SUBS)
             if b"-->" in body:    # an error page is not subtitles
                 out.append((title, body))
