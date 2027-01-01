@@ -89,6 +89,24 @@ class SubtitlesTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 grab.public_open(bad)
 
+    def test_a_cdn_that_refuses_origin_is_asked_without_it(self):
+        seen = []
+
+        def cdn(code):
+            def get(req, timeout=None):
+                seen.append((req.get_header("Origin"), req.get_header("Referer")))
+                if req.get_header("Origin"):
+                    raise grab.urllib.error.HTTPError(req.full_url, code, "", {}, io.BytesIO())
+                return "ok"
+            return mock.patch.object(grab, "public_open", get)
+        page = "https://site.example/film"
+        with cdn(400):
+            self.assertEqual(grab._request("https://cdn/a.mp4", page, 0, 0), "ok")
+        self.assertEqual(seen, [("https://site.example", page), (None, page)])
+        with cdn(403), self.assertRaises(grab.urllib.error.HTTPError):   # an expired link is not asked twice
+            grab._request("https://cdn/a.mp4", page, 0, 0)
+        self.assertEqual(len(seen), 3)
+
     def test_own_device_only_from_its_own_page(self):
         own = grab._own_device
         for host in ("192.168.1.5:8096", "nas.local", "nas", "[fe80::1]"):

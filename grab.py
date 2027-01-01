@@ -194,7 +194,14 @@ def _request(url, referer, start, end, timeout=30):
         o = urlparse(referer)
         headers["Origin"] = "%s://%s" % (o.scheme, o.netloc)
     get = urllib.request.urlopen if _own_device(url, referer) else public_open
-    return get(urllib.request.Request(url, headers=headers), timeout=timeout)
+    try:
+        return get(urllib.request.Request(url, headers=headers), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or "Origin" not in headers:
+            raise
+        e.close()
+        del headers["Origin"]     # a plain <video> sends none, and some CDNs answer 400 to one (seen live)
+        return get(urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
 def remote_size(url, referer):
