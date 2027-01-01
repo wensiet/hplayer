@@ -133,12 +133,14 @@ def searchers():
 
 
 def search(query, year=None, media=None, cookie_for=None, browser=None):
-    """[(module, result)] from every source that can search; one that fails is skipped (logged)."""
-    out = []
+    """[(module, result)] from every source that can search; one that fails is skipped (logged).
+    A page two sources found (mirrors, overlapping modules) is listed once, from the first of them."""
+    out, pages = [], set()
     for m in searchers():
         try:
             for r in m.search(query, year, media, cookie_for, browser) or []:
-                if isinstance(r, dict) and r.get("page") and r.get("title"):
+                if isinstance(r, dict) and r.get("page") and r.get("title") and r["page"] not in pages:
+                    pages.add(r["page"])
                     out.append((m, r))
         except Exception as e:   # a site down or changed must not break the others
             print("hplayer: search in %s failed: %s" % (m.__name__, e))

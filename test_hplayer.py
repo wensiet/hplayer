@@ -334,6 +334,11 @@ class Sources(unittest.TestCase):
         self.assertEqual([(m.__name__, r["title"]) for m, r in found], [("hplayer_source_fake", "Title")])
         self.assertEqual(playlist.player(found[0][0], "https://fake.example/p/1"), "https://fake.example/p/1")
 
+    def test_a_page_two_sources_found_is_listed_once(self):
+        one, two = (mock.Mock(search=mock.Mock(return_value=[{"title": t, "page": "https://fake.example/p/1"}])) for t in "ab")
+        with mock.patch.object(playlist, "searchers", return_value=[one, two]):
+            self.assertEqual([(m, r["title"]) for m, r in playlist.search("x")], [(one, "a")])
+
     def test_matches_of_all_sites_are_one_list_by_title(self):
         def hit(site, title, year=None, kind="film"):
             return (site, {"title": title, "year": year, "kind": kind})
