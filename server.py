@@ -1394,6 +1394,7 @@ def find_on_sites(title, original=None, year=None, media=None):
         found = playlist.search(q, year, media, site_cookie, browser_page)
         if found:
             break
+    found = playlist.rank(found, (title, original), year, media)
     out = []
     with FOUND_LOCK:
         for mod, r in found:

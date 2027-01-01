@@ -48,8 +48,9 @@ def video_prefix(url) -> str | None: ...      # optional
 def search(query, year=None, media=None, cookie_for=None, browser=None) -> list: ...   # optional: the TV's "Find on sites"
     # The site's own search for a title the viewer picked on the TV (media: "movie" or "tv", a hint):
     # [{"title", "year", "page", "poster", "kind": "series" | "film", "info": "a line to tell them apart",
-    #   "label": "what the TV calls this site"}], best match first. cookie_for(url) gives the cookies the
-    # extension last sent for that site (None if it never did). `page` must be a link the server can turn
+    #   "label": "what the TV calls this site"}], best match first (hplayer then
+    # ranks the matches of all sites together by title; this order only breaks ties). cookie_for(url) gives the
+    # cookies the extension last sent for that site (None if it never did). `page` must be a link the server can turn
     # into a player: claimed by claims(), or by player() below.
     # browser(url) -> {"html", "frames", "url"}: the page as Chrome on the Mac got it (a background tab the
     # extension reads and closes). For a site that lets only a real browser in; a few seconds per call.
