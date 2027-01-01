@@ -78,6 +78,10 @@ HINTS = {                                     # optional: what the browser exten
 
 The extension gets the hints from `GET /api/sources` (from the Mac only) and knows no site by itself.
 
+## Requests
+
+Open every link a site's page or API gave you with `grab.public_open(request, timeout)` (`import grab` inside the function), not with `urllib.request.urlopen`: it is the same call, but it refuses addresses on this Mac and in the home network, redirects included. The video link itself is checked by the downloader.
+
 ## Tests
 
 Tests for a source module live next to it (`local_sources/test_*.py`). The registry itself is tested in `test_hplayer.py` with a fake source.

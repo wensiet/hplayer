@@ -77,6 +77,38 @@ class SubtitlesTest(unittest.TestCase):
         self.assertEqual(conn.recv(100), b"")
         conn.close()
 
+    def test_video_requests_stay_on_the_internet_too(self):
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        url = "http://127.0.0.1:%d/v.mp4" % srv.getsockname()[1]
+        for referer in (None, "https://site.example/film"):
+            with self.assertRaisesRegex(OSError, "not at a public address"):
+                grab._request(url, referer, 0, 0, 5)
+            self.assertIsNone(grab.remote_size(url, referer))
+        for bad in ("file:///etc/hosts", "ftp://site.example/a.mp4"):
+            with self.assertRaises(OSError):
+                grab.public_open(bad)
+
+    def test_own_device_only_from_its_own_page(self):
+        own = grab._own_device
+        for host in ("192.168.1.5:8096", "nas.local", "nas", "[fe80::1]"):
+            self.assertTrue(own("http://%s/v.mp4" % host, "http://%s/web" % host), host)
+            self.assertFalse(own("http://%s/v.mp4" % host, "https://site.example/"), host)
+            self.assertFalse(own("http://%s/v.mp4" % host, None), host)
+        self.assertFalse(own("http://site.example/v.mp4", "http://site.example/"))   # its name may point anywhere
+
+    def test_with_a_proxy_the_names_are_checked(self):
+        opener = mock.Mock()
+        with mock.patch.object(grab.urllib.request, "getproxies", return_value={"https": "http://proxy:1"}), \
+             mock.patch.object(grab.urllib.request, "proxy_bypass", return_value=False), \
+             mock.patch.object(grab.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(grab, "public_url", side_effect=lambda u: "cdn" in u):
+            grab.public_open("https://cdn/a.mp4")
+            self.assertEqual(opener.open.call_count, 1)
+            with self.assertRaises(OSError):
+                grab.public_open("https://192.168.1.1/a.mp4")
+            self.assertEqual(opener.open.call_count, 1)
+
     def test_none_for_an_unknown_voice_or_a_cancelled_download(self):
         self.fetch("Another cut")
         self.fetch("Original", status="cancelled")
