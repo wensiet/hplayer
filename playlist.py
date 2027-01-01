@@ -32,9 +32,11 @@ HPLAYER_RATE_WITH (comma-separated), because it writes to the viewer's account:
 Only the Python standard library is used.
 """
 
+import difflib
 import glob
 import importlib.util
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -131,16 +133,47 @@ def searchers():
 
 
 def search(query, year=None, media=None, cookie_for=None, browser=None):
-    """[(module, result)] from every source that can search; one that fails is skipped (logged)."""
-    out = []
+    """[(module, result)] from every source that can search; one that fails is skipped (logged).
+    A page two sources found (mirrors, overlapping modules) is listed once, from the first of them."""
+    out, pages = [], set()
     for m in searchers():
         try:
             for r in m.search(query, year, media, cookie_for, browser) or []:
-                if isinstance(r, dict) and r.get("page") and r.get("title"):
+                if isinstance(r, dict) and r.get("page") and r.get("title") and r["page"] not in pages:
+                    pages.add(r["page"])
                     out.append((m, r))
         except Exception as e:   # a site down or changed must not break the others
             print("hplayer: search in %s failed: %s" % (m.__name__, e))
     return out
+
+
+def _norm(title):
+    title = re.sub(r"\s*\(\d{4}\)?\s*$", "", str(title or ""))   # some sites write the year into the title
+    return re.sub(r"[\W_]+", " ", title.lower().replace("ё", "е")).strip()
+
+
+def rank(found, titles, year=None, media=None):
+    """search() results of all sites as one list, best match first, whichever site it came from.
+    titles: the title looked for and its original one. The title itself comes first (the right year, then the
+    right kind), then the closest titles; the same film from two sites ends up side by side."""
+    wanted = [t for t in map(_norm, titles) if t]
+    kind = {"tv": "series", "movie": "film"}.get(media)
+
+    def key(hit):
+        r = hit[1]
+        names = [n for n in map(_norm, [r["title"]] + str(r["title"]).split(" / ")) if n]
+        # the closest of its names (sites write "Title / Original title"), and how close it is
+        score, name = max(((difflib.SequenceMatcher(None, w, n).ratio() + (n + " ").startswith(w + " "), n)
+                           for w in wanted for n in names), default=(0, ""))
+        try:
+            off = min(abs(int(r["year"]) - int(year)), 5) if year else 0
+        except (KeyError, TypeError, ValueError):
+            off = 2                     # no year given: a middling miss, not the worst one
+        other = bool(kind and r.get("kind") != kind)
+        if name in wanted:
+            return (0, off, other, 0, "")
+        return (1, -round(score, 3), name, off, other)
+    return sorted(found, key=key)       # stable: equal matches keep the order of the sources
 
 
 def raters():

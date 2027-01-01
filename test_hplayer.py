@@ -334,6 +334,23 @@ class Sources(unittest.TestCase):
         self.assertEqual([(m.__name__, r["title"]) for m, r in found], [("hplayer_source_fake", "Title")])
         self.assertEqual(playlist.player(found[0][0], "https://fake.example/p/1"), "https://fake.example/p/1")
 
+    def test_a_page_two_sources_found_is_listed_once(self):
+        one, two = (mock.Mock(search=mock.Mock(return_value=[{"title": t, "page": "https://fake.example/p/1"}])) for t in "ab")
+        with mock.patch.object(playlist, "searchers", return_value=[one, two]):
+            self.assertEqual([(m, r["title"]) for m, r in playlist.search("x")], [(one, "a")])
+
+    def test_matches_of_all_sites_are_one_list_by_title(self):
+        def hit(site, title, year=None, kind="film"):
+            return (site, {"title": title, "year": year, "kind": kind})
+        found = [hit("a", "Saga and the Long Winter Road", 2004), hit("a", "Saga: Dawn", 2002), hit("a", "Saga", 1980),
+                 hit("a", "Other Saga", 2001),
+                 hit("b", "Saga. Dawn (2002)"), hit("b", "Сага / Saga", 2001), hit("b", "Saga", 2001, "series")]
+        got = [(s, r["title"], r["year"]) for s, r in playlist.rank(found, ("Сага", "Saga"), 2001, "movie")]
+        self.assertEqual(got, [("b", "Сага / Saga", 2001), ("b", "Saga", 2001), ("a", "Saga", 1980),
+                               ("a", "Saga: Dawn", 2002), ("b", "Saga. Dawn (2002)", None),
+                               ("a", "Saga and the Long Winter Road", 2004), ("a", "Other Saga", 2001)])
+        self.assertEqual(playlist.rank([], ("Saga", None)), [])
+
     def test_tv_names_results_by_id_never_by_url(self):
         items = server.find_on_sites("Title", year=2020)
         self.assertEqual(len(items), 1)
